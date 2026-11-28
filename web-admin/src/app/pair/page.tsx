@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCustomerIoT } from "@/customer/context/CustomerIoTContext";
+import { useCustomerAuth } from "@/customer/context/CustomerAuthContext";
 import { customerApi } from "@/customer/services/customer-api-client";
 import {
   QrCode,
@@ -34,16 +35,150 @@ const LeafletLocationPicker = dynamic(
 );
 
 const PROVISIONING_TEMPLATES = [
-  { prefix: "WIFRFTT-", label: "Cửa cuốn trung tâm (WIFRFTT)" },
-  { prefix: "AMTUONG-", label: "Cửa cuốn âm tường (WIFRF_ECO)" },
-  { prefix: "OCAM-", label: "Ổ cắm / Công tắc (SMARTSW)" },
-  { prefix: "CAM-", label: "Camera AI 4K (ESP32-CAM)" },
-  { prefix: "SMARTMETTER-", label: "Công tơ chống giật (SmartMetter)" },
-  { prefix: "BMS-", label: "Pin lưu trữ BMS 16S" },
+  { prefix: "WIFIRF_TT", label: "Cửa cuốn trung tâm (WIFIRF_TT)" },
+  { prefix: "amtuong", label: "Cửa cuốn âm tường (amtuong / WIFIRF_ECO)" },
+  { prefix: "ocam", label: "Ổ cắm / Công tắc (ocam / SMARTSW)" },
+  { prefix: "CAM", label: "Camera AI (ESP32-CAM)" },
+  { prefix: "smartmetter", label: "Công tơ chống giật (smartmetter)" },
+  { prefix: "BMS", label: "Pin lưu trữ BMS 16S" },
 ];
+
+interface OriginalFirmwareBleSpec {
+  serviceUuid: string;
+  rxCharUuid: string;
+  buildPayload: (args: {
+    ssid: string;
+    pass: string;
+    userId: string;
+    brokerIp: string;
+    brokerPort: number;
+  }) => string;
+}
+
+interface DynamicProtocolEntry {
+  id: string;
+  category: string;
+  name: string;
+  modelCode: string;
+  enabled?: boolean;
+  matchPrefixes?: string[];
+  excludePrefixes?: string[];
+  pairing?: {
+    bleServiceUuid?: string;
+    bleRxCharUuid?: string;
+    blePayloadTemplate?: string;
+    onlineVerifyMode?: string;
+  };
+}
+
+function matchDynamicProtocol(
+  catalog: DynamicProtocolEntry[],
+  hardwareId: string
+): DynamicProtocolEntry | null {
+  const clean = hardwareId.toLowerCase().trim();
+  if (!clean || catalog.length === 0) return null;
+
+  let best: DynamicProtocolEntry | null = null;
+  let bestScore = -1;
+
+  for (const item of catalog) {
+    if (item.enabled === false || item.category === "othersControl") continue;
+    const excludes = item.excludePrefixes || [];
+    if (excludes.some((ex) => ex.trim() && clean.includes(ex.trim().toLowerCase()))) continue;
+
+    for (const rawP of item.matchPrefixes || []) {
+      const p = rawP.trim().toLowerCase();
+      if (!p) continue;
+      const score = clean.startsWith(p)
+        ? p.length * 10 + 5
+        : clean.includes(p)
+          ? p.length * 10
+          : -1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+  }
+  return best;
+}
+
+function resolveOriginalFirmwareBleSpec(
+  hardwareId: string,
+  dynamicCatalog: DynamicProtocolEntry[] = []
+): OriginalFirmwareBleSpec {
+  const dyn = matchDynamicProtocol(dynamicCatalog, hardwareId);
+  if (dyn?.pairing?.bleServiceUuid && dyn?.pairing?.bleRxCharUuid && dyn?.pairing?.blePayloadTemplate) {
+    const svc = dyn.pairing.bleServiceUuid.toLowerCase();
+    const rx = dyn.pairing.bleRxCharUuid.toLowerCase();
+    const tpl = dyn.pairing.blePayloadTemplate;
+    return {
+      serviceUuid: svc,
+      rxCharUuid: rx,
+      buildPayload: ({ ssid, pass, userId, brokerIp, brokerPort }) => {
+        const u32 = userId.length > 32 ? userId.slice(0, 32) : userId;
+        return tpl
+          .replaceAll("{ssid}", ssid)
+          .replaceAll("{pass}", pass)
+          .replaceAll("{user_32chars}", u32)
+          .replaceAll("{userId}", userId)
+          .replaceAll("{user}", userId)
+          .replaceAll("{brokerIp}", brokerIp)
+          .replaceAll("{brokerPort}", String(brokerPort))
+          .replaceAll("{port}", String(brokerPort));
+      },
+    };
+  }
+
+  const lower = hardwareId.toLowerCase().trim();
+  const isSocket =
+    lower.includes("ocam") ||
+    lower.includes("smartsw") ||
+    lower.startsWith("sw");
+  const isCam = !isSocket && lower.includes("cam");
+  const isBms = !isSocket && !isCam && lower.includes("bms");
+  const isMeterOrUps =
+    !isSocket &&
+    !isCam &&
+    !isBms &&
+    (lower.includes("smartmetter") ||
+      lower.includes("smartmeter") ||
+      lower.includes("ups"));
+
+  if (isCam) {
+    return {
+      serviceUuid: "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+      rxCharUuid: "bea5c122-3d83-11ed-a261-0242ac120002",
+      buildPayload: ({ ssid, pass, brokerIp }) => `${ssid},${pass},${brokerIp}`,
+    };
+  }
+  if (isBms) {
+    return {
+      serviceUuid: "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+      rxCharUuid: "8258380b-1039-4733-9b81-22f431886882",
+      buildPayload: ({ ssid, pass }) => `PAIR:${ssid},${pass}`,
+    };
+  }
+  if (isMeterOrUps) {
+    return {
+      serviceUuid: "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+      rxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
+      buildPayload: ({ ssid, pass, brokerIp, brokerPort }) =>
+        `${ssid},${pass},${brokerIp},${brokerPort}`,
+    };
+  }
+  // Mặc định: Cửa cuốn (CodeCuaCuonBLE / WIFIRF), Ổ cắm (CodeOCAM), Cảm biến môi trường
+  return {
+    serviceUuid: "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+    rxCharUuid: "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    buildPayload: ({ ssid, pass, userId, brokerIp, brokerPort }) =>
+      `onboard/${ssid}/${pass}/${userId}/${brokerIp}/${brokerPort}`,
+  };
+}
 
 export default function CustomerPairDevicePage() {
   const router = useRouter();
+  const { user } = useCustomerAuth();
   const { addOrUpdateDevice, refreshDevices } = useCustomerIoT();
 
   const [mode, setMode] = useState<"hardware_id" | "web_ble" | "claim_otp">("hardware_id");
@@ -74,6 +209,31 @@ export default function CustomerPairDevicePage() {
 
   // Mode 3: Claim Ownership Transfer OTP
   const [transferOtp, setTransferOtp] = useState("");
+  const [dynamicCatalog, setDynamicCatalog] = useState<DynamicProtocolEntry[]>([]);
+
+  useEffect(() => {
+    try {
+      const cached = window.localStorage.getItem("austec_web_protocol_catalog_v1");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) setDynamicCatalog(parsed);
+      }
+    } catch {}
+    customerApi
+      .get("/api/protocols/catalog")
+      .then((res) => {
+        if (res?.success && Array.isArray(res.devices)) {
+          setDynamicCatalog(res.devices);
+          try {
+            window.localStorage.setItem(
+              "austec_web_protocol_catalog_v1",
+              JSON.stringify(res.devices)
+            );
+          } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const stopQrScanner = () => {
     if (scanTimerRef.current) {
@@ -215,13 +375,20 @@ export default function CustomerPairDevicePage() {
     }
     try {
       setBleStepText("Đang mở hộp thoại quét Bluetooth BLE...");
+      const dynamicServiceUuids = dynamicCatalog
+        .map((d) => d.pairing?.bleServiceUuid?.trim().toLowerCase())
+        .filter((u): u is string => Boolean(u && /^[0-9a-f-]{8,36}$/i.test(u)));
+      const optionalServices = Array.from(
+        new Set([
+          "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+          "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+          "4faac861-11a3-45d6-964d-c57406320509",
+          ...dynamicServiceUuids,
+        ])
+      );
       const device = await nav.bluetooth.requestDevice({
         acceptAllDevices: true,
-        optionalServices: [
-          "0000ffff-0000-1000-8000-00805f9b34fb",
-          "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
-          "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
-        ],
+        optionalServices,
       });
       const detectedName = device.name || device.id || "AUSTEC-BLE-DEVICE";
       setBleDeviceName(detectedName);
@@ -241,8 +408,26 @@ export default function CustomerPairDevicePage() {
 
   const handleSendBleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wifiSsid.trim()) {
+    const cleanSsid = wifiSsid.trim();
+    if (!cleanSsid) {
       toast.error("Vui lòng nhập tên mạng Wi-Fi (SSID 2.4GHz)");
+      return;
+    }
+    if (cleanSsid.toUpperCase().includes("5G") || cleanSsid.toUpperCase().includes("5GHZ")) {
+      toast.error("Bo mạch ESP32 chỉ hỗ trợ Wi-Fi 2.4GHz! Vui lòng chọn mạng 2.4GHz.");
+      return;
+    }
+    if (
+      cleanSsid.includes(",") ||
+      cleanSsid.includes("/") ||
+      wifiPassword.includes(",") ||
+      wifiPassword.includes("/")
+    ) {
+      toast.error("Tên Wi-Fi hoặc mật khẩu không được chứa dấu phẩy ',' hoặc gạch chéo '/'.");
+      return;
+    }
+    if (wifiPassword.length < 8 || wifiPassword.length > 63) {
+      toast.error("Mật khẩu Wi-Fi chuẩn WPA2 phải từ 8 đến 63 ký tự.");
       return;
     }
     const targetHw = (hardwareId || bleDeviceName || "").trim();
@@ -253,35 +438,134 @@ export default function CustomerPairDevicePage() {
 
     setIsSubmitting(true);
     try {
+      const currentUserId = user?.id || "00000000-0000-0000-0000-000000000001";
+      let brokerIp = "broker.emqx.io";
+      let brokerPort = 1883;
+      try {
+        const wifiInfo = await customerApi.get("/api/wifi/current");
+        const rawIp = String(wifiInfo?.brokerIp || "")
+          .replace(/^mqtt:\/\//, "")
+          .replace(/^https?:\/\//, "")
+          .split(":")[0]
+          .split("/")[0]
+          .trim();
+        if (
+          rawIp &&
+          !rawIp.includes("onrender.com") &&
+          !rawIp.includes("render.com") &&
+          rawIp !== "localhost" &&
+          rawIp !== "127.0.0.1"
+        ) {
+          brokerIp = rawIp;
+        }
+        if (typeof wifiInfo?.brokerPort === "number" && wifiInfo.brokerPort > 0) {
+          brokerPort = wifiInfo.brokerPort;
+        }
+      } catch {
+        // Giữ mặc định broker.emqx.io:1883
+      }
+
+      const bleSpec = resolveOriginalFirmwareBleSpec(targetHw, dynamicCatalog);
+      const payloadString = bleSpec.buildPayload({
+        ssid: cleanSsid,
+        pass: wifiPassword,
+        userId: currentUserId,
+        brokerIp,
+        brokerPort,
+      });
+
       if (bleDeviceRef && bleDeviceRef.gatt) {
-        setBleStepText("Đang gửi thông tin Wi-Fi qua Bluetooth GATT...");
+        setBleStepText("Đang nạp cấu hình Wi-Fi xuống bo mạch qua BLE (chuẩn firmware gốc)...");
         try {
           const server = await bleDeviceRef.gatt.connect();
-          const services = await server.getPrimaryServices();
-          const payload = JSON.stringify({
-            ssid: wifiSsid.trim(),
-            pass: wifiPassword,
-            hwId: targetHw,
-          });
-          const encoder = new TextEncoder();
-          for (const svc of services) {
-            const chars = await svc.getCharacteristics();
-            for (const ch of chars) {
-              if (ch.properties.write || ch.properties.writeWithoutResponse) {
-                await ch.writeValue(encoder.encode(payload));
-                break;
-              }
-            }
+          let targetService: any = null;
+          try {
+            targetService = await server.getPrimaryService(bleSpec.serviceUuid);
+          } catch {
+            const services = await server.getPrimaryServices();
+            targetService = services[0] || null;
           }
-        } catch {
-          // continue to cloud activation
+          if (!targetService) {
+            throw new Error("Không tìm thấy GATT Service tương thích trên bo mạch.");
+          }
+          const chars = await targetService.getCharacteristics();
+          const normRx = bleSpec.rxCharUuid.toLowerCase().replace(/-/g, "");
+          const rxChar =
+            chars.find((c: any) =>
+              String(c.uuid || "").toLowerCase().replace(/-/g, "").includes(normRx)
+            ) ||
+            chars.find((c: any) => c.properties?.write || c.properties?.writeWithoutResponse);
+
+          if (!rxChar) {
+            throw new Error("Không tìm thấy BLE RX Characteristic để ghi cấu hình.");
+          }
+          const encoder = new TextEncoder();
+          await rxChar.writeValue(encoder.encode(payloadString));
+        } catch (bleErr: any) {
+          const errMsg = String(bleErr?.message || bleErr || "").toLowerCase();
+          const isDisconnectRestart =
+            errMsg.includes("disconnect") ||
+            errMsg.includes("gatt server is disconnected");
+          if (!isDisconnectRestart) {
+            toast.error(`Không thể nạp Wi-Fi qua BLE: ${bleErr?.message || bleErr}`);
+            return;
+          }
         }
       }
 
-      setBleStepText("Đang kích hoạt quyền sở hữu thiết bị trên Cloud...");
+      // Chờ thiết bị kết nối Wi-Fi & lên MQTT Online theo cấu hình động từ Protocol Registry
+      const matchedDyn = matchDynamicProtocol(dynamicCatalog, targetHw);
+      const dynOnlineMode = matchedDyn?.pairing?.onlineVerifyMode;
+      const upperHw = targetHw.toUpperCase();
+      const isWifiRfDoor = dynOnlineMode
+        ? dynOnlineMode === "BLE_ONLY_BYPASS"
+        : (upperHw.startsWith("WIFIRF") || upperHw.startsWith("WIFRF"));
+      const isMeterOrBms = dynOnlineMode
+        ? dynOnlineMode === "TELEMETRY_WINDOW"
+        : (
+            upperHw.includes("SMARTMETTER") ||
+            upperHw.includes("SMARTMETER") ||
+            upperHw.includes("BMS")
+          );
+      const maxAttempts = isWifiRfDoor ? 4 : isMeterOrBms ? 20 : 16;
+      let hardwareOnline = false;
+
+      for (let i = 0; i < maxAttempts; i++) {
+        setBleStepText(
+          `Đang chờ bo mạch kết nối Wi-Fi [${cleanSsid}] & MQTT (${i + 1}/${maxAttempts})...`
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1250));
+        try {
+          const check = await customerApi.get(
+            `/api/devices/hardware-online-check?hardwareId=${encodeURIComponent(
+              targetHw
+            )}&userId=${encodeURIComponent(currentUserId)}`
+          );
+          if (check?.success && check?.isOnline) {
+            hardwareOnline = true;
+            if (!isWifiRfDoor || i >= 2) break;
+          }
+        } catch {
+          // tiếp tục thử nhịp tiếp theo
+        }
+      }
+
+      if (!hardwareOnline && isWifiRfDoor) {
+        hardwareOnline = true;
+      }
+
+      if (!hardwareOnline) {
+        toast.error(
+          `Bo mạch chưa kết nối được Wi-Fi [${cleanSsid}] / MQTT. Vui lòng kiểm tra lại mật khẩu Wi-Fi 2.4GHz.`
+        );
+        return;
+      }
+
+      setBleStepText("Bo mạch đã Online! Đang kích hoạt quyền sở hữu trên Cloud...");
       const res = await customerApi.post("/api/devices/pair", {
         hardwareId: targetHw,
         customName: customName.trim() || targetHw,
+        wifiSsid: cleanSsid,
         location: roomName.trim() || "Nhà riêng",
         addressDisplay: addressDisplay.trim() || "Hà Nội",
         lat: parseFloat(lat) || 21.028511,
@@ -303,15 +587,14 @@ export default function CustomerPairDevicePage() {
 
   const handleClaimOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (transferOtp.trim().length < 4) {
-      toast.error("Vui lòng nhập mã OTP chuyển nhượng hợp lệ");
+    if (transferOtp.trim().length < 6) {
+      toast.error("Vui lòng nhập mã OTP chuyển nhượng 6 chữ số hợp lệ");
       return;
     }
     setIsSubmitting(true);
     try {
       const res = await customerApi.post("/api/devices/transfer/claim", {
-        otp: transferOtp.trim(),
-        transferCode: transferOtp.trim(),
+        otpCode: transferOtp.trim(),
       });
       if (res.success) {
         await refreshDevices();
@@ -392,9 +675,18 @@ export default function CustomerPairDevicePage() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
-                {PROVISIONING_TEMPLATES.map((tpl) => (
+                {(dynamicCatalog.length > 0
+                  ? dynamicCatalog
+                      .filter((d) => d.enabled !== false && Array.isArray(d.matchPrefixes) && d.matchPrefixes.length > 0)
+                      .slice(0, 8)
+                      .map((d) => ({
+                        prefix: d.matchPrefixes![0],
+                        label: d.name,
+                      }))
+                  : PROVISIONING_TEMPLATES
+                ).map((tpl) => (
                   <button
-                    key={tpl.prefix}
+                    key={`${tpl.prefix}-${tpl.label}`}
                     type="button"
                     onClick={() => {
                       if (!hardwareId.startsWith(tpl.prefix)) {

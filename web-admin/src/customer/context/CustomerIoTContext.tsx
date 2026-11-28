@@ -436,18 +436,26 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
   const upperModel = rawModelCode.toUpperCase().trim();
 
   const isHubDoor =
+    upperHwId.startsWith("WIFIRF_TT") ||
+    upperHwId.startsWith("WIFIRF-TT") ||
+    upperHwId.startsWith("WIFIRFTT") ||
     upperHwId.startsWith("WIFRFTT") ||
     upperHwId.startsWith("CUACUON") ||
     upperHwId.startsWith("AT-DOOR");
   const isWallDoor =
+    upperHwId.startsWith("WIFIRF_ECO") ||
+    upperHwId.startsWith("WIFIRF-ECO") ||
+    upperHwId.startsWith("WIFIRFECO") ||
     upperHwId.startsWith("WIFRF_ECO") ||
     upperHwId.startsWith("WIFRFECO") ||
     upperHwId.startsWith("AMTUONG") ||
     upperHwId.includes("AMTUONG") ||
-    (upperHwId.startsWith("WIFRF") && upperHwId.includes("ECO"));
+    ((upperHwId.startsWith("WIFIRF") || upperHwId.startsWith("WIFRF")) &&
+      upperHwId.includes("ECO"));
   const isAnyDoor =
     isHubDoor ||
     isWallDoor ||
+    upperHwId.startsWith("WIFIRF") ||
     upperHwId.startsWith("WIFRF") ||
     upperHwId.startsWith("DOOR") ||
     lowerType.includes("cửa") ||
@@ -488,21 +496,7 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
       lowerName.includes("camera"));
 
   let cat: DeviceCategory;
-  if (isSmartSw) {
-    cat = "lightSwitch";
-  } else if (isCam) {
-    cat = "camera";
-  } else if (isSmartMeter) {
-    cat = "energyManage";
-  } else if (isAnyDoor) {
-    cat = "rollerDoor";
-  } else if (
-    upperHwId.startsWith("BMS") ||
-    lowerType.includes("bms") ||
-    upperModel.includes("BMS")
-  ) {
-    cat = "energyManage";
-  } else if (explicitCat === "lightswitch" || explicitCat === "socket") {
+  if (explicitCat === "lightswitch" || explicitCat === "socket") {
     cat = "lightSwitch";
   } else if (explicitCat === "camera") {
     cat = "camera";
@@ -519,6 +513,22 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
     cat = "dataAnalytics";
   } else if (explicitCat === "environment") {
     cat = "environment";
+  } else if (explicitCat === "otherscontrol") {
+    cat = "othersControl";
+  } else if (isSmartSw) {
+    cat = "lightSwitch";
+  } else if (isCam) {
+    cat = "camera";
+  } else if (isSmartMeter) {
+    cat = "energyManage";
+  } else if (isAnyDoor) {
+    cat = "rollerDoor";
+  } else if (
+    upperHwId.startsWith("BMS") ||
+    lowerType.includes("bms") ||
+    upperModel.includes("BMS")
+  ) {
+    cat = "energyManage";
   } else {
     cat = "othersControl";
   }

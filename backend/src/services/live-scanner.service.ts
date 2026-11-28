@@ -1,5 +1,6 @@
 import { exec } from 'child_process';
 import path from 'path';
+import type { ProtocolRegistryService } from '../modules/protocols/protocol-registry.service.js';
 
 export interface ScannedWifi {
   ssid: string;
@@ -103,43 +104,57 @@ class LiveScannerService {
     });
   }
 
-  /// Dò tìm thiết bị phần cứng Austec thực tế đang phát sóng (AP Wi-Fi hoặc BLE)
-  public async getDiscoveredDevices(): Promise<DiscoveredBleDevice[]> {
+  /// Dò tìm thiết bị phần cứng Austec thực tế đang phát sóng (AP Wi-Fi hoặc BLE) theo danh mục tiền tố động
+  public async getDiscoveredDevices(protocolRegistry?: ProtocolRegistryService): Promise<DiscoveredBleDevice[]> {
     const scan = await this.scanLiveNetworks();
     const discovered: DiscoveredBleDevice[] = [];
 
-    // Tìm kiếm trong các mạng Wi-Fi thực tế đang phát sóng trong không trung
-    // Firmware ESP32 khi vào chế độ cài đặt sẽ phát Access Point với tên device_id (VD: amtuong1994, CAM_..., OCAM...)
     for (const net of scan.networkDetails) {
       const lower = net.ssid.toLowerCase();
       const sigNum = parseInt(net.signal.replace('%', ''), 10) || 75;
-      // Chuyển phần trăm sóng thành dBm (VD: 90% -> -40 dBm, 50% -> -70 dBm)
       const rssi = Math.round(-100 + (sigNum * 0.6));
 
-      if (lower.startsWith('cam_') || lower.startsWith('cam') || lower.includes('camera') || lower.includes('esp32-cam')) {
-        discovered.push({
-          hardwareId: net.ssid,
-          modelName: `Camera Thông Minh Austec (${net.ssid})`,
-          rssi,
-          category: 'camera',
-          isRealHardware: true,
-        });
-      } else if (lower.startsWith('ocam') || lower.startsWith('socket') || lower.includes('congtac') || lower.includes('switch')) {
-        discovered.push({
-          hardwareId: net.ssid,
-          modelName: `Ổ Cắm / Công Tắc Austec (${net.ssid})`,
-          rssi,
-          category: 'lightswitch',
-          isRealHardware: true,
-        });
-      } else if (lower === 'amtuong1994' || lower.startsWith('amtuong') || lower.startsWith('austec') || lower.startsWith('esp32') || lower.includes('door')) {
-        discovered.push({
-          hardwareId: net.ssid,
-          modelName: `Cửa Cuốn Austec ECO (${net.ssid})`,
-          rssi,
-          category: 'rollerDoor',
-          isRealHardware: true,
-        });
+      if (protocolRegistry) {
+        const reg = protocolRegistry.matchDevice(net.ssid);
+        if (reg.matched) {
+          discovered.push({
+            hardwareId: net.ssid,
+            modelName: `${reg.device.name} (${net.ssid})`,
+            rssi,
+            category: reg.device.category,
+            isRealHardware: true,
+          });
+          continue;
+        }
+      }
+
+      // Fallback nhận diện truyền thống nếu chưa nạp Protocol Registry
+      if (!protocolRegistry) {
+        if (lower.startsWith('cam_') || lower.startsWith('cam') || lower.includes('camera') || lower.includes('esp32-cam')) {
+          discovered.push({
+            hardwareId: net.ssid,
+            modelName: `Camera Thông Minh Austec (${net.ssid})`,
+            rssi,
+            category: 'camera',
+            isRealHardware: true,
+          });
+        } else if (lower.startsWith('ocam') || lower.startsWith('socket') || lower.includes('congtac') || lower.includes('switch')) {
+          discovered.push({
+            hardwareId: net.ssid,
+            modelName: `Ổ Cắm / Công Tắc Austec (${net.ssid})`,
+            rssi,
+            category: 'lightSwitch',
+            isRealHardware: true,
+          });
+        } else if (lower === 'amtuong1994' || lower.startsWith('amtuong') || lower.startsWith('austec') || lower.startsWith('esp32') || lower.includes('door')) {
+          discovered.push({
+            hardwareId: net.ssid,
+            modelName: `Cửa Cuốn Austec ECO (${net.ssid})`,
+            rssi,
+            category: 'rollerDoor',
+            isRealHardware: true,
+          });
+        }
       }
     }
 

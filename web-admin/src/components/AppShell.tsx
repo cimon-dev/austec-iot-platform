@@ -14,6 +14,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isAdminAuthRoute = pathname === "/admin/login" || pathname === "/admin/register";
+  const isPublicStandaloneRoute = pathname === "/protocol" || pathname.startsWith("/protocol/");
 
   useEffect(() => {
     if (!isAdminRoute) return;
@@ -23,6 +24,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
     }
   }, [isAdminRoute, isAdminAuthRoute, isLoading, isAuthenticated, pathname]);
+
+  // Public standalone reference pages (/protocol) - mở trực tiếp không yêu cầu đăng nhập
+  if (isPublicStandaloneRoute) {
+    return <>{children}</>;
+  }
 
   // Customer Web routes (root / and all non-/admin routes)
   if (!isAdminRoute) {

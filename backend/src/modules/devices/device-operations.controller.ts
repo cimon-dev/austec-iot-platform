@@ -8,6 +8,7 @@ import {
   assertStepUpFromRequest,
 } from '../../core/middlewares/auth.middleware.js';
 import { PostgresClient, postgresClient } from '../../core/database/postgres.client.js';
+import type { ProtocolRegistryService } from '../protocols/protocol-registry.service.js';
 
 export interface DeviceOperationsDependencies {
   client?: PostgresClient;
@@ -15,6 +16,7 @@ export interface DeviceOperationsDependencies {
   provisioningService?: any;
   commandService?: any;
   mqttGateway?: any;
+  protocolRegistry?: ProtocolRegistryService;
   wss?: any;
   persistAll?: (force?: boolean) => void;
 }
@@ -49,6 +51,7 @@ export class DeviceOperationsController {
   private provisioningService?: any;
   private commandService?: any;
   private mqttGateway?: any;
+  private protocolRegistry?: ProtocolRegistryService;
   private wss?: any;
   private persistAll?: (force?: boolean) => void;
 
@@ -58,6 +61,7 @@ export class DeviceOperationsController {
     this.provisioningService = deps.provisioningService;
     this.commandService = deps.commandService;
     this.mqttGateway = deps.mqttGateway;
+    this.protocolRegistry = deps.protocolRegistry;
     this.wss = deps.wss;
     this.persistAll = deps.persistAll;
   }
@@ -195,23 +199,35 @@ export class DeviceOperationsController {
             }
 
             let isOnline = r.is_online === true;
+            const regInfo = this.protocolRegistry
+              ? this.protocolRegistry.getDeviceClassification(r.hardware_id || '')
+              : null;
+            const onlineMode = regInfo?.device.pairing.onlineVerifyMode;
             const hwCheckLower = (r.hardware_id || '').toLowerCase().trim();
-            const isMeterOrBms = hwCheckLower.includes('smartmetter') || hwCheckLower.includes('smartmeter') || hwCheckLower.includes('bms');
-            const isCamCheck = !hwCheckLower.includes('ocam') && !hwCheckLower.includes('smartsw') && hwCheckLower.includes('cam');
+            const isMeterOrBms = onlineMode
+              ? onlineMode === 'TELEMETRY_WINDOW'
+              : (hwCheckLower.includes('smartmetter') || hwCheckLower.includes('smartmeter') || hwCheckLower.includes('bms'));
+            const skipLiveProbe = onlineMode
+              ? (onlineMode === 'STATUS_ONCE' || onlineMode === 'BLE_ONLY_BYPASS')
+              : ((!hwCheckLower.includes('ocam') && !hwCheckLower.includes('smartsw') && hwCheckLower.includes('cam')) || hwCheckLower.startsWith('wifirf') || hwCheckLower.startsWith('wifrf'));
 
-            if (this.mqttGateway && !isCamCheck) {
+            if (this.mqttGateway && !skipLiveProbe) {
               try {
                 if (isMeterOrBms) {
-                  // Công tơ & BMS: luôn kiểm tra 2 chiều theo telemetry 25s gần nhất
+                  // Công tơ & BMS: luôn kiểm tra 2 chiều theo telemetry trong cửa sổ offlineTimeoutSec
                   const realOnline = Boolean(await this.mqttGateway.isHardwareOnline(r.hardware_id, r.owner_id || targetUser.id));
                   if (realOnline !== isOnline) {
                     isOnline = realOnline;
                     this.client.query('UPDATE device_instances SET is_online = $1 WHERE hardware_id = $2', [isOnline, r.hardware_id]).catch(() => {});
                   }
                 } else {
-                  // Cửa cuốn & Ổ cắm: nếu đang offline HOẶC last_heartbeat đã cũ hơn 45s -> xác thực lại 2 chiều
+                  // Cửa cuốn & Ổ cắm: nếu đang offline HOẶC last_heartbeat cũ hơn ngưỡng động -> xác thực lại 2 chiều
+                  const staleThresholdMs =
+                    regInfo?.device.pairing.offlineTimeoutSec && regInfo.device.pairing.offlineTimeoutSec > 0
+                      ? Math.max(15000, regInfo.device.pairing.offlineTimeoutSec * 1500)
+                      : 45000;
                   const hbMs = r.last_heartbeat ? new Date(r.last_heartbeat).getTime() : 0;
-                  const isStale = !hbMs || isNaN(hbMs) || (Date.now() - hbMs) > 45000;
+                  const isStale = !hbMs || isNaN(hbMs) || (Date.now() - hbMs) > staleThresholdMs;
                   if (!isOnline || isStale) {
                     const realOnline = Boolean(await this.mqttGateway.isHardwareOnline(r.hardware_id, r.owner_id || targetUser.id, isStale));
                     if (realOnline !== isOnline) {
@@ -229,36 +245,32 @@ export class DeviceOperationsController {
             const warrantyUntil = formatSafeDate(r.warranty_end_at, '2028-10-22');
             const warrantyCode = `EW-${(r.hardware_id || '').replace(/-/g, '').toUpperCase()}-24M`;
 
-            const hwLower = (r.hardware_id || '').toLowerCase().trim();
-            const isSocketDev = hwLower.includes('ocam') || hwLower.includes('smartsw') || hwLower.startsWith('sw') || hwLower.includes('sw-') || hwLower.includes('sw_') || hwLower.includes('sw+');
-            const isCamDev = !isSocketDev && hwLower.includes('cam');
-            const isMeterDev = hwLower.includes('smartmetter') || hwLower.includes('smartmeter');
-            const isBmsDev = hwLower.includes('bms');
-            const isUpsDev = hwLower.includes('ups');
-            const isEnergyDev = isMeterDev || isBmsDev || isUpsDev;
+            let resolvedDevType: string;
+            let resolvedModelCode: string;
+            let resolvedModelName: string;
+            let finalDevName: string;
+            let resolvedCategory: string;
 
-            const isHubDoor = hwLower.includes('cuacuon') || hwLower.includes('wifirf-tt') || hwLower.includes('wifirftt') || hwLower.includes('vvcucuon');
-            const isWallDoor = hwLower.includes('amtuong') || hwLower.includes('wifirf-eco') || hwLower.includes('wifirfeco') || hwLower.includes('vvamtuong');
-            const isGlsDoor = hwLower.includes('glsdoor');
-            const isRollDoor = hwLower.includes('rolldoor');
-            const isDoorDev = isHubDoor || isWallDoor || isGlsDoor || isRollDoor;
-
-            const isTempDev = hwLower.includes('tempsensor');
-            const isGasDev = hwLower.includes('gassensor');
-            const isO2Dev = hwLower.includes('o2sensor');
-            const isFlamDev = hwLower.includes('flamsensor');
-            const isEnvDev = isTempDev || isGasDev || isO2Dev || isFlamDev;
-
-            const defaultDevType = isCamDev ? 'Camera' : isSocketDev ? 'Ổ cắm' : isMeterDev ? 'Công tơ điện tử' : isBmsDev ? 'Hệ thống Pin BMS' : isUpsDev ? 'Bộ lưu điện UPS' : (isWallDoor ? 'Cửa cuốn âm tường' : (isGlsDoor ? 'Cửa kính lùa' : (isRollDoor ? 'Cửa tay quay' : (isDoorDev ? 'Cửa cuốn chính' : (isEnvDev ? 'Cảm biến môi trường' : 'Thiết bị khác')))));
-            const defaultDevModelName = isCamDev ? 'AI Camera 360' : isSocketDev ? 'Ổ cắm công tắc thông minh' : isMeterDev ? 'Công tơ điện tử chống giật' : isBmsDev ? 'Hệ thống Pin Lưu Trữ BMS' : isUpsDev ? 'Bộ lưu điện UPS' : (isWallDoor ? 'Cửa cuốn âm tường Austec' : (isGlsDoor ? 'Cửa kính lùa Austec' : (isRollDoor ? 'Cửa tay quay Austec' : (isDoorDev ? 'Cửa cuốn chính Austec' : (isEnvDev ? 'Cảm biến môi trường' : 'Austec Smart Device')))));
-            const defaultDevModelCode = isCamDev ? 'AI_CAMERA_360' : isSocketDev ? 'SMART_SOCKET_SW' : isMeterDev ? 'SMART_METER_PRO' : isBmsDev ? 'SMART_BMS_PRO' : isUpsDev ? 'SMART_UPS_PRO' : (isWallDoor ? 'DOOR_INWALL_ECO' : (isGlsDoor ? 'DOOR_GLSDOOR' : (isRollDoor ? 'DOOR_ROLLDOOR' : (isDoorDev ? 'DOOR_HUB_WIFRFTT' : 'OTHER_CONTROL_DEVICE'))));
-            const defaultDevName = isCamDev ? `Camera ${r.hardware_id}` : isSocketDev ? `Ổ cắm ${r.hardware_id}` : isMeterDev ? `Công tơ ${r.hardware_id}` : isBmsDev ? `BMS ${r.hardware_id}` : (isWallDoor ? 'Cửa cuốn âm tường' : 'Cửa cuốn chính');
-
-            const resolvedDevType = isSocketDev ? 'Ổ cắm' : (isCamDev ? 'Camera' : (isMeterDev ? 'Công tơ điện tử' : isBmsDev ? 'Hệ thống Pin BMS' : (isWallDoor ? 'Cửa cuốn âm tường' : (isGlsDoor ? 'Cửa kính lùa' : (isRollDoor ? 'Cửa tay quay' : (isDoorDev ? 'Cửa cuốn chính' : (r.device_type || defaultDevType)))))));
-            const resolvedModelCode = isSocketDev ? 'SMART_SOCKET_SW' : (isCamDev ? 'AI_CAMERA_360' : (isMeterDev ? 'SMART_METER_PRO' : isBmsDev ? 'SMART_BMS_PRO' : (isWallDoor ? 'DOOR_INWALL_ECO' : (isGlsDoor ? 'DOOR_GLSDOOR' : (isRollDoor ? 'DOOR_ROLLDOOR' : (isDoorDev ? 'DOOR_HUB_WIFRFTT' : (r.model_code || defaultDevModelCode)))))));
-            const resolvedModelName = isSocketDev ? 'Ổ cắm công tắc thông minh' : (isCamDev ? 'AI Camera 360' : (isMeterDev ? 'Công tơ điện tử chống giật' : isBmsDev ? 'Hệ thống Pin Lưu Trữ BMS' : (isWallDoor ? 'Cửa cuốn âm tường Austec' : (isGlsDoor ? 'Cửa kính lùa Austec' : (isRollDoor ? 'Cửa tay quay Austec' : (isDoorDev ? 'Cửa cuốn chính Austec' : (r.model_name || defaultDevModelName)))))));
-            const finalDevName = r.custom_name || (r.model_name && !r.model_name.includes('A900') ? r.model_name : defaultDevName);
-            const resolvedCategory = isCamDev ? 'camera' : (isSocketDev ? 'lightSwitch' : (isEnergyDev ? 'energyManage' : (isDoorDev ? 'rollerDoor' : (isEnvDev ? 'environment' : 'othersControl'))));
+            if (regInfo) {
+              resolvedDevType = regInfo.matched ? regInfo.deviceType : (r.device_type || regInfo.deviceType);
+              resolvedModelCode = regInfo.matched ? regInfo.modelCode : (r.model_code || regInfo.modelCode);
+              resolvedModelName = regInfo.matched ? regInfo.modelName : (r.model_name || regInfo.modelName);
+              finalDevName = r.custom_name || (r.model_name && !r.model_name.includes('A900') ? r.model_name : regInfo.defaultCustomName);
+              resolvedCategory = regInfo.category;
+            } else {
+              const hwLower = (r.hardware_id || '').toLowerCase().trim();
+              const isSocketDev = hwLower.includes('ocam') || hwLower.includes('smartsw') || hwLower.startsWith('sw');
+              const isCamDev = !isSocketDev && hwLower.includes('cam');
+              const isMeterDev = hwLower.includes('smartmetter') || hwLower.includes('smartmeter');
+              const isBmsDev = hwLower.includes('bms');
+              const isUpsDev = hwLower.includes('ups');
+              const isDoorDev = hwLower.includes('cuacuon') || hwLower.includes('amtuong') || hwLower.includes('wifirf') || hwLower.includes('wifrf') || hwLower.includes('glsdoor') || hwLower.includes('rolldoor');
+              resolvedDevType = isSocketDev ? 'Ổ cắm' : isCamDev ? 'Camera' : isMeterDev ? 'Công tơ điện tử' : isBmsDev ? 'Hệ thống Pin BMS' : isDoorDev ? 'Cửa cuốn chính' : (r.device_type || 'Thiết bị khác');
+              resolvedModelCode = r.model_code || 'OTHER_CONTROL_DEVICE';
+              resolvedModelName = r.model_name || 'Austec Smart Device';
+              finalDevName = r.custom_name || resolvedModelName;
+              resolvedCategory = isCamDev ? 'camera' : isSocketDev ? 'lightSwitch' : (isMeterDev || isBmsDev || isUpsDev) ? 'energyManage' : isDoorDev ? 'rollerDoor' : 'othersControl';
+            }
 
             const isOwner = r.user_role === 'OWNER';
             return {
@@ -298,28 +310,16 @@ export class DeviceOperationsController {
             };
           }));
 
-          // Lọc theo danh mục nếu được yêu cầu
+          // Lọc theo 6 nhóm cố định động từ Protocol Registry nếu client truyền query ?category=
           const category = (req.query.category as string || '').toLowerCase().trim();
           let filtered = devices;
-          if (category === 'camera') {
-            filtered = devices.filter(d => {
-              const hw = (d.hardwareId || '').toUpperCase();
-              if (hw.startsWith('OCAM') || hw.includes('SOCKET') || hw.startsWith('SMARTSW')) return false;
-              return d.category === 'camera' ||
-                (d.deviceType || '').toLowerCase() === 'camera' ||
-                hw.startsWith('CAM') || hw.includes('ESP32-CAM') || hw.includes('CAMERA');
-            });
-          } else if (category === 'lightswitch' || category === 'socket') {
-            filtered = devices.filter(d => {
-              const hw = (d.hardwareId || '').toUpperCase();
-              return d.category === 'lightSwitch' ||
-                hw.startsWith('OCAM') || hw.includes('SOCKET') || hw.startsWith('SMARTSW') ||
-                (d.deviceType || '').toLowerCase().includes('công tắc') ||
-                (d.deviceType || '').toLowerCase().includes('ổ cắm') ||
-                (d.modelCode || '').toLowerCase().includes('socket') ||
-                (d.name || '').toLowerCase().includes('ổ cắm') ||
-                (d.name || '').toLowerCase().includes('công tắc');
-            });
+          if (category) {
+            const normalizedFilter =
+              category === 'socket' ? 'lightswitch'
+              : category === 'door' ? 'rollerdoor'
+              : category === 'energy' || category === 'meter' || category === 'bms' ? 'energymanage'
+              : category;
+            filtered = devices.filter((d) => (d.category || '').toLowerCase() === normalizedFilter);
           }
 
           const total = filtered.length;
@@ -411,15 +411,15 @@ export class DeviceOperationsController {
         res.status(400).json({ success: false, error: 'Thiếu thông tin Hardware ID' });
         return;
       }
-      const upperHwId = hardwareId.toUpperCase();
-      const isSocket = upperHwId.startsWith('OCAM') || upperHwId.includes('SOCKET') || upperHwId.includes('OCAM');
-      const isCam = !isSocket && (upperHwId.startsWith('CAM') || upperHwId.includes('CAMERA') || upperHwId.includes('OV2640'));
-      const isMeter = !isSocket && !isCam && (upperHwId.startsWith('SMARTMETTER') || upperHwId.startsWith('SMARTMETER') || upperHwId.includes('METER') || upperHwId.includes('CONGTO'));
-      const defaultDeviceType = isCam ? 'Camera' : isSocket ? 'Ổ cắm' : isMeter ? 'Công tơ điện tử' : 'Cửa cuốn';
-      const resolvedModelCode = isCam ? 'AI_CAMERA_360' : isSocket ? 'SMART_SOCKET_ECO' : isMeter ? 'AUSTEC_SMART_METER' : 'DOOR_GERMAN_ALU';
-      const resolvedModelName = isCam ? 'AI Camera 360' : isSocket ? 'Ổ cắm thông minh Austec' : isMeter ? 'Công tơ điện tử chống giật Austec' : 'Austec Titadoor A900 Super';
-      const category = isCam ? 'camera' : isSocket ? 'lightSwitch' : isMeter ? 'energyManage' : 'rollerDoor';
-      const finalName = customName || deviceName || (isCam ? `Camera ${hardwareId}` : isSocket ? `Ổ cắm ${hardwareId}` : isMeter ? `Công tơ ${hardwareId}` : 'Cửa Cuốn Gia Đình');
+      const pairReg = this.protocolRegistry
+        ? this.protocolRegistry.getDeviceClassification(hardwareId)
+        : null;
+      const isKnownHardwareType = pairReg ? pairReg.matched : false;
+      const defaultDeviceType = pairReg ? pairReg.deviceType : 'Thiết bị khác';
+      const resolvedModelCode = pairReg ? pairReg.modelCode : 'OTHER_CONTROL_DEVICE';
+      const resolvedModelName = pairReg ? pairReg.modelName : 'Austec Smart Device';
+      const category = pairReg ? pairReg.category : 'othersControl';
+      const finalName = customName || deviceName || (pairReg ? pairReg.defaultCustomName : `Thiết bị ${hardwareId}`);
       const finalLocation = location || address || '';
       const finalLat = (lat != null && !isNaN(Number(lat))) ? Number(lat) : ((latitude != null && !isNaN(Number(latitude))) ? Number(latitude) : 21.028511);
       const finalLng = (lng != null && !isNaN(Number(lng))) ? Number(lng) : ((longitude != null && !isNaN(Number(longitude))) ? Number(longitude) : 105.854167);
@@ -430,7 +430,7 @@ export class DeviceOperationsController {
           [hardwareId]
         );
         const resolvedHwId = invRes.rows.length > 0 ? invRes.rows[0].hardware_id : hardwareId;
-        const resolvedDeviceType = (isCam || isSocket)
+        const resolvedDeviceType = isKnownHardwareType
           ? defaultDeviceType
           : (invRes.rows.length > 0 && invRes.rows[0].device_type ? invRes.rows[0].device_type : defaultDeviceType);
 
@@ -445,8 +445,8 @@ export class DeviceOperationsController {
         const ownerPhone = dbUser?.phone_number || '---';
 
         const instRes = await this.client.query(
-          `INSERT INTO device_instances (id, hardware_id, owner_id, owner_name, owner_phone, custom_name, address_display, device_type, model_name, is_online, location_lat, location_lng, subscription_type, subscription_status, warranty_start_at, warranty_end_at, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10, $11, 'STANDARD', 'ACTIVE', NOW()::text, (NOW() + INTERVAL '2 years')::text, NOW()::text)
+          `INSERT INTO device_instances (id, hardware_id, owner_id, owner_name, owner_phone, custom_name, address_display, device_type, model_name, is_online, last_heartbeat, location_lat, location_lng, subscription_type, subscription_status, warranty_start_at, warranty_end_at, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, NOW()::text, $10, $11, 'STANDARD', 'ACTIVE', NOW()::text, (NOW() + INTERVAL '2 years')::text, NOW()::text)
            ON CONFLICT (hardware_id) DO UPDATE SET
              owner_id = EXCLUDED.owner_id,
              owner_name = EXCLUDED.owner_name,
@@ -455,6 +455,7 @@ export class DeviceOperationsController {
              device_type = EXCLUDED.device_type,
              model_name = EXCLUDED.model_name,
              is_online = true,
+             last_heartbeat = NOW()::text,
              address_display = EXCLUDED.address_display,
              location_lat = EXCLUDED.location_lat,
              location_lng = EXCLUDED.location_lng,
@@ -727,12 +728,16 @@ export class DeviceOperationsController {
           );
           await this.client.query(`UPDATE device_inventory SET status = 'IN_WAREHOUSE' WHERE LOWER(hardware_id) = LOWER($1)`, [hardwareId]);
 
-          // Tự động gửi lệnh Factory Reset xuống thiết bị qua MQTT để mạch tự xóa Flash và mở lại BLE ghép nối
-          try {
-            await this.mqttGateway?.publishMessage(`devices/${hardwareId}/camera/cmd`, 'RESET_FACTORY');
-            await this.mqttGateway?.publishMessage(`austec/${hardwareId}/cmd`, 'RESET_FACTORY');
-            await this.mqttGateway?.publishMessage(`austec/${hardwareId}/command`, 'RESET');
-          } catch (_) {}
+          // Chỉ gửi lệnh Factory Reset qua MQTT cho Camera gốc (chỉ firmware Camera hỗ trợ RESET_FACTORY;
+          // KHÔNG gửi "RESET" xuống austec/{hwId}/command vì trên SmartMetter gốc lệnh đó sẽ đóng lại rơ-le điện!)
+          const hwUpperUnpair = String(hardwareId).toUpperCase().trim();
+          const isCamUnpair = !hwUpperUnpair.startsWith('OCAM') && !hwUpperUnpair.startsWith('SMARTSW') &&
+            (hwUpperUnpair.startsWith('CAM') || hwUpperUnpair.includes('CAMERA') || hwUpperUnpair.includes('OV2640'));
+          if (isCamUnpair) {
+            try {
+              await this.mqttGateway?.publishMessage(`devices/${hardwareId}/camera/cmd`, 'RESET_FACTORY');
+            } catch (_) {}
+          }
         }
 
         this.wss?.clients?.forEach((c: any) => {
@@ -1010,12 +1015,19 @@ export class DeviceOperationsController {
       }
 
       if (this.client.getConnected()) {
-        const isCam = hardwareId.toUpperCase().startsWith('CAM');
-        const isSocket = hardwareId.toUpperCase().startsWith('OCAM');
-        const isMeter = hardwareId.toLowerCase().startsWith('smartmetter') || hardwareId.toLowerCase().startsWith('smartmeter') || hardwareId.toLowerCase().includes('meter') || hardwareId.toLowerCase().includes('congto');
+        const regCmd = this.protocolRegistry
+          ? this.protocolRegistry.resolveCommandSpec(hardwareId, command, params)
+          : null;
+        const resolvedCategory = result.resolvedCategory || regCmd?.category || 'othersControl';
+        const resolvedModelCode = result.resolvedModelCode || regCmd?.device.modelCode || '';
+        const canonicalCmd = (result.resolvedCanonicalAction || regCmd?.canonicalAction || command || '').toUpperCase();
+        const isCam = resolvedCategory === 'camera';
+        const isSocket = resolvedCategory === 'lightSwitch';
+        const isMeter = resolvedModelCode === 'SMART_METER_PRO' || Boolean(regCmd?.isMeter);
+        const isBms = resolvedModelCode === 'SMART_BMS_PRO' || Boolean(regCmd?.isBms);
 
         if (isMeter) {
-          const isTurnOn = command === '13' || command === '1' || command === 'ON' || command === 'METER_POWER_ON' || command === 'RESET';
+          const isTurnOn = canonicalCmd === 'TURN_ON' || canonicalCmd === 'RESET' || command === '13' || command === 'ON' || command === 'METER_POWER_ON';
           const relayStatus = isTurnOn ? 'ON' : 'OFF';
           await this.client.query(
             `UPDATE device_instances 
@@ -1027,31 +1039,43 @@ export class DeviceOperationsController {
              WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
             [JSON.stringify(isTurnOn), JSON.stringify(relayStatus), hardwareId]
           );
-        } else if (isSocket || command === '3' || command === '4' || command === 'ON' || command === 'OFF' || command === 'TURN_ON' || command === 'TURN_OFF' || command === 'TOGGLE_RELAY') {
-          let isRelayOn = command === '3' || command === 'ON' || command === 'TURN_ON' || command === '13';
+        } else if (isSocket) {
+          let isRelayOn = canonicalCmd === 'TURN_ON' || command === 'ON' || command === 'TURN_ON' || command === '13';
           if (command === 'TOGGLE_RELAY') {
             const curRes = await this.client.query(`SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`, [hardwareId]);
             const curProps = curRes.rows[0]?.current_properties || {};
             isRelayOn = !(curProps.is_relay_on === true || curProps.relay_state === 'ON');
           }
-          await this.client.query(
-            `UPDATE device_instances 
-             SET current_properties = jsonb_set(
-                   jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_relay_on}', $1::jsonb),
-                   '{relay_state}', $2::jsonb
-                 ),
-                 last_heartbeat = NOW()
-             WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
-            [JSON.stringify(isRelayOn), JSON.stringify(isRelayOn ? 'ON' : 'OFF'), hardwareId]
-          );
-        } else if (isCam || command === '13' || command === '14') {
-          const isStreaming = command === '13' || command === 'STREAM_START';
+          if (canonicalCmd === 'TURN_ON' || canonicalCmd === 'TURN_OFF' || command === 'TOGGLE_RELAY') {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = jsonb_set(
+                     jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_relay_on}', $1::jsonb),
+                     '{relay_state}', $2::jsonb
+                   ),
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
+              [JSON.stringify(isRelayOn), JSON.stringify(isRelayOn ? 'ON' : 'OFF'), hardwareId]
+            );
+          } else {
+            await this.client.query(
+              `UPDATE device_instances SET last_heartbeat = NOW() WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId]
+            );
+          }
+        } else if (isCam) {
+          const isStreaming = canonicalCmd === 'STREAM_START' || command === '13' || command === 'STREAM_START';
           await this.client.query(
             `UPDATE device_instances 
              SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_streaming}', $1::jsonb),
                  last_heartbeat = NOW()
              WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
             [JSON.stringify(isStreaming), hardwareId]
+          );
+        } else if (isBms) {
+          await this.client.query(
+            `UPDATE device_instances SET last_heartbeat = NOW() WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+            [hardwareId]
           );
         } else if (command === 'TOGGLE_CHILD_LOCK') {
           await this.client.query(
@@ -1071,37 +1095,30 @@ export class DeviceOperationsController {
              SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{door_state}', to_jsonb($1::text)),
                  last_heartbeat = NOW()
              WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
-            [command, hardwareId]
+            [canonicalCmd || command, hardwareId]
           );
         }
 
-        // Ghi nhật ký vận hành thực tế đầy đủ gói tin vào blackbox_logs
+        // Ghi nhật ký vận hành thực tế đầy đủ gói tin động vào blackbox_logs
         const actorName = targetUser.fullName || targetUser.email || 'Chủ nhà';
         const actorRole = targetUser.role || 'CUSTOMER';
 
-        const actionCode = isSocket
-          ? (command === 'TURN_ON' || command === 'ON' || command === '13' || command === '1' ? '13'
-             : command === 'TURN_OFF' || command === 'OFF' || command === '14' || command === '0' ? '14'
-             : command === 'STOP' || command === '3' ? '3'
-             : command === 'RF_SETUP' || command === '11' ? '11'
-             : command === 'RF_CLEAR' || command === '12' ? '12' : command)
-          : isCam
-            ? (command === 'STREAM_START' || command === '13' ? '13'
-               : command === 'STREAM_STOP' || command === '14' ? '14' : command)
-            : (command === 'OPEN' || command === '1' ? '1'
-               : command === 'CLOSE' || command === '2' ? '2'
-               : command === 'STOP' || command === '3' ? '3'
-               : command === 'RF_SETUP' || command === '11' ? '11'
-               : command === 'RF_CLEAR' || command === '12' ? '12' : command);
-
-        const mqttTopic = isSocket || (!isCam)
-          ? `USR-330967/${hardwareId}/sub/action`
-          : `devices/${hardwareId}/camera/cmd`;
+        const actionCode = result.resolvedActionCode || regCmd?.actionCode || command;
+        const downlinkTpl = result.resolvedDownlinkTopic || regCmd?.downlinkTopic || '{user}/{hwId}/sub/action';
+        const userPrefix = targetUser.id || 'USR-330967';
+        const userPrefix32 = userPrefix.length > 32 ? userPrefix.slice(0, 32) : userPrefix;
+        const mqttTopic = downlinkTpl
+          .replace(/\{user_32chars\}/g, userPrefix32)
+          .replace(/\{userId\}/g, userPrefix)
+          .replace(/\{user\}/g, userPrefix)
+          .replace(/\{hwId\}/g, hardwareId);
 
         const richPayload = {
           command: command,
+          canonicalAction: canonicalCmd,
           actionCode: String(actionCode),
-          category: isSocket ? 'SOCKET' : isCam ? 'CAMERA' : 'ROLLER_DOOR',
+          category: resolvedCategory,
+          modelCode: resolvedModelCode,
           mqttTopic: mqttTopic,
           transmissionChannel: 'MQTT_GATEWAY',
           parameters: params || {},
@@ -1279,7 +1296,7 @@ export class DeviceOperationsController {
       if (hwId) {
         console.log(`[MediaMTX Hook] ⚠️ Camera [${hwId}] ĐÃ NGẮT luồng RTSP!`);
         if (this.client.getConnected()) {
-          // Chỉ cập nhật is_streaming = false; trạng thái Online/Offline do cơ chế mã 295 quyết định
+          // Chỉ cập nhật is_streaming = false; giữ nguyên trạng thái Online của Camera khi dừng xem luồng
           await this.client.query(
             `UPDATE device_instances
              SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_streaming}', 'false'::jsonb),

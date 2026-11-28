@@ -33,6 +33,8 @@ import { createDevicesRouter } from './modules/devices/devices.routes.js';
 import { createBlackboxRouter } from './modules/blackbox/blackbox.routes.js';
 import { createCskhRouter } from './modules/cskh/cskh.routes.js';
 import { createMqttRouter } from './modules/mqtt/mqtt.routes.js';
+import { createProtocolsRouter } from './modules/protocols/protocol-registry.routes.js';
+import { ProtocolRegistryService } from './modules/protocols/protocol-registry.service.js';
 import { createChatRouter } from './modules/chat/chat.routes.js';
 import { createNotificationsRouter } from './modules/notifications/notifications.routes.js';
 import { ChatRepository } from './modules/chat/chat.repository.js';
@@ -108,9 +110,13 @@ export function createApp() {
   // Database Client Init & Seed
   const persistenceService = new PersistenceService();
   const postgresService = persistenceService.getPostgresService() || new PostgresService();
+  const protocolRegistry = new ProtocolRegistryService(postgresClient);
 
   postgresClient.connect().then(ok => {
     if (ok) {
+      protocolRegistry.init().catch(err => {
+        console.warn('[Server] Lỗi init ProtocolRegistry:', err.message);
+      });
       if (postgresService) {
         postgresService.initTables().then(async () => {
           await postgresService.seedInitialMetadata();
@@ -186,7 +192,7 @@ export function createApp() {
     existingBackup?.deviceInventory || [],
     existingBackup?.deviceInstances || []
   );
-  const commandService = new CommandService(blackboxService, hotCache);
+  const commandService = new CommandService(blackboxService, hotCache, undefined, protocolRegistry);
   const supportService = new SupportService(hotCache);
 
   const mqttGateway = new MqttGateway(postgresService, blackboxService, hotCache, (hwId, state) => {
@@ -195,6 +201,9 @@ export function createApp() {
         client.send(JSON.stringify({ type: 'DEVICE_STATE_CHANGE', hardwareId: hwId, state }));
       }
     });
+  }, protocolRegistry);
+  protocolRegistry.onUpdate(() => {
+    mqttGateway.syncDynamicSubscriptions();
   });
   mqttGateway.start(1883).catch(e => console.warn('[Server] MQTT Gateway warning:', e.message));
   commandService.setMqttGateway(mqttGateway);
@@ -249,6 +258,7 @@ export function createApp() {
     provisioningService,
     commandService,
     mqttGateway,
+    protocolRegistry,
     wss,
     persistAll,
   }));
@@ -256,7 +266,8 @@ export function createApp() {
   app.use('/api', createCskhRouter(postgresClient));
   app.use('/api', createChatRouter(postgresClient));
   app.use('/api', createNotificationsRouter(postgresClient));
-  app.use('/api', createMqttRouter(mqttGateway));
+  app.use('/api', createMqttRouter(mqttGateway, protocolRegistry));
+  app.use('/api', createProtocolsRouter(protocolRegistry));
 
   // ==========================================
   // MEDIAMTX DIRECT HOOKS & AUTH ALIASES

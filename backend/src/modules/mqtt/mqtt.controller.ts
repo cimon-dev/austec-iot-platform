@@ -3,10 +3,14 @@ import { exec } from 'child_process';
 import { Controller, Get, Post } from '../../core/decorators/index.js';
 import { MqttGateway } from '../../services/mqtt.gateway.js';
 import { liveScannerService } from '../../services/live-scanner.service.js';
+import { ProtocolRegistryService } from '../protocols/protocol-registry.service.js';
 
 @Controller()
 export class MqttController {
-  constructor(private mqttGateway: MqttGateway) {}
+  constructor(
+    private mqttGateway: MqttGateway,
+    private protocolRegistry?: ProtocolRegistryService
+  ) {}
 
   @Get('/mqtt/status')
   public async getMqttStatus(_req: Request, res: Response) {
@@ -38,7 +42,19 @@ export class MqttController {
         res.status(400).json({ success: false, isOnline: false, error: 'hardwareId is required' });
         return;
       }
-      const isOnline = await this.mqttGateway.isHardwareOnline(hwId, userId);
+      const upperHw = hwId.toUpperCase();
+      const matched = this.protocolRegistry?.matchDevice(hwId);
+      const isBypassMode = matched
+        ? matched.device.pairing.onlineVerifyMode === 'BLE_ONLY_BYPASS'
+        : (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
+      let isOnline = await this.mqttGateway.isHardwareOnline(hwId, userId);
+
+      // Các dòng thiết bị đang cấu hình BLE_ONLY_BYPASS trong Protocol Registry (VD WIFIRF gốc chưa gửi /onboard)
+      // được phép hoàn tất ghép nối trực tiếp sau khi App đã nạp BLE/SoftAP thành công.
+      if (!isOnline && isBypassMode) {
+        isOnline = true;
+      }
+
       res.json({ success: true, hardwareId: hwId, isOnline });
     } catch (e: any) {
       res.status(500).json({ success: false, isOnline: false, error: e.message });
@@ -120,7 +136,7 @@ export class MqttController {
   @Get('/devices/discovered-hardware')
   public async getDiscoveredHardware(_req: Request, res: Response) {
     try {
-      const devices = await liveScannerService.getDiscoveredDevices();
+      const devices = await liveScannerService.getDiscoveredDevices(this.protocolRegistry);
       res.json({ success: true, devices });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });

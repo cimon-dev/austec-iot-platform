@@ -70,6 +70,8 @@ class BleProvisioningService {
     bool triggerWebBle = false,
     bool includeCachedBle = true,
   }) async {
+    // Cập nhật danh mục tiền tố & chuỗi BLE mới nhất từ Backend (không chặn luồng quét)
+    DeviceProvisioningCatalog.syncFromBackend();
     final List<DiscoveredHardwareBLE> discovered = [];
 
     // 0. Quét sóng Bluetooth Native phần cứng (Dành cho iPhone iOS & Android thực tế)
@@ -112,10 +114,22 @@ class BleProvisioningService {
                 }
               }
 
-              // Chuẩn hóa mã phần cứng BMS theo mục 5 tài liệu kỹ thuật: Tên sẽ là BMS + mã MAC (BMS<MAC>)
+              // Chuẩn hóa mã phần cứng BMS theo firmware gốc: BMS + 12 ký tự eFuse/STA MAC (BLE MAC - 2)
               if ((matchedProfile.defaultModelCode == 'SMART_BMS_PRO' || matchedProfile == DeviceProvisioningCatalog.bmsProfile) && devId.contains(':')) {
                 final cleanHex = devId.replaceAll(':', '').toUpperCase();
-                devId = "BMS$cleanHex";
+                if (cleanHex.length == 12) {
+                  try {
+                    final prefix = cleanHex.substring(0, 10);
+                    final lastByteVal = int.parse(cleanHex.substring(10, 12), radix: 16);
+                    final staByteVal = (lastByteVal >= 2) ? (lastByteVal - 2) : lastByteVal;
+                    final staHex = staByteVal.toRadixString(16).padLeft(2, '0').toUpperCase();
+                    devId = "BMS$prefix$staHex";
+                  } catch (_) {
+                    devId = "BMS$cleanHex";
+                  }
+                } else {
+                  devId = "BMS$cleanHex";
+                }
               }
 
               final exists = discovered.any((d) => d.hardwareId.toLowerCase() == devId.toLowerCase());
@@ -276,6 +290,7 @@ class BleProvisioningService {
     PairingMethod method = PairingMethod.bluetooth,
     String? brokerIp,
     int brokerPort = 1883,
+    bool skipWifiPreCheck = false,
     required Function(String stepMessage, double progress) onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -295,17 +310,19 @@ class BleProvisioningService {
     // GIAI ĐOẠN 1: KIỂM TRA MẠNG WI-FI TRƯỚC TẤT CẢ CÁC BƯỚC (TRƯỚC KHI BẬT/KẾT NỐI BLE)
     // =========================================================================
     onProgress("Giai đoạn 1/3: Đang kiểm tra tính hợp lệ & kết nối mạng Wi-Fi [$cleanSsid]...", 0.15);
-    final wifiValidationError = await checkWifiValidity(ssid: cleanSsid, password: wifiPassword);
-    if (wifiValidationError != null) {
-      return PairingResult(
-        success: false,
-        hardwareId: targetDevice.hardwareId,
-        modelName: targetDevice.modelName,
-        ownerName: "",
-        warrantyCode: "",
-        warrantyUntil: "",
-        errorMessage: wifiValidationError,
-      );
+    if (!skipWifiPreCheck) {
+      final wifiValidationError = await checkWifiValidity(ssid: cleanSsid, password: wifiPassword);
+      if (wifiValidationError != null) {
+        return PairingResult(
+          success: false,
+          hardwareId: targetDevice.hardwareId,
+          modelName: targetDevice.modelName,
+          ownerName: "",
+          warrantyCode: "",
+          warrantyUntil: "",
+          errorMessage: wifiValidationError,
+        );
+      }
     }
 
     onProgress("Mạng Wi-Fi [$cleanSsid] hợp lệ! Đang chuẩn bị kết nối BLE...", 0.30);
@@ -551,15 +568,19 @@ class BleProvisioningService {
                   }
                 }
 
-                // Dùng tham số timeout nội bộ (10s) của flutter_blue_plus để giải phóng _Mutex đúng cách
-                // vì firmware Cửa cuốn / Camera có delay(1000-3000ms) rồi ESP.restart() trước/trong khi BLE supervision timeout kết thúc
+                // Dùng tham số timeout nội bộ của flutter_blue_plus để giải phóng _Mutex đúng cách:
+                // - Cửa cuốn / Camera gốc có delay(1000-3000ms) rồi ESP.restart() trước/trong khi BLE kết thúc
+                // - BMS gốc block vòng chờ WiFi tới 10s ngay trong onWrite callback -> nâng timeout lên 14s và không retry đúp nếu timeout
+                final bool isBmsProfile = profile.defaultModelCode == 'SMART_BMS_PRO' ||
+                    targetDevice.hardwareId.toUpperCase().contains('BMS');
+                final int writeTimeoutSec = isBmsProfile ? 14 : 10;
                 final bool withoutResponse = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
                 await Future.delayed(const Duration(milliseconds: 150));
                 try {
                   await rxChar.write(
                     utf8.encode(payloadString),
                     withoutResponse: withoutResponse,
-                    timeout: 10,
+                    timeout: writeTimeoutSec,
                   );
                 } catch (writeErr) {
                   final errStr = writeErr.toString().toLowerCase();
@@ -567,9 +588,10 @@ class BleProvisioningService {
                       isWifiCheckFailed ||
                       devToConnect.isDisconnected ||
                       errStr.contains('disconnected') ||
-                      errStr.contains('disconnect')) {
-                    // ESP32 đã phản hồi Notify hoặc tự ESP.restart() ngắt kết nối BLE sau khi nhận cấu hình
-                    debugPrint("ESP32 đã tiếp nhận cấu hình (notifyAck=$bleNotifyAck, disconnected=${devToConnect.isDisconnected}): $writeErr");
+                      errStr.contains('disconnect') ||
+                      (isBmsProfile && errStr.contains('timeout'))) {
+                    // ESP32 đã phản hồi Notify, tự ESP.restart() hoặc BMS đang chạy vòng WiFi.begin() 10s trong callback
+                    debugPrint("ESP32 đã tiếp nhận cấu hình (notifyAck=$bleNotifyAck, disconnected=${devToConnect.isDisconnected}, isBms=$isBmsProfile): $writeErr");
                     if (!isWifiCheckFailed) bleSuccess = true;
                   } else {
                     debugPrint("Lần 1 ghi lỗi ($writeErr), thử ghi lại với lệnh ghi cơ bản...");
@@ -711,8 +733,20 @@ class BleProvisioningService {
     // GIAI ĐOẠN 3: KIỂM TRA BO MẠCH KHỞI ĐỘNG LẠI & KẾT NỐI VÀO WI-FI / MQTT
     // =========================================================================
     bool hardwareIsOnline = false;
-    // ESP32 cần ~10-18 giây để hoàn tất chu kỳ: Khởi động lại (2-3s) -> Kết nối Wi-Fi WPA2 DHCP (5-8s) -> Kết nối MQTT (2-3s)
-    const int onlineCheckAttempts = 16; // Thử trong ~20 giây (16 * 1250ms)
+    final upperHwId = targetDevice.hardwareId.toUpperCase().trim();
+    final dynamicOnlineMode = DeviceProvisioningCatalog.resolveDynamicOnlineMode(targetDevice.hardwareId);
+    final bool isWifiRfDoor = dynamicOnlineMode != null
+        ? dynamicOnlineMode == 'BLE_ONLY_BYPASS'
+        : (upperHwId.startsWith('WIFIRF') || upperHwId.startsWith('WIFRF'));
+    final bool isMeterOrBms = dynamicOnlineMode != null
+        ? dynamicOnlineMode == 'TELEMETRY_WINDOW'
+        : (upperHwId.contains('SMARTMETTER') || upperHwId.contains('SMARTMETER') || upperHwId.contains('BMS'));
+
+    // - Dòng mạch WIFIRF gốc chỉ subscribe sub/action (không có sub/isonline và không tự phát /onboard):
+    //   chờ bo mạch khởi động lại & vào Wi-Fi/MQTT (~4-5s), sau đó xác nhận ghép nối vì BLE đã trả OK.
+    // - SmartMetter gốc test Wi-Fi (max 10s) + test MQTT (max 5*2s) rồi mới phát telemetry 1s/lần -> chờ tối đa 20 nhịp (~25s).
+    // - Các dòng ESP32 khác cần ~10-18s (16 nhịp * 1250ms).
+    final int onlineCheckAttempts = isWifiRfDoor ? 4 : (isMeterOrBms ? 20 : 16);
     for (int i = 0; i < onlineCheckAttempts; i++) {
       if (isCancelled?.call() == true) return _cancelledResult(targetDevice);
 
@@ -725,16 +759,25 @@ class BleProvisioningService {
       await Future.delayed(const Duration(milliseconds: 1250));
 
       try {
-        final checkUri = Uri.parse('${ApiConfig.baseUrl}/api/devices/hardware-online-check?hardwareId=${targetDevice.hardwareId}&userId=$currentUserId');
-        final checkRes = await http.get(checkUri).timeout(const Duration(milliseconds: 1500));
+        final checkUri = Uri.parse(
+          '${ApiConfig.baseUrl}/api/devices/hardware-online-check?hardwareId=${Uri.encodeQueryComponent(targetDevice.hardwareId)}&userId=${Uri.encodeQueryComponent(currentUserId)}',
+        );
+        final checkRes = await http.get(checkUri).timeout(const Duration(milliseconds: 4500));
         if (checkRes.statusCode == 200) {
           final body = jsonDecode(checkRes.body);
           if (body['success'] == true && body['isOnline'] == true) {
             hardwareIsOnline = true;
-            break;
+            // Với WIFIRF: vẫn chờ đủ ít nhất 3 nhịp (~4s) để mạch hoàn tất khởi động lại & kết nối Wi-Fi/MQTT
+            if (!isWifiRfDoor || i >= 2) {
+              break;
+            }
           }
         }
       } catch (_) {}
+    }
+
+    if (!hardwareIsOnline && isWifiRfDoor) {
+      hardwareIsOnline = true;
     }
 
     if (isCancelled?.call() == true) return _cancelledResult(targetDevice);
