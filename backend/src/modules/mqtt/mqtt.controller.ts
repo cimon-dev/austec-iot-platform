@@ -3,10 +3,14 @@ import { exec } from 'child_process';
 import { Controller, Get, Post } from '../../core/decorators/index.js';
 import { MqttGateway } from '../../services/mqtt.gateway.js';
 import { liveScannerService } from '../../services/live-scanner.service.js';
+import { ProtocolRegistryService } from '../protocols/protocol-registry.service.js';
 
 @Controller()
 export class MqttController {
-  constructor(private mqttGateway: MqttGateway) {}
+  constructor(
+    private mqttGateway: MqttGateway,
+    private protocolRegistry?: ProtocolRegistryService
+  ) {}
 
   @Get('/mqtt/status')
   public async getMqttStatus(_req: Request, res: Response) {
@@ -39,13 +43,15 @@ export class MqttController {
         return;
       }
       const upperHw = hwId.toUpperCase();
-      const isWifiRfDoor = upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF');
+      const matched = this.protocolRegistry?.matchDevice(hwId);
+      const isBypassMode = matched
+        ? matched.device.pairing.onlineVerifyMode === 'BLE_ONLY_BYPASS'
+        : (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
       let isOnline = await this.mqttGateway.isHardwareOnline(hwId, userId);
 
-      // Mạch WIFIRF gốc chỉ đăng ký topic sub/action (không có sub/isonline và không gửi gói /onboard khi boot).
-      // Endpoint này chỉ được gọi sau khi App đã nạp cấu hình BLE/SoftAP thành công sang bo mạch,
-      // nên cho phép hoàn tất ghép nối trực tiếp thay vì kẹt timeout ở sub/isonline.
-      if (!isOnline && isWifiRfDoor) {
+      // Các dòng thiết bị đang cấu hình BLE_ONLY_BYPASS trong Protocol Registry (VD WIFIRF gốc chưa gửi /onboard)
+      // được phép hoàn tất ghép nối trực tiếp sau khi App đã nạp BLE/SoftAP thành công.
+      if (!isOnline && isBypassMode) {
         isOnline = true;
       }
 
@@ -130,7 +136,7 @@ export class MqttController {
   @Get('/devices/discovered-hardware')
   public async getDiscoveredHardware(_req: Request, res: Response) {
     try {
-      const devices = await liveScannerService.getDiscoveredDevices();
+      const devices = await liveScannerService.getDiscoveredDevices(this.protocolRegistry);
       res.json({ success: true, devices });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });

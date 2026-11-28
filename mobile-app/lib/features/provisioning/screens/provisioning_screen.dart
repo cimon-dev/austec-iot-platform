@@ -355,6 +355,29 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
           }
         }
 
+        // Tự động chuẩn hóa mã phần cứng BMS nếu hệ điều hành chỉ trả về địa chỉ MAC Bluetooth
+        if ((matchedProfile.defaultModelCode == 'SMART_BMS_PRO' ||
+                matchedProfile == DeviceProvisioningCatalog.bmsProfile) &&
+            devId.contains(':')) {
+          final cleanHex = devId.replaceAll(':', '').toUpperCase();
+          if (cleanHex.length == 12) {
+            try {
+              final prefix = cleanHex.substring(0, 10);
+              final lastByteVal =
+                  int.parse(cleanHex.substring(10, 12), radix: 16);
+              final staByteVal =
+                  (lastByteVal >= 2) ? (lastByteVal - 2) : lastByteVal;
+              final staHex =
+                  staByteVal.toRadixString(16).padLeft(2, '0').toUpperCase();
+              devId = "BMS$prefix$staHex";
+            } catch (_) {
+              devId = "BMS$cleanHex";
+            }
+          } else {
+            devId = "BMS$cleanHex";
+          }
+        }
+
         final idx = list.indexWhere(
             (d) => d.hardwareId.toLowerCase() == devId.toLowerCase());
         final newDev = DiscoveredHardwareBLE(
@@ -848,6 +871,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       method: _selectedMethod,
       brokerIp: _brokerIp,
       brokerPort: _brokerPort,
+      skipWifiPreCheck: true,
       isCancelled: () => !_isProvisioning,
       onProgress: (step, progress) {
         if (mounted && _isProvisioning) {

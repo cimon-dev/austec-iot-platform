@@ -49,3 +49,10 @@ data/*.tmp
 # Mobile build binaries
 *.apk
 mobile-app/*.apk
+
+# Local-only Dev Protocol Studio (not pushed to git)
+web-admin/src/app/protocol/
+web-admin/src/app/api/dev-protocol-auth/
+web-admin/src/data/device-protocol-spec.ts
+web-admin/src/data/dev-protocol-registry.ts
+web-admin/src/data/mqtt-ws-sniffer.ts

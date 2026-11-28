@@ -1,473 +1,348 @@
 "use client";
 
-import React, { useState } from "react";
-import { toast } from "sonner";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth } from "../../context/AuthContext";
-import { useLanguage } from "../../context/LanguageContext";
-import { useTheme } from "../../context/ThemeContext";
-import { 
-  ShieldCheck, 
-  Lock, 
-  Mail, 
-  Smartphone, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  CheckCircle2, 
-  AlertCircle,
-  KeyRound,
-  ShieldAlert,
-  Server,
+import { GoogleLogin } from "@react-oauth/google";
+import { useCustomerAuth } from "@/customer/context/CustomerAuthContext";
+import { useLanguage } from "@/context/LanguageContext";
+import { useTheme } from "@/context/ThemeContext";
+import {
+  Home,
+  Lock,
+  User,
+  Eye,
+  EyeOff,
+  ArrowRight,
   Sun,
   Moon,
   Languages,
-  Check
+  Loader2,
+  DoorOpen,
+  Video,
+  Zap,
 } from "lucide-react";
+import { toast } from "sonner";
 
-export default function LoginPage() {
+export default function CustomerLoginPage() {
   const router = useRouter();
-  const { login, quickSwitchRole } = useAuth();
-  const { t, language, setLanguage } = useLanguage();
+  const { login, loginWithGoogle, authConfig, isAuthenticated } = useCustomerAuth();
+  const { language, setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
-  const [authMethod, setAuthMethod] = useState<"email" | "phone">("email");
-  const [identifier, setIdentifier] = useState("austec.admin@gmail.com");
-  const [password, setPassword] = useState("Austec123!@#");
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [otpCode, setOtpCode] = useState("123456");
-  const [step, setStep] = useState<"credentials" | "2fa">("credentials");
-  const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const googleClientId =
+    authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      router.replace("/");
+    }
+  }, [isAuthenticated, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMessage(null);
+    setErrorMsg(null);
     setIsLoading(true);
-
     try {
-      const validPwd = (password === "••••••••••••" || !password) ? "Austec123!@#" : password;
-
-      if (step === "credentials") {
-        // Validate credentials
-        if (!identifier.trim()) {
-          setErrorMessage(language === "vi" ? "Vui lòng nhập Email hoặc Số điện thoại" : "Please enter email or phone number");
-          setIsLoading(false);
-          return;
-        }
-
-        // Nếu là admin, hiển thị bước xác thực 2FA (Zero-Trust)
-        if (identifier.toLowerCase().includes("admin")) {
-          // Thử đăng nhập để kiểm tra mật khẩu trước
-          const checkRes = await login({ identifier, password: validPwd, rememberMe });
-          if (!checkRes.success) {
-            setErrorMessage(checkRes.error || "Mật khẩu không chính xác. Mật khẩu mẫu: Austec123!@# hoặc 123456");
-            setIsLoading(false);
-            return;
-          }
-          setStep("2fa");
-          setIsLoading(false);
-          return;
-        }
-
-        const res = await login({ identifier, password: validPwd, rememberMe });
-        if (res.success) {
-          router.push("/");
-        } else {
-          setErrorMessage(res.error || "Đăng nhập thất bại");
-        }
+      const res = await login(identifier, password);
+      if (res.success) {
+        toast.success(
+          language === "vi"
+            ? "Đăng nhập thành công! Chào mừng về nhà."
+            : "Signed in successfully! Welcome home."
+        );
+        router.push("/");
       } else {
-        // 2FA step
-        const cleanOtp = (otpCode || "").trim();
-        if (cleanOtp && cleanOtp !== "123456" && cleanOtp !== "000000") {
-          setErrorMessage("Mã xác thực 2FA không chính xác. Mã mẫu hệ thống là: 123456");
-          setIsLoading(false);
-          return;
-        }
-
-        const res = await login({ identifier, password: validPwd, otp: cleanOtp || "123456", rememberMe });
-        if (res.success) {
-          router.push("/");
-        } else {
-          setErrorMessage(res.error || "Xác thực 2FA không chính xác");
-        }
+        setErrorMsg(res.error || "Đăng nhập thất bại.");
       }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Lỗi kết nối máy chủ xác thực");
     } finally {
       setIsLoading(false);
     }
   };
 
-  const fillQuickAccount = (type: "admin" | "cskh" | "customer") => {
-    if (type === "admin") {
-      setAuthMethod("email");
-      setIdentifier("austec.admin@gmail.com");
-      setPassword("Austec123!@#");
-      setOtpCode("123456");
-    } else if (type === "cskh") {
-      setAuthMethod("email");
-      setIdentifier("cskh.austec01@austec.vn");
-      setPassword("123456");
-      setOtpCode("123456");
-    } else {
-      setAuthMethod("phone");
-      setIdentifier("0912345678");
-      setPassword("123456");
-      setOtpCode("123456");
+  const handleGoogleLogin = async (credential?: string) => {
+    if (!credential) return;
+    setErrorMsg(null);
+    setIsLoading(true);
+    try {
+      const res = await loginWithGoogle(credential);
+      if (res.success) {
+        toast.success(
+          res.isNewUser
+            ? language === "vi"
+              ? "Đã tự động tạo tài khoản và đăng nhập bằng Google thành công!"
+              : "Account created and signed in with Google!"
+            : language === "vi"
+            ? "Đăng nhập bằng Google thành công!"
+            : "Signed in with Google successfully!"
+        );
+        router.push("/");
+      } else {
+        setErrorMsg(res.error || "Đăng nhập Google thất bại.");
+      }
+    } finally {
+      setIsLoading(false);
     }
-    setErrorMessage(null);
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col md:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Top Floating Controls: Language & Theme */}
-      <div className="absolute top-6 right-6 z-50 flex items-center gap-3">
-        <button
-          onClick={() => setLanguage(language === "vi" ? "en" : "vi")}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 text-xs font-semibold backdrop-blur-md shadow-sm hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-        >
-          <Languages className="w-3.5 h-3.5 text-cyan-500" />
-          <span className="uppercase">{language}</span>
-        </button>
-
-        <button
-          onClick={toggleTheme}
-          className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 backdrop-blur-md shadow-sm hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-        >
-          {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-500" />}
-        </button>
-      </div>
-
-      {/* LEFT PANEL: Enterprise Security & Brand Showcase */}
-      <div className="hidden md:flex md:w-1/2 p-12 flex-col justify-between border-r border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 relative overflow-hidden">
-        {/* Subtle background glow */}
-        <div className="absolute -top-32 -left-32 w-96 h-96 bg-cyan-500/10 dark:bg-cyan-500/5 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-indigo-500/10 dark:bg-indigo-500/5 rounded-full blur-3xl pointer-events-none"></div>
-
-        {/* Brand Header */}
-        <div className="relative z-10 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white border border-slate-700/80 flex items-center justify-center font-bold text-xl shadow-lg">
-            <span className="bg-gradient-to-tr from-cyan-400 to-indigo-400 bg-clip-text text-transparent">A</span>
+    <div className="h-screen w-full overflow-y-auto bg-[#F6F7F9] dark:bg-[#0D1015] text-[#11161F] dark:text-[#F3F5F8] flex flex-col lg:flex-row">
+      {/* Left Showcase Panel (Desktop) */}
+      <div className="hidden lg:flex lg:w-7/12 relative overflow-hidden bg-[#151A22] text-white p-12 flex-col justify-between border-r border-[#252D3A]">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-blue-600 flex items-center justify-center p-2 shadow-lg">
+            <img src="/logo-app.webp" alt="Austec" className="w-full h-full object-contain rounded" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              AUSTEC CLOUD
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                ZERO-TRUST SECURE
-              </span>
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-              Hệ thống Quản trị & Vận hành IoT Cấp Doanh Nghiệp
-            </p>
+            <h1 className="text-base font-extrabold tracking-tight">AUSTEC SMART HOME</h1>
+            <p className="text-xs text-[#9BA4B2] font-mono">Web Desktop Cockpit • Cloud & Realtime IoT</p>
           </div>
         </div>
 
-        {/* Security Core Pillars */}
-        <div className="relative z-10 my-12 space-y-6 max-w-lg">
-          <div className="space-y-2">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
-              Kiến trúc Bảo mật Cao nhất
+        <div className="max-w-xl space-y-6 my-auto">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-600/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
+            <Home className="w-3.5 h-3.5" />
+            <span>
+              {language === "vi"
+                ? "Hệ sinh thái Nhà thông minh Austec trên trình duyệt"
+                : "Austec Smart Home Ecosystem on Web"}
             </span>
-            <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
-              Quản trị tập trung, an toàn tuyệt đối mọi thiết bị phần cứng.
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Mọi gói tin điều khiển, kết nối MQTT 8883 TLS và thông tin định danh đều được mã hóa đa tầng và ghi nhật ký Hộp đen SHA-256 bất biến.
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 pt-4">
-            <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-sm shadow-sm flex items-start gap-3.5">
-              <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 dark:text-white">Xác Thực Đa Yếu Tố (MFA / 2FA)</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Bảo vệ chống chiếm đoạt tài khoản bằng mã số OTP thời gian thực qua SMS hoặc Authenticator.
-                </p>
-              </div>
-            </div>
+          <h2 className="text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight">
+            {language === "vi"
+              ? "Điều khiển toàn bộ ngôi nhà của bạn trực quan chỉ với 1 cú nhấp chuột."
+              : "Control your entire smart home intuitively with one-click precision."}
+          </h2>
 
-            <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-sm shadow-sm flex items-start gap-3.5">
-              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0">
-                <KeyRound className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 dark:text-white">Chữ Ký Số Lệnh (HMAC-SHA256)</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Ngăn chặn hoàn toàn tấn công giả mạo (Man-in-the-Middle) và replay attack trên sóng không dây.
-                </p>
-              </div>
-            </div>
+          <p className="text-sm text-[#9BA4B2] leading-relaxed">
+            {language === "vi"
+              ? "Đồng bộ tức thời với ứng dụng di động Austec Smart Home: vận hành cửa cuốn, giám sát dàn Camera WebRTC 4K, theo dõi công tơ chống giật & hệ thống Pin BMS 16S, phân quyền thành viên gia đình và chat trực tiếp với kỹ thuật viên CSKH."
+              : "Real-time synchronization with the Austec mobile app: operate roller doors, monitor 4K WebRTC camera walls, inspect SmartMetter & 16S BMS battery cells, manage family permissions, and chat live with support."}
+          </p>
 
-            <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-sm shadow-sm flex items-start gap-3.5">
-              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
-                <Server className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 dark:text-white">Hạ Tầng Microsecond Caching</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Bộ nhớ đệm Redis Hot Cache phản hồi tức thì dưới 0.3 mili-giây, hỗ trợ hàng triệu phiên đồng thời.
-                </p>
-              </div>
+          <div className="grid grid-cols-3 gap-3 pt-2">
+            <div className="p-4 rounded-2xl bg-[#1C232E] border border-[#252D3A] space-y-1.5">
+              <DoorOpen className="w-5 h-5 text-blue-400" />
+              <div className="text-xs font-bold">Cửa cuốn & Ổ cắm</div>
+              <p className="text-[11px] text-[#9BA4B2]">Điều khiển 1-Click, khóa trẻ em & lịch sử hộp đen</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#1C232E] border border-[#252D3A] space-y-1.5">
+              <Video className="w-5 h-5 text-cyan-400" />
+              <div className="text-xs font-bold">Camera Wall 4K</div>
+              <p className="text-[11px] text-[#9BA4B2]">Xem đồng thời 4–9 camera trực tiếp trên màn hình lớn</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#1C232E] border border-[#252D3A] space-y-1.5">
+              <Zap className="w-5 h-5 text-amber-400" />
+              <div className="text-xs font-bold">Công tơ & BMS 16S</div>
+              <p className="text-[11px] text-[#9BA4B2]">Giám sát điện năng kW, điện áp từng cell & cảnh báo</p>
             </div>
           </div>
         </div>
 
-        {/* Footer Security Badges */}
-        <div className="relative z-10 pt-6 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-            <span className="font-mono text-[11px]">ISO 27001 & SOC-2 COMPLIANT READY</span>
-          </div>
-          <span>&copy; 2026 Austec Smart IoT</span>
+        <div className="flex items-center justify-between text-xs text-[#6B7484] font-mono">
+          <span>© 2026 AUSTEC GROUP • All rights reserved</span>
         </div>
       </div>
 
-      {/* RIGHT PANEL: Login Form Card */}
-      <div className="flex-1 flex items-center justify-center p-6 md:p-12">
-        <div className="w-full max-w-md space-y-6">
-          {/* Header */}
-          <div className="space-y-2 text-center md:text-left">
-            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              {step === "credentials" 
-                ? (language === "vi" ? "Đăng Nhập Cổng Quản Trị" : "Sign in to Admin Portal") 
-                : (language === "vi" ? "Xác Thực Bảo Mật 2FA" : "Two-Factor Authentication")}
+      {/* Right Login Card */}
+      <div className="flex-1 flex flex-col justify-between p-6 sm:p-10">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5 lg:hidden">
+            <img src="/logo-app.webp" alt="Austec" className="w-8 h-8 rounded-xl" />
+            <span className="font-extrabold text-sm">AUSTEC SMART HOME</span>
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setLanguage(language === "vi" ? "en" : "vi")}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] text-xs font-semibold cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5 text-blue-500" />
+              <span className="uppercase">{language}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] cursor-pointer"
+            >
+              {theme === "dark" ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-700" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="w-full max-w-md mx-auto my-auto space-y-6">
+          <div>
+            <h2 className="text-2xl font-extrabold tracking-tight">
+              {language === "vi" ? "Đăng nhập Nhà của tôi" : "Sign in to My Home"}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {step === "credentials"
-                ? (language === "vi" 
-                    ? "Nhập Email hoặc Số điện thoại để truy cập hệ thống bảo mật cao" 
-                    : "Enter your verified email or mobile phone to continue")
-                : (language === "vi"
-                    ? "Nhập mã số 6 chữ số từ ứng dụng Authenticator / SMS của bạn"
-                    : "Enter the 6-digit verification code from your Authenticator / SMS")}
+            <p className="text-xs text-[#525D6F] dark:text-[#9BA4B2] mt-1">
+              {language === "vi"
+                ? "Sử dụng tài khoản ứng dụng Austec Smart Home để tiếp tục."
+                : "Use your Austec Smart Home mobile account to continue."}
             </p>
           </div>
 
-          {/* Quick Demo Switcher Chips */}
-          <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-            <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400 block">
-              {language === "vi" ? "Tài khoản mẫu thử nghiệm tức thì:" : "Quick Demo Accounts:"}
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => fillQuickAccount("admin")}
-                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-800 dark:text-slate-200 hover:border-cyan-500 transition-colors shadow-sm truncate"
-              >
-                1. Master Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => fillQuickAccount("cskh")}
-                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-800 dark:text-slate-200 hover:border-cyan-500 transition-colors shadow-sm truncate"
-              >
-                2. CSKH Lead
-              </button>
-              <button
-                type="button"
-                onClick={() => fillQuickAccount("customer")}
-                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-800 dark:text-slate-200 hover:border-cyan-500 transition-colors shadow-sm truncate"
-              >
-                3. App End-User
-              </button>
-            </div>
-          </div>
-
-          {/* Error Message Box */}
-          {errorMessage && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 flex items-start gap-2.5 text-xs text-rose-600 dark:text-rose-400 animate-in fade-in duration-150">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+          {errorMsg && (
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-400 font-medium">
+              {errorMsg}
             </div>
           )}
 
-          {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {step === "credentials" ? (
-              <>
-                {/* Method Tabs: Email vs Phone */}
-                <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMethod("email"); setIdentifier("austec.admin@gmail.com"); }}
-                    className={`flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMethod === "email"
-                        ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
-                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                    }`}
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Email công vụ</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMethod("phone"); setIdentifier("0944102588"); }}
-                    className={`flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMethod === "phone"
-                        ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
-                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span>Số điện thoại</span>
-                  </button>
-                </div>
-
-                {/* Identifier Input */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {authMethod === "email" ? "Địa chỉ Email" : "Số điện thoại đăng ký"}
-                  </label>
-                  <div className="relative">
-                    {authMethod === "email" ? (
-                      <Mail className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-                    ) : (
-                      <Smartphone className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-                    )}
-                    <input
-                      type={authMethod === "email" ? "email" : "tel"}
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder={authMethod === "email" ? "Nhập địa chỉ email của bạn..." : "Nhập số điện thoại đăng ký..."}
-                      required
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
-                  </div>
-                </div>
-
-                {/* Password Input */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Mật khẩu bảo mật
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => toast.info("Hệ thống đã gửi liên kết đặt lại mật khẩu về Email/SĐT của bạn!")}
-                      className="text-[11px] text-cyan-600 dark:text-cyan-400 hover:underline"
-                    >
-                      Quên mật khẩu?
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu..."
-                      required
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Remember Me Checkbox */}
-                <div className="flex items-center justify-between text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer select-none text-slate-600 dark:text-slate-400">
-                    <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-700 text-cyan-600 focus:ring-cyan-500"
-                    />
-                    <span>Duy trì đăng nhập bảo mật (30 ngày)</span>
-                  </label>
-                </div>
-              </>
-            ) : (
-              /* 2FA Verification Step */
-              <div className="space-y-4 animate-in fade-in duration-200">
-                <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-center space-y-1">
-                  <span className="text-[11px] font-mono text-cyan-600 dark:text-cyan-400 font-semibold block">
-                    XÁC THỰC BƯỚC 2 (2FA OTP)
-                  </span>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Mã xác thực đã được gửi tới ứng dụng bảo mật của tài khoản <strong className="font-mono text-slate-900 dark:text-white">{identifier}</strong>.
-                  </p>
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    (Mã thử nghiệm hệ thống: <strong>123456</strong>)
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block text-center">
-                    Nhập mã 6 chữ số
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    autoFocus
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                    placeholder="Nhập mã OTP 6 số..."
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-3 text-center text-xl font-mono tracking-[0.5em] text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setStep("credentials")}
-                    className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                  >
-                    ← Quay lại
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toast.success("Đã gửi lại mã OTP mới qua SMS/Email!")}
-                    className="text-cyan-600 dark:text-cyan-400 hover:underline"
-                  >
-                    Gửi lại mã OTP
-                  </button>
-                </div>
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold mb-1.5 text-[#525D6F] dark:text-[#9BA4B2]">
+                {language === "vi" ? "Số điện thoại hoặc Email" : "Phone Number or Email"}
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                <input
+                  type="text"
+                  name="customer_login_account"
+                  autoComplete="off"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder={
+                    language === "vi"
+                      ? "Nhập số điện thoại hoặc email"
+                      : "Enter phone number or email"
+                  }
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-white dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                  required
+                />
               </div>
-            )}
+            </div>
 
-            {/* Submit Button */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold text-[#525D6F] dark:text-[#9BA4B2]">
+                  {language === "vi" ? "Mật khẩu" : "Password"}
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  {language === "vi" ? "Quên mật khẩu?" : "Forgot password?"}
+                </Link>
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  name="customer_login_secret"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={language === "vi" ? "Nhập mật khẩu" : "Enter password"}
+                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-white dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-2.5 text-[#7B8596] hover:text-[#11161F] dark:hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-cyan-600 dark:hover:bg-cyan-500 text-white text-xs font-bold transition-all shadow-md hover:shadow-cyan-500/20 flex items-center justify-center gap-2 group disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer"
             >
               {isLoading ? (
-                <span>Đang mã hóa & xác thực...</span>
-              ) : step === "credentials" ? (
-                <>
-                  <span>Tiếp tục đăng nhập</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                </>
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>Xác nhận & Vào hệ thống</span>
-                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{language === "vi" ? "Vào Bảng Điều Khiển Nhà" : "Sign In"}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
 
-          {/* Register Link */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
-            <span>Chưa có tài khoản quản trị hoặc người dùng? </span>
-            <Link href="/register" className="font-semibold text-cyan-600 dark:text-cyan-400 hover:underline">
-              Đăng ký mới ngay
+          <div className="space-y-3">
+            <div className="relative flex py-1 items-center">
+              <div className="flex-grow border-t border-[#E2E6EC] dark:border-[#252D3A]" />
+              <span className="flex-shrink mx-3 text-[11px] text-[#7B8596]">
+                {language === "vi" ? "Hoặc tiếp tục với" : "Or continue with"}
+              </span>
+              <div className="flex-grow border-t border-[#E2E6EC] dark:border-[#252D3A]" />
+            </div>
+            {googleClientId ? (
+              <div className="flex justify-center">
+                <GoogleLogin
+                  onSuccess={(res) => handleGoogleLogin(res.credential)}
+                  onError={() => setErrorMsg("Không thể xác thực với Google.")}
+                  theme={theme === "dark" ? "filled_black" : "outline"}
+                  shape="rectangular"
+                  size="large"
+                  width="380"
+                  text="signin_with"
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  toast.info(
+                    "Chưa cấu hình Google Client ID từ Backend hoặc biến môi trường. Vui lòng kiểm tra cấu hình máy chủ."
+                  )
+                }
+                className="w-full py-2.5 px-4 rounded-xl bg-white dark:bg-[#1C232E] border border-[#E2E6EC] dark:border-[#252D3A] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-[#11161F] dark:text-[#F3F5F8] flex items-center justify-center gap-2.5 transition cursor-pointer"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  />
+                </svg>
+                <span>
+                  {language === "vi" ? "Đăng nhập bằng Google" : "Sign in with Google"}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="pt-2 border-t border-[#E2E6EC] dark:border-[#252D3A] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+            <span className="text-[#525D6F] dark:text-[#9BA4B2]">
+              {language === "vi" ? "Chưa có tài khoản gia chủ?" : "Don't have an account?"}
+            </span>
+            <Link href="/register" className="font-bold text-blue-600 dark:text-blue-400 hover:underline">
+              {language === "vi" ? "Đăng ký tài khoản mới →" : "Create an account →"}
             </Link>
           </div>
+        </div>
+
+        <div className="text-center lg:hidden pt-4 text-[11px] text-[#7B8596] font-mono">
+          © 2026 AUSTEC GROUP
         </div>
       </div>
     </div>
   );
 }
+

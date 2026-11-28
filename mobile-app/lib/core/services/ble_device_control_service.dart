@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import '../constants/device_provisioning_catalog.dart';
 import 'auth_service.dart';
 
 class BleDeviceControlService {
@@ -16,6 +17,195 @@ class BleDeviceControlService {
   // UUIDs chuẩn phần cứng ESP32-C3 CodeCuaCuonBLE
   static const String serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
   static const String rxCharUuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
+
+  String _renderOfflineTemplate(
+    String template, {
+    required String userId,
+    required String hardwareId,
+    required String code,
+  }) {
+    final u32 = userId.length > 32 ? userId.substring(0, 32) : userId;
+    return template
+        .replaceAll('{user_32chars}', u32)
+        .replaceAll('{userId}', userId)
+        .replaceAll('{user}', userId)
+        .replaceAll('{hwId}', hardwareId)
+        .replaceAll('{code}', code);
+  }
+
+  /// Điều khiển Offline 2 chiều ĐỘNG hoàn toàn theo cấu hình từ Protocol Registry (/protocol -> GET /api/protocols/catalog):
+  /// - Tự kiểm tra `offlineBle.supported`
+  /// - Tự lấy `bleServiceUuid`, `bleRxCharUuid`, `bleTxCharUuid`, `sendTemplate`, `replyTemplate` và `sendCode`
+  /// - Lắng nghe chiều trả về trên `bleTxCharUuid` để ghi nhận xác nhận 2 chiều (VD: `{user}/{hwId}/action/{code}/OK`)
+  Future<bool?> sendDynamicOfflineCommand({
+    required String hardwareId,
+    required String action,
+    String? rawCommand,
+    String? userId,
+  }) async {
+    if (kIsWeb) return false;
+    final spec = DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
+    if (spec == null) {
+      // Chưa tải được catalog động -> trả null để caller fallback về luồng cũ
+      return null;
+    }
+    if (!spec.supported) {
+      debugPrint("[BLE Dynamic Control] ⛔ Thiết bị [$hardwareId] được cấu hình KHÔNG hỗ trợ Offline BLE (${spec.note})");
+      return false;
+    }
+
+    final rule = DeviceProvisioningCatalog.resolveCommandRule(hardwareId, action);
+    final code = (rawCommand != null && rawCommand.trim().isNotEmpty)
+        ? rawCommand.trim()
+        : (rule != null && rule.sendCode.isNotEmpty ? rule.sendCode : action.trim());
+
+    final uid = (userId != null && userId.trim().isNotEmpty)
+        ? userId.trim()
+        : (AuthService().currentUser?.id ?? 'USR-330967');
+
+    final tpl = spec.sendTemplate.isNotEmpty ? spec.sendTemplate : '{user}/{hwId}/action/{code}';
+    final primaryPayload = _renderOfflineTemplate(tpl, userId: uid, hardwareId: hardwareId, code: code);
+    final usesUserVar = tpl.contains('{user}') || tpl.contains('{user_32chars}') || tpl.contains('{userId}');
+    final expectedReply = spec.replyTemplate.isNotEmpty
+        ? _renderOfflineTemplate(spec.replyTemplate, userId: uid, hardwareId: hardwareId, code: code)
+        : '';
+
+    final normTargetSvc = spec.bleServiceUuid.replaceAll('-', '').toUpperCase();
+    final normTargetRx = spec.bleRxCharUuid.replaceAll('-', '').toUpperCase();
+    final normTargetTx = spec.bleTxCharUuid.replaceAll('-', '').toUpperCase();
+
+    try {
+      final cleanHw = hardwareId.toLowerCase().trim();
+      BluetoothDevice? targetDevice;
+
+      try {
+        for (final dev in FlutterBluePlus.connectedDevices) {
+          final n = dev.platformName.toLowerCase();
+          if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+            targetDevice = dev;
+            break;
+          }
+        }
+      } catch (_) {}
+
+      if (targetDevice == null) {
+        for (final r in FlutterBluePlus.lastScanResults) {
+          final n = (r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName).toLowerCase();
+          if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+            targetDevice = r.device;
+            break;
+          }
+        }
+      }
+
+      if (targetDevice == null) {
+        try {
+          if (FlutterBluePlus.isScanningNow) {
+            await FlutterBluePlus.stopScan();
+          }
+          await FlutterBluePlus.startScan(timeout: const Duration(milliseconds: 1800));
+          final freshResults = await FlutterBluePlus.scanResults.first.timeout(
+            const Duration(milliseconds: 1900),
+            onTimeout: () => FlutterBluePlus.lastScanResults,
+          );
+          for (final r in freshResults) {
+            final n = (r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName).toLowerCase();
+            if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+              targetDevice = r.device;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (targetDevice == null) {
+        debugPrint("[BLE Dynamic Control] ⚠️ Không tìm thấy thiết bị BLE [$hardwareId] trong tầm gần.");
+        return false;
+      }
+
+      if (!targetDevice.isConnected) {
+        try {
+          if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
+        } catch (_) {}
+        await targetDevice.connect(license: License.nonprofit, timeout: const Duration(seconds: 4)).timeout(const Duration(seconds: 5));
+      }
+
+      final services = await targetDevice.discoverServices().timeout(const Duration(seconds: 4));
+      BluetoothCharacteristic? rxChar;
+      BluetoothCharacteristic? txChar;
+
+      for (final s in services) {
+        final sUuid = s.uuid.toString().replaceAll('-', '').toUpperCase();
+        final matchSvc = normTargetSvc.isEmpty || sUuid.contains(normTargetSvc) || (normTargetSvc.length >= 8 && sUuid.contains(normTargetSvc.substring(0, 8)));
+        if (matchSvc) {
+          for (final c in s.characteristics) {
+            final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
+            if (rxChar == null && normTargetRx.isNotEmpty && (cUuid.contains(normTargetRx) || (normTargetRx.length >= 8 && cUuid.contains(normTargetRx.substring(0, 8))))) {
+              rxChar = c;
+            }
+            if (txChar == null && normTargetTx.isNotEmpty && (cUuid.contains(normTargetTx) || (normTargetTx.length >= 8 && cUuid.contains(normTargetTx.substring(0, 8))))) {
+              txChar = c;
+            }
+          }
+        }
+      }
+
+      // Fallback tìm trên toàn bộ characteristics có quyền ghi
+      if (rxChar == null) {
+        for (final s in services) {
+          for (final c in s.characteristics) {
+            final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
+            if ((normTargetRx.isNotEmpty && cUuid.contains(normTargetRx.substring(0, normTargetRx.length >= 8 ? 8 : normTargetRx.length))) ||
+                c.properties.write ||
+                c.properties.writeWithoutResponse) {
+              rxChar = c;
+              break;
+            }
+          }
+          if (rxChar != null) break;
+        }
+      }
+
+      if (rxChar == null) {
+        debugPrint("[BLE Dynamic Control] ⚠️ Không tìm thấy BLE RX Characteristic (${spec.bleRxCharUuid}) trên [$hardwareId].");
+        return false;
+      }
+
+      // Lắng nghe chiều trả về 2 chiều (Mạch → App qua BLE TX) nếu thiết bị hỗ trợ notify
+      StreamSubscription<List<int>>? txSub;
+      if (txChar != null && txChar.properties.notify) {
+        try {
+          await txChar.setNotifyValue(true);
+          txSub = txChar.onValueReceived.listen((bytes) {
+            final reply = utf8.decode(bytes, allowMalformed: true).trim();
+            debugPrint("[BLE Dynamic Control] 📥 Mạch [$hardwareId] phản hồi BLE TX: $reply (kỳ vọng: $expectedReply)");
+          });
+        } catch (_) {}
+      }
+
+      final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
+      await rxChar.write(utf8.encode(primaryPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
+
+      // Giữ tương thích EEPROM cũ (USR-330967 / austec) khi mẫu gửi có chứa {user}
+      if (usesUserVar && uid != 'USR-330967') {
+        await Future.delayed(const Duration(milliseconds: 30));
+        final eepromFallback = _renderOfflineTemplate(tpl, userId: 'USR-330967', hardwareId: hardwareId, code: code);
+        await rxChar.write(utf8.encode(eepromFallback), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+      }
+
+      await Future.delayed(const Duration(milliseconds: 120));
+      await txSub?.cancel();
+
+      debugPrint("[BLE Dynamic Control] ⚡ Đã gửi lệnh Offline BLE động tới [$hardwareId]: $primaryPayload");
+      _connectedDevice = targetDevice;
+      _rxCharacteristic = rxChar;
+      _lastHardwareId = hardwareId;
+      return true;
+    } catch (e) {
+      debugPrint("[BLE Dynamic Control] ⚠️ Lỗi điều khiển Offline BLE động [$hardwareId]: $e");
+      return false;
+    }
+  }
 
   /// Gửi lệnh điều khiển trực tiếp tới rơ-le bo mạch ESP32 qua BLE:
   /// Cú pháp firmware CodeCuaCuonBLE (bluetooth.h):

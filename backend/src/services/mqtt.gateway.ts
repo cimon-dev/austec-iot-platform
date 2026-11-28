@@ -2,6 +2,10 @@ import mqtt, { MqttClient } from 'mqtt';
 import { PostgresService } from './postgres.service.js';
 import { BlackboxService } from './blackbox.service.js';
 import { HotCacheClient } from '@austec/database';
+import {
+  ProtocolRegistryService,
+  splitExpectedAckCodes,
+} from '../modules/protocols/protocol-registry.service.js';
 
 export interface MqttMessageEvent {
   topic: string;
@@ -24,13 +28,36 @@ export class MqttGateway {
   }>> = new Map();
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private isScanningHeartbeat: boolean = false;
+  private subscribedTopics: Set<string> = new Set();
 
   constructor(
     private postgresService: PostgresService,
     private blackboxService: BlackboxService,
     private hotCache: HotCacheClient,
-    private onStateChangeCallback?: (hwId: string, state: any) => void
+    private onStateChangeCallback?: (hwId: string, state: any) => void,
+    private protocolRegistry?: ProtocolRegistryService
   ) { }
+
+  public setProtocolRegistry(registry: ProtocolRegistryService) {
+    this.protocolRegistry = registry;
+    this.syncDynamicSubscriptions();
+  }
+
+  /**
+   * Tự động đăng ký thêm các topic mới trên EMQX mỗi khi Dev phát hành phiên bản Protocol Registry mới
+   */
+  public syncDynamicSubscriptions() {
+    if (!this.client || !this.client.connected || !this.protocolRegistry) return;
+    const desired = this.protocolRegistry.getSubscribeTopics();
+    const toAdd = desired.filter((t) => !this.subscribedTopics.has(t));
+    if (toAdd.length === 0) return;
+    this.client.subscribe(toAdd, (err) => {
+      if (!err) {
+        toAdd.forEach((t) => this.subscribedTopics.add(t));
+        console.log(`[MQTT Gateway] 📡 Hot-reload subscribe thêm ${toAdd.length} topic từ Protocol Registry:`, toAdd);
+      }
+    });
+  }
 
   /**
    * Chờ xác nhận 2 chiều từ phần cứng thực tế (Loại bỏ thành công ảo)
@@ -67,7 +94,7 @@ export class MqttGateway {
     const cleanPayload = (payload || '').trim();
     const cleanLower = cleanPayload.toLowerCase();
 
-    // Parse JSON một lần nếu payload là JSON để hỗ trợ đối chiếu các trường ack/code/action/probe
+    // Parse JSON một lần nếu payload là JSON để hỗ trợ firmware gốc WIFIRF_TT ({"cmd":1}, {"action":1}...)
     let parsedJson: Record<string, any> | null = null;
     if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
       try {
@@ -84,12 +111,12 @@ export class MqttGateway {
         if (!exp) continue;
         const expLower = exp.toLowerCase();
 
-        // 1. Khớp tuyệt đối chuỗi payload (ví dụ: "1", "2", "3", "13", "14", "0", "SET_LFP", "CFG:...")
+        // 1. Khớp tuyệt đối chuỗi payload (ví dụ: "1", "2", "3", "11", "12", "13", "14")
         if (cleanLower === expLower) return true;
 
-        // 2. Nếu phần cứng trả JSON ACK chuẩn: {"cmd":1} / {"code":"13"} / {"action":"14"} / {"ack":"1"}
+        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"} / {"ack":"1"})
         if (parsedJson) {
-          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.probe, parsedJson.cmd]
+          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd]
             .filter((v) => v !== undefined && v !== null)
             .map((v) => String(v).trim().toLowerCase());
           if (candidates.includes(expLower)) return true;
@@ -152,10 +179,22 @@ export class MqttGateway {
   }
 
   /**
-   * Thực thi quét song song và kiểm tra trạng thái Online/Offline bằng cơ chế sẵn có của firmware gốc:
+   * Thêm prefix kèm biến thể 32 ký tự đầu để tương thích EEPROM 32-byte của firmware OCAM gốc (OCAM/save.h)
+   */
+  private addPrefixVariants(set: Set<string>, rawPrefix?: string | null) {
+    const clean = (rawPrefix || '').trim();
+    if (!clean) return;
+    set.add(clean);
+    if (clean.length > 32) {
+      set.add(clean.slice(0, 32));
+    }
+  }
+
+  /**
+   * Thực thi quét song song và kiểm tra trạng thái Online/Offline theo đúng cơ chế của firmware gốc:
    * - SmartMetter & BMS: dựa trên gói telemetry định kỳ 1s (quá 25s không có telemetry -> OFFLINE)
-   * - Cửa cuốn CodeCuaCuonBLE & Ổ cắm CodeOCAM: gửi sub/isonline ("1"), firmware gốc trả "1" lên pub/isonline
-   * - Camera & Cửa cuốn WIFIRF (không có sub/isonline): giữ trạng thái theo phiên kết nối & chỉ đánh OFFLINE khi điều khiển thực tế thất bại
+   * - Cửa cuốn (CodeCuaCuonBLE) & Ổ cắm (CodeOCAM): gửi sub/isonline = "1", firmware gốc trả "1" lên pub/isonline
+   * - Camera & WIFIRF gốc: không có sub/isonline định kỳ -> giữ trạng thái theo kết nối/stream & sự kiện broker disconnected
    */
   public async runHeartbeatScan() {
     if (this.isScanningHeartbeat) return;
@@ -170,47 +209,68 @@ export class MqttGateway {
         const hwId: string = row.hardware_id;
         if (!hwId) return;
 
+        const regMatch = this.protocolRegistry?.matchDevice(hwId);
+        const regDev = regMatch?.device;
+        const onlineMode = regDev?.pairing.onlineVerifyMode;
+
         const upperHw = hwId.toUpperCase();
-        const isSocket = upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW');
-        const isCamera = !isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640'));
-        const isBms = !isSocket && !isCamera && upperHw.includes('BMS');
-        const isMeter = !isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO'));
+        const isSocket = regDev ? regDev.category === 'lightSwitch' : (upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW'));
+        const isCamera = regDev ? regDev.category === 'camera' : (!isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640')));
+        const isBms = regDev ? regDev.modelCode === 'SMART_BMS_PRO' : (!isSocket && !isCamera && upperHw.includes('BMS'));
+        const isMeter = regDev ? regDev.modelCode === 'SMART_METER_PRO' : (!isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO')));
         const isWifiRfDoor = !isSocket && !isCamera && !isBms && !isMeter && (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
 
-        // Camera & dòng mạch WIFIRF không đăng ký sub/isonline -> không tự đánh dấu offline trong vòng quét này
-        if (isCamera || isWifiRfDoor) return;
+        const skipPingScan = onlineMode
+          ? (onlineMode === 'STATUS_ONCE' || onlineMode === 'BLE_ONLY_BYPASS')
+          : (isCamera || isWifiRfDoor);
+        if (skipPingScan) return;
 
         let isActuallyOnline = false;
         const cacheState = await this.hotCache.getDeviceState(hwId);
 
-        if (isMeter || isBms) {
-          // SmartMetter & BMS gốc gửi telemetry mỗi 1s -> kiểm tra lastHeartbeat trong 25s gần nhất
+        const useTelemetryWindow = onlineMode ? onlineMode === 'TELEMETRY_WINDOW' : (isMeter || isBms);
+        const windowMs = (regDev?.pairing.offlineTimeoutSec && regDev.pairing.offlineTimeoutSec > 0)
+          ? regDev.pairing.offlineTimeoutSec * 1000
+          : 25000;
+
+        if (useTelemetryWindow) {
           const lastHbRaw = cacheState?.lastHeartbeat || row.last_heartbeat;
           if (lastHbRaw) {
             const hbTime = new Date(lastHbRaw).getTime();
-            if (!isNaN(hbTime) && (nowMs - hbTime) <= 25000) {
+            if (!isNaN(hbTime) && (nowMs - hbTime) <= windowMs) {
               isActuallyOnline = true;
             }
           }
         } else {
-          // Cửa cuốn CodeCuaCuonBLE & Ổ cắm CodeOCAM gốc: nhận sub/isonline -> trả "1" lên pub/isonline
           const prefixes = new Set<string>([
             'USR-330967',
             'amtuong',
             'austec',
-            '00000000-0000-0000-0000-000000000001',
           ]);
-          if (row.owner_id) prefixes.add(String(row.owner_id).trim());
+          this.addPrefixVariants(prefixes, '00000000-0000-0000-0000-000000000001');
+          if (row.owner_id) this.addPrefixVariants(prefixes, String(row.owner_id));
           const cachedOwner = (cacheState?.currentProperties as any)?.ownerId;
-          if (cachedOwner) prefixes.add(String(cachedOwner).trim());
+          if (cachedOwner) this.addPrefixVariants(prefixes, String(cachedOwner));
 
-          const ackPromise = this.waitForActionAck(hwId, ['1'], 2500);
-          for (const prefix of prefixes) {
-            if (!prefix) continue;
-            this.publishMessage(`${prefix}/${hwId}/sub/isonline`, '1').catch(() => { });
+          const hbSendTpl = regDev?.pairing.heartbeatSendTopic || '{user}/{hwId}/sub/isonline';
+          const hbSendCode = (regDev?.pairing.heartbeatSendCode && regDev.pairing.heartbeatSendCode !== '-')
+            ? regDev.pairing.heartbeatSendCode
+            : '1';
+          const hbReplyCode = (regDev?.pairing.heartbeatReplyCode && regDev.pairing.heartbeatReplyCode !== '-')
+            ? regDev.pairing.heartbeatReplyCode
+            : '1';
+
+          const pingTopics = this.protocolRegistry
+            ? this.protocolRegistry.renderTopicsForDevice(hbSendTpl, hwId, prefixes)
+            : Array.from(prefixes).map((p) => `${p}/${hwId}/sub/isonline`);
+          const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '1');
+
+          const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, 2500);
+          for (const tp of pingTopics) {
+            this.publishMessage(tp, hbSendCode).catch(() => { });
           }
           const ack = await ackPromise;
-          isActuallyOnline = Boolean(ack.success && ack.payload?.trim() === '1');
+          isActuallyOnline = Boolean(ack.success);
         }
 
         const wasOnline = row.is_online === true;
@@ -252,23 +312,26 @@ export class MqttGateway {
         this.isRunning = true;
         console.log(`[MQTT Gateway] 🚀 Đã kết nối thành công tới EMQX MQTT Broker (Port 1883)!`);
 
-        // Đăng ký nhận chính xác các kênh của Austec (loại bỏ wildcard đơn +/status để tránh rác công cộng trên EMQX):
-        // 1. Cửa cuốn & Ổ cắm (ocammoi): USR-330967/#, amtuong/#, +/+/pub/#, +/+/onboard, austec/#
-        // 2. Camera AI (espcam.pdf): esp32/+/status, esp32/+/photo, devices/+/camera/#
-        this.client?.subscribe([
-          'USR-330967/#',
-          'amtuong/#',
-          'austec/#',
-          '+/+/pub/#',
-          '+/+/onboard',
-          'devices/+/camera/#',
-          'devices/+/status',
-          'esp32/+/status',
-          'esp32/+/photo',
-          '$SYS/brokers/+/clients/+/disconnected',
-        ], (err) => {
+        // Đăng ký nhận tự động toàn bộ topic từ Protocol Registry + các kênh chuẩn Austec
+        const initialTopics = this.protocolRegistry
+          ? this.protocolRegistry.getSubscribeTopics()
+          : [
+              'USR-330967/#',
+              'amtuong/#',
+              'austec/#',
+              '+/+/pub/#',
+              '+/+/onboard',
+              'devices/+/camera/#',
+              'devices/+/status',
+              'esp32/+/status',
+              'esp32/+/photo',
+              '$SYS/brokers/+/clients/+/disconnected',
+            ];
+        this.subscribedTopics.clear();
+        this.client?.subscribe(initialTopics, (err) => {
           if (!err) {
-            console.log('[MQTT Gateway] 📡 Đã kích hoạt lắng nghe Topic Cửa cuốn, Camera AI & Ổ cắm Austec trên EMQX!');
+            initialTopics.forEach((t) => this.subscribedTopics.add(t));
+            console.log(`[MQTT Gateway] 📡 Đã kích hoạt lắng nghe ${initialTopics.length} Topic Austec trên EMQX!`);
           }
         });
         this.startHeartbeatScanner(30000);
@@ -338,13 +401,16 @@ export class MqttGateway {
       return;
     }
 
-    // Bỏ qua các topic downlink (Backend -> Thiết bị) do Broker echo lại khi Backend subscribe wildcard (USR-330967/#, amtuong/#, austec/#)
-    // Tránh tự nhận lại gói lệnh của chính mình làm phản hồi ONLINE giả
-    const isDownlinkTopic =
-      topic.includes('/sub/') ||
-      topic.endsWith('/command') ||
-      topic.endsWith('/cmd') ||
-      topic.endsWith('/set');
+    // Bỏ qua các topic downlink (Backend -> Thiết bị) theo cả chuẩn Austec lẫn topic tùy chỉnh trong Protocol Registry
+    // Tránh tự nhận lại gói lệnh của chính mình làm phản hồi ONLINE/ACK giả
+    const isDownlinkTopic = this.protocolRegistry
+      ? this.protocolRegistry.isDownlinkTopic(topic)
+      : (
+          topic.includes('/sub/') ||
+          topic.endsWith('/command') ||
+          topic.endsWith('/cmd') ||
+          topic.endsWith('/set')
+        );
     if (isDownlinkTopic) {
       return;
     }
@@ -385,8 +451,10 @@ export class MqttGateway {
       const hwId = parts[1];
       if (!hwId || hwId === 'status') return;
 
-      // Chỉ nhận diện Camera theo đúng chuẩn espcam.pdf (tên bắt đầu bằng CAM) hoặc thiết bị Austec
-      const isAustecCam = hwId.toUpperCase().startsWith('CAM') || topic.startsWith('devices/');
+      const camReg = this.protocolRegistry?.matchDevice(hwId);
+      const isAustecCam =
+        Boolean(camReg?.matched && camReg.device.category === 'camera') ||
+        hwId.toUpperCase().startsWith('CAM');
       if (!isAustecCam) return;
       console.log(`[MQTT Gateway] 📷 Camera [${hwId}] thông báo ONLINE! Payload: ${shortPayload}`);
 
@@ -421,8 +489,12 @@ export class MqttGateway {
       try {
         const json = JSON.parse(payload);
         if (sub === 'telemetry') {
-          // B.2.1. Phân loại xử lý BMS: AUSTEC_BMS...
-          if (hwId.toUpperCase().includes('BMS')) {
+          // B.2.1. Phân loại xử lý BMS theo Protocol Registry hoặc tiền tố BMS
+          const telReg = this.protocolRegistry?.matchDevice(hwId);
+          const isBmsTel =
+            telReg?.device.modelCode === 'SMART_BMS_PRO' ||
+            hwId.toUpperCase().includes('BMS');
+          if (isBmsTel) {
             console.log(`[MQTT Gateway] 🔋 [${hwId}] Nhận Telemetry BMS: V=${json.v_pack}V, I=${json.i_pack}A, SOC=${json.soc}%, Status=${json.status}`);
             const bmsState = {
               isOnline: true,
@@ -582,8 +654,10 @@ export class MqttGateway {
     if (slashCount === 1) {
       const [hwId, subAction] = topic.split('/');
 
-      // CHỈ xử lý nếu đúng là ổ cắm Austec (định danh OCAM...)
-      if (hwId.startsWith('OCAM')) {
+      // Xử lý nếu khớp nhóm Ổ cắm/Công tắc trong Protocol Registry hoặc tiền tố OCAM
+      const regSock = this.protocolRegistry?.matchDevice(hwId);
+      const isSocketLegacy = regSock ? (regSock.matched && regSock.device.category === 'lightSwitch') : hwId.startsWith('OCAM');
+      if (isSocketLegacy) {
         // 1. Ổ cắm báo Online: {deviceName}/status
         if (subAction === 'status') {
           console.log(`[MQTT Gateway] 🔌 Ổ cắm [${hwId}] thông báo ONLINE! Payload: ${payload}`);
@@ -593,7 +667,7 @@ export class MqttGateway {
             lastHeartbeat: new Date().toISOString(),
           });
           try {
-            await this.postgresService.query('UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE hardware_id = $1', [hwId]);
+            await this.postgresService.query('UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
           } catch (_) { }
           if (this.onStateChangeCallback) {
             this.onStateChangeCallback(hwId, { isOnline: true });
@@ -602,9 +676,10 @@ export class MqttGateway {
           return;
         }
 
-        // 2. Ổ cắm phản hồi kết quả rơ-le: {deviceName}/response ("3" = Bật, "4" = Tắt)
+        // 2. Ổ cắm phản hồi kết quả rơ-le: {deviceName}/response
         if (subAction === 'response') {
-          const isRelayOn = payload.trim() === '3';
+          const canon = this.protocolRegistry?.resolveCanonicalActionFromUplink(hwId, cleanPayload);
+          const isRelayOn = canon ? canon === 'TURN_ON' : (payload.trim() === '3' || payload.trim() === '13');
           console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm phản hồi trạng thái Rơ-le: ${isRelayOn ? 'BẬT (3)' : 'TẮT (4)'}`);
           await this.hotCache.setDeviceState(hwId, {
             isOnline: true,
@@ -677,7 +752,7 @@ export class MqttGateway {
         this.resolvePendingAck(hwId, payload);
       }
 
-      // 2.1. Gói tin Trạng thái phản hồi từ firmware WIFIRF_TT: {user}/{hwId}/pub/status
+      // 2.1. Gói tin Trạng thái phản hồi từ firmware gốc WIFIRF_TT: {user}/{hwId}/pub/status
       if (subType === 'pub' && parts[3] === 'status') {
         console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi STATUS: ${cleanPayload}`);
         const nowIso = new Date().toISOString();
@@ -701,17 +776,23 @@ export class MqttGateway {
         this.resolvePendingAck(hwId, cleanPayload);
       }
 
-      // 3. Gói tin Báo Cảm Biến / Hành Trình Cửa HOẶC Trạng Thái Ổ Cắm (ocammoi): {user}/{hwId}/pub/action
+      // 3. Gói tin Báo Cảm Biến / Hành Trình Cửa HOẶC Trạng Thái Ổ Cắm: {user}/{hwId}/pub/action
       if (subType === 'pub' && parts[3] === 'action') {
-        const isSocket = hwId.toLowerCase().startsWith('ocam') || hwId.toLowerCase().includes('socket');
+        const regAct = this.protocolRegistry?.matchDevice(hwId);
+        const isSocket = regAct
+          ? regAct.device.category === 'lightSwitch'
+          : (hwId.toLowerCase().startsWith('ocam') || hwId.toLowerCase().includes('socket') || hwId.toLowerCase().startsWith('smartsw'));
+        const canonAction = this.protocolRegistry?.resolveCanonicalActionFromUplink(hwId, cleanPayload);
 
         if (isSocket) {
-          // Xử lý ổ cắm theo ocammoi: "13" = BẬT, "14" = TẮT, "3" = DỪNG
-          const isRelayOn = payload === '13' || payload === '1';
-          console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm ocammoi phản hồi Rơ-le: Action = ${payload} -> ${isRelayOn ? 'BẬT (ON)' : 'TẮT (OFF)'}`);
+          // Xác định trạng thái Bật/Tắt theo canonicalAction động trong Protocol Registry (fallback chuẩn ocammoi 13/1)
+          const isRelayOn =
+            canonAction === 'TURN_ON' ||
+            (canonAction !== 'TURN_OFF' && canonAction !== 'STOP' && (cleanPayload === '13' || cleanPayload === '1'));
+          console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm phản hồi Rơ-le: Action = ${cleanPayload} (${canonAction || 'raw'}) -> ${isRelayOn ? 'BẬT (ON)' : 'TẮT (OFF)'}`);
           const socketState = {
             isOnline: true,
-            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: payload, ownerId: user },
+            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: cleanPayload, ownerId: user },
             lastHeartbeat: new Date().toISOString(),
           };
           await this.hotCache.setDeviceState(hwId, socketState);
@@ -719,18 +800,18 @@ export class MqttGateway {
           await this.hotCache.setDeviceState(hwId.toUpperCase(), socketState);
           try {
             await this.postgresService.query(
-              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = current_properties || jsonb_build_object('is_relay_on', $2::boolean, 'relay_state', $3) WHERE LOWER(hardware_id) = LOWER($1)`,
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('is_relay_on', $2::boolean, 'relay_state', $3) WHERE LOWER(hardware_id) = LOWER($1)`,
               [hwId, isRelayOn, isRelayOn ? 'ON' : 'OFF']
             );
           } catch (_) { }
           if (this.onStateChangeCallback) {
             this.onStateChangeCallback(hwId, { isOnline: true, is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastHeartbeat: new Date().toISOString() });
           }
-          this.resolvePendingAck(hwId, payload);
+          this.resolvePendingAck(hwId, cleanPayload);
           return;
         }
 
-        // Hỗ trợ cả plain text ("1","2","3","4","5") lẫn JSON từ firmware WIFIRF_TT ({"cmd":1}, {"cmd":2}, {"cmd":3}...)
+        // Hỗ trợ cả plain text ("1","2","3","4","5") lẫn JSON từ firmware gốc WIFIRF_TT ({"cmd":1}, {"cmd":2}, {"cmd":3}...)
         let actionVal = cleanPayload;
         if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
           try {
@@ -743,13 +824,13 @@ export class MqttGateway {
           } catch (_) { }
         }
 
-        console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi rơ-le/cảm biến: Action = ${actionVal} (raw: ${cleanPayload})`);
+        console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi rơ-le/cảm biến: Action = ${actionVal} (${canonAction || 'raw'})`);
         let openState = 'MOVING';
         if (actionVal === '4') openState = 'OPEN';        // Chạm công tắc trên CB_UP (Mở hoàn toàn)
         if (actionVal === '5') openState = 'CLOSED';      // Chạm công tắc dưới CB_DOWN (Đóng hoàn toàn)
-        if (actionVal === '1') openState = 'OPENING';     // Rơ-le mở đang kích hoạt
-        if (actionVal === '2') openState = 'CLOSING';     // Rơ-le đóng đang kích hoạt
-        if (actionVal === '3') openState = 'PAUSED';      // Đã dừng khẩn cấp
+        if (canonAction === 'OPEN' || actionVal === '1') openState = 'OPENING';     // Rơ-le mở đang kích hoạt
+        if (canonAction === 'CLOSE' || actionVal === '2') openState = 'CLOSING';    // Rơ-le đóng đang kích hoạt
+        if (canonAction === 'STOP' || actionVal === '3') openState = 'PAUSED';      // Đã dừng khẩn cấp
 
         const doorStateObj = {
           isOnline: true,
@@ -791,7 +872,79 @@ export class MqttGateway {
         if (this.onStateChangeCallback) {
           this.onStateChangeCallback(hwId, { otaProgress: pct });
         }
+        return;
       }
+    }
+
+    // E. XỬ LÝ TOPIC TÙY CHỈNH KHAI BÁO ĐỘNG TRONG PROTOCOL REGISTRY (/protocol)
+    // Khi Dev sửa topic onboard / heartbeatReply / uplinkTopic / uplinkEvents sang cấu trúc mới không nằm trong nhánh A..D ở trên
+    const customMatch = this.protocolRegistry?.findCustomUplinkMatch(topic);
+    if (customMatch) {
+      const { kind, device: matchedDev, hwId, user } = customMatch;
+      const nowIso = new Date().toISOString();
+      console.log(`[MQTT Gateway] 🧩 [${hwId}] Khớp topic động (${kind}): ${topic} => ${cleanPayload}`);
+
+      const extraProps: Record<string, any> = {
+        isOnline: true,
+        lastAction: cleanPayload,
+        ...(user ? { ownerId: user } : {}),
+      };
+
+      // Nếu payload là JSON (VD telemetry / cảm biến môi trường / sự kiện tùy chỉnh) thì gộp các trường vào currentProperties
+      if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
+        try {
+          const parsedObj = JSON.parse(cleanPayload);
+          if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+            Object.assign(extraProps, parsedObj);
+          }
+        } catch (_) {}
+      }
+
+      if (kind === 'CONTROL_UPLINK') {
+        const canon = this.protocolRegistry?.resolveCanonicalActionFromUplink(hwId, cleanPayload);
+        if (matchedDev.category === 'lightSwitch') {
+          if (canon === 'TURN_ON') {
+            extraProps.is_relay_on = true;
+            extraProps.relay_state = 'ON';
+          } else if (canon === 'TURN_OFF') {
+            extraProps.is_relay_on = false;
+            extraProps.relay_state = 'OFF';
+          }
+        } else if (matchedDev.category === 'rollerDoor') {
+          if (canon === 'OPEN') extraProps.open_state = 'OPENING';
+          else if (canon === 'CLOSE') extraProps.open_state = 'CLOSING';
+          else if (canon === 'STOP') extraProps.open_state = 'PAUSED';
+        }
+      }
+
+      const dynState = {
+        isOnline: true,
+        currentProperties: extraProps,
+        lastHeartbeat: nowIso,
+      };
+      await this.hotCache.setDeviceState(hwId, dynState);
+      await this.hotCache.setDeviceState(hwId.toLowerCase(), dynState);
+      await this.hotCache.setDeviceState(hwId.toUpperCase(), dynState);
+      try {
+        await this.postgresService?.query(
+          `UPDATE device_instances
+           SET is_online = true,
+               current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+               last_heartbeat = NOW()::text
+           WHERE LOWER(hardware_id) = LOWER($2)`,
+          [JSON.stringify(extraProps), hwId]
+        );
+      } catch (_) { }
+      if (this.onStateChangeCallback) {
+        this.onStateChangeCallback(hwId, {
+          ...extraProps,
+          isOnline: true,
+          paired: kind === 'ONBOARD',
+          action: cleanPayload,
+          lastHeartbeat: nowIso,
+        });
+      }
+      this.resolvePendingAck(hwId, cleanPayload);
     }
   }
 
@@ -810,85 +963,140 @@ export class MqttGateway {
    * 2. Camera: topic devices/{device_id}/camera/cmd
    * 3. Ổ cắm: topic {device_id}/set
    */
-  public async publishAction(userId: string, hwId: string, actionNumber: string): Promise<boolean> {
+  public async publishAction(
+    userId: string,
+    hwId: string,
+    actionNumber: string,
+    customDownlinkTemplate?: string
+  ): Promise<boolean> {
+    const regMatch = this.protocolRegistry?.matchDevice(hwId);
+    const regDev = regMatch?.device;
     const upperHwId = hwId.toUpperCase();
-    const isSocket = upperHwId.startsWith('OCAM') || upperHwId.includes('SOCKET') || upperHwId.includes('OCAM');
-    const isCamera = !isSocket && (upperHwId.startsWith('CAM') || upperHwId.includes('CAMERA') || upperHwId.includes('OV2640'));
-    const isBms = !isSocket && !isCamera && upperHwId.includes('BMS');
-    const isMeter = !isSocket && !isCamera && !isBms && (upperHwId.startsWith('SMARTMETTER') || upperHwId.startsWith('SMARTMETER') || upperHwId.includes('METER') || upperHwId.includes('CONGTO'));
+    const isSocket = regDev
+      ? regDev.category === 'lightSwitch'
+      : (upperHwId.startsWith('OCAM') || upperHwId.includes('SOCKET') || upperHwId.includes('OCAM') || upperHwId.startsWith('SMARTSW') || upperHwId.includes('SMARTSW'));
+    const isCamera = regDev
+      ? regDev.category === 'camera'
+      : (!isSocket && (upperHwId.startsWith('CAM') || upperHwId.includes('CAMERA') || upperHwId.includes('OV2640')));
+    const isBms = regDev
+      ? regDev.modelCode === 'SMART_BMS_PRO'
+      : (!isSocket && !isCamera && upperHwId.includes('BMS'));
+    const isMeter = regDev
+      ? regDev.modelCode === 'SMART_METER_PRO'
+      : (!isSocket && !isCamera && !isBms && (upperHwId.startsWith('SMARTMETTER') || upperHwId.startsWith('SMARTMETER') || upperHwId.includes('METER') || upperHwId.includes('CONGTO')));
 
     const candidateTopics = new Set<string>();
+    const userPrefixes = new Set<string>([
+      'USR-330967',
+      '00000000-0000-0000-0000-000000000001',
+      'austec',
+      'amtuong',
+    ]);
+    if (userId && userId.trim()) userPrefixes.add(userId.trim());
 
-    if (isBms) {
-      candidateTopics.add(`austec/${hwId}/command`);
-      candidateTopics.add(`austec/${hwId.toLowerCase()}/command`);
-      candidateTopics.add(`austec/${hwId.toUpperCase()}/command`);
-      candidateTopics.add(`${hwId}/command`);
-    } else if (isMeter) {
-      candidateTopics.add(`austec/${hwId}/command`);
-      candidateTopics.add(`austec/${hwId.toLowerCase()}/command`);
-      candidateTopics.add(`austec/${hwId}/sub/action`);
-      candidateTopics.add(`${hwId}/command`);
-    } else if (isSocket) {
-      // Ổ cắm theo chuẩn ocammoi lắng nghe tại {user}/{hwId}/sub/action (user cứng trong EEPROM là USR-330967)
-      candidateTopics.add(`USR-330967/${hwId}/sub/action`);
-      candidateTopics.add(`USR-330967/${hwId.toLowerCase()}/sub/action`);
-      candidateTopics.add(`USR-330967/${hwId.toUpperCase()}/sub/action`);
-      candidateTopics.add(`00000000-0000-0000-0000-000000000001/${hwId}/sub/action`);
-      candidateTopics.add(`${userId || 'austec'}/${hwId}/sub/action`);
-      candidateTopics.add(`austec/${hwId}/sub/action`);
-      candidateTopics.add(`amtuong/${hwId}/sub/action`);
-      candidateTopics.add(`${hwId}/sub/action`);
-      candidateTopics.add(`${hwId}/set`);
-    } else if (isCamera) {
-      candidateTopics.add(`devices/${hwId}/camera/cmd`);
-      candidateTopics.add(`devices/${hwId}/cmd`);
-      candidateTopics.add(`esp32/${hwId}/cmd`);
-      candidateTopics.add(`esp32/${hwId}/sub/action`);
-      candidateTopics.add(`${hwId}/cmd`);
-    } else {
-      candidateTopics.add(`USR-330967/${hwId}/sub/action`);
-      candidateTopics.add(`USR-330967/${hwId.toLowerCase()}/sub/action`);
-      candidateTopics.add(`00000000-0000-0000-0000-000000000001/${hwId}/sub/action`);
-      candidateTopics.add(`${userId || 'austec'}/${hwId}/sub/action`);
-      candidateTopics.add(`austec/${hwId}/sub/action`);
-      candidateTopics.add(`amtuong/${hwId}/sub/action`);
-      candidateTopics.add(`amtuong/${hwId.toLowerCase()}/sub/action`);
-      candidateTopics.add(`${hwId}/sub/action`);
-    }
+    const addSubActionWithEeprom32 = (prefix?: string | null) => {
+      const clean = (prefix || '').trim();
+      if (!clean) return;
+      userPrefixes.add(clean);
+      candidateTopics.add(`${clean}/${hwId}/sub/action`);
+      if (clean.length > 32) {
+        candidateTopics.add(`${clean.slice(0, 32)}/${hwId}/sub/action`);
+      }
+    };
 
-    // Luôn truy vấn database PostgreSQL để bổ sung topic {owner_id}/{hwId}/sub/action chính xác của chủ thiết bị
-    try {
-      if (this.postgresService && typeof this.postgresService.query === 'function') {
-        const ownersRes = await this.postgresService.query(
-          `SELECT owner_id FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
-          [hwId]
-        );
-        if (ownersRes && ownersRes.rows && ownersRes.rows.length > 0 && ownersRes.rows[0].owner_id) {
-          candidateTopics.add(`${ownersRes.rows[0].owner_id}/${hwId}/sub/action`);
-        }
-        const permsRes = await this.postgresService.query(
-          `SELECT user_id FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
-          [hwId]
-        );
-        if (permsRes && permsRes.rows && permsRes.rows.length > 0) {
-          for (const row of permsRes.rows) {
-            if (row.user_id) candidateTopics.add(`${row.user_id}/${hwId}/sub/action`);
+    const activeDownlinkTpl = (customDownlinkTemplate || regDev?.control.downlinkTopic || '').trim();
+    const tplUsesUser =
+      activeDownlinkTpl.includes('{user}') ||
+      activeDownlinkTpl.includes('{user_32chars}') ||
+      activeDownlinkTpl.includes('{userId}');
+    const isStandardLegacyTemplate =
+      !activeDownlinkTpl ||
+      activeDownlinkTpl === '{user}/{hwId}/sub/action' ||
+      activeDownlinkTpl === '{user_32chars}/{hwId}/sub/action' ||
+      activeDownlinkTpl === 'austec/{hwId}/command' ||
+      activeDownlinkTpl === 'devices/{hwId}/camera/cmd';
+
+    // Luôn truy vấn database PostgreSQL để bổ sung owner_id & thành viên khi topic cần {user} (hoặc luồng chuẩn cũ)
+    if (tplUsesUser || (!isBms && !isMeter && !isCamera)) {
+      try {
+        if (this.postgresService && typeof this.postgresService.query === 'function') {
+          const ownersRes = await this.postgresService.query(
+            `SELECT owner_id FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+            [hwId]
+          );
+          if (ownersRes && ownersRes.rows && ownersRes.rows.length > 0 && ownersRes.rows[0].owner_id) {
+            userPrefixes.add(String(ownersRes.rows[0].owner_id).trim());
+          }
+          const permsRes = await this.postgresService.query(
+            `SELECT user_id FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+            [hwId]
+          );
+          if (permsRes && permsRes.rows && permsRes.rows.length > 0) {
+            for (const row of permsRes.rows) {
+              if (row.user_id) userPrefixes.add(String(row.user_id).trim());
+            }
           }
         }
-      }
-    } catch (_) { }
+      } catch (_) { }
 
-    try {
-      const state = await this.hotCache.getDeviceState(hwId);
-      const knownOwner = (state?.currentProperties as any)?.ownerId;
-      if (knownOwner) {
-        candidateTopics.add(`${knownOwner}/${hwId}/sub/action`);
-      }
-    } catch (_) { }
+      try {
+        const state = await this.hotCache.getDeviceState(hwId);
+        const knownOwner = (state?.currentProperties as any)?.ownerId;
+        if (knownOwner) {
+          userPrefixes.add(String(knownOwner).trim());
+        }
+      } catch (_) { }
+    }
 
+    // 1. Luôn ưu tiên topic ĐỘNG từ Protocol Registry
+    if (this.protocolRegistry && activeDownlinkTpl) {
+      const dynamicTopics = this.protocolRegistry.renderTopicsForDevice(
+        activeDownlinkTpl,
+        hwId,
+        userPrefixes
+      );
+      for (const dt of dynamicTopics) {
+        candidateTopics.add(dt);
+      }
+    }
+
+    // 2. Chỉ bổ sung các alias tương thích firmware cũ khi Dev chưa đổi downlinkTopic sang cấu trúc tùy chỉnh
+    if (isStandardLegacyTemplate || candidateTopics.size === 0) {
+      if (isBms) {
+        candidateTopics.add(`austec/${hwId}/command`);
+        candidateTopics.add(`austec/${hwId.toLowerCase()}/command`);
+        candidateTopics.add(`austec/${hwId.toUpperCase()}/command`);
+        candidateTopics.add(`${hwId}/command`);
+      } else if (isMeter) {
+        candidateTopics.add(`austec/${hwId}/command`);
+        candidateTopics.add(`austec/${hwId.toLowerCase()}/command`);
+        candidateTopics.add(`austec/${hwId}/sub/action`);
+        candidateTopics.add(`${hwId}/command`);
+      } else if (isSocket) {
+        candidateTopics.add(`USR-330967/${hwId}/sub/action`);
+        candidateTopics.add(`USR-330967/${hwId.toLowerCase()}/sub/action`);
+        candidateTopics.add(`USR-330967/${hwId.toUpperCase()}/sub/action`);
+        for (const p of userPrefixes) addSubActionWithEeprom32(p);
+        candidateTopics.add(`${hwId}/sub/action`);
+        candidateTopics.add(`${hwId}/set`);
+      } else if (isCamera) {
+        candidateTopics.add(`devices/${hwId}/camera/cmd`);
+        candidateTopics.add(`devices/${hwId}/cmd`);
+        candidateTopics.add(`esp32/${hwId}/cmd`);
+        candidateTopics.add(`esp32/${hwId}/sub/action`);
+        candidateTopics.add(`${hwId}/cmd`);
+      } else {
+        candidateTopics.add(`USR-330967/${hwId}/sub/action`);
+        candidateTopics.add(`USR-330967/${hwId.toLowerCase()}/sub/action`);
+        for (const p of userPrefixes) addSubActionWithEeprom32(p);
+        candidateTopics.add(`amtuong/${hwId.toLowerCase()}/sub/action`);
+        candidateTopics.add(`${hwId}/sub/action`);
+      }
+    }
+
+    // Giữ nguyên mã lệnh động từ Protocol Registry; chỉ chuyển đổi fallback khi không có Registry
     let payloadsToSend = [actionNumber];
-    if (isMeter) {
+    if (!this.protocolRegistry && isMeter) {
       if (actionNumber === 'METER_POWER_OFF' || actionNumber === 'OFF' || actionNumber === '14' || actionNumber === '1') {
         payloadsToSend = ['14'];
       } else if (actionNumber === 'METER_POWER_ON' || actionNumber === 'ON' || actionNumber === '13' || actionNumber === '2') {
@@ -968,16 +1176,27 @@ export class MqttGateway {
   public async isHardwareOnline(hwId: string, userId?: string, forceProbe: boolean = false): Promise<boolean> {
     const cleanId = hwId.trim().toLowerCase();
     const upperHw = hwId.trim().toUpperCase();
-    const isSocket = upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW');
-    const isCamera = !isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640'));
-    const isBms = !isSocket && !isCamera && upperHw.includes('BMS');
-    const isMeter = !isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO'));
+    const regMatch = this.protocolRegistry?.matchDevice(hwId);
+    const regDev = regMatch?.device;
+    const onlineMode = regDev?.pairing.onlineVerifyMode;
+
+    const isSocket = regDev ? regDev.category === 'lightSwitch' : (upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW'));
+    const isCamera = regDev ? regDev.category === 'camera' : (!isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640')));
+    const isBms = regDev ? regDev.modelCode === 'SMART_BMS_PRO' : (!isSocket && !isCamera && upperHw.includes('BMS'));
+    const isMeter = regDev ? regDev.modelCode === 'SMART_METER_PRO' : (!isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO')));
     const isWifiRfDoor = !isSocket && !isCamera && !isBms && !isMeter && (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
 
-    const nowMs = Date.now();
-    const FRESH_WINDOW_MS = 25000;
+    const isTelemetryMode = onlineMode ? onlineMode === 'TELEMETRY_WINDOW' : (isMeter || isBms);
+    const isStatusOnceMode = onlineMode ? onlineMode === 'STATUS_ONCE' : isCamera;
+    const isBypassMode = onlineMode ? onlineMode === 'BLE_ONLY_BYPASS' : isWifiRfDoor;
 
-    // 1. Kiểm tra HotCache (CHỈ tin khi lastHeartbeat còn mới trong vòng 25s, hoặc Camera / WIFIRF không có sub/isonline)
+    const nowMs = Date.now();
+    const FRESH_WINDOW_MS =
+      regDev?.pairing.offlineTimeoutSec && regDev.pairing.offlineTimeoutSec > 0
+        ? regDev.pairing.offlineTimeoutSec * 1000
+        : 25000;
+
+    // 1. Kiểm tra HotCache (CHỈ tin khi lastHeartbeat còn mới trong cửa sổ, hoặc chế độ STATUS_ONCE / BLE_ONLY_BYPASS)
     let cachedOwner: string | undefined;
     let cachedOnline = false;
     try {
@@ -987,7 +1206,7 @@ export class MqttGateway {
       cachedOwner = (state?.currentProperties as any)?.ownerId;
       cachedOnline = Boolean(state && state.isOnline);
       if (state && state.isOnline && !forceProbe) {
-        if (isCamera || isWifiRfDoor) return true;
+        if (isStatusOnceMode || isBypassMode) return true;
         if (state.lastHeartbeat) {
           const hbMs = new Date(state.lastHeartbeat).getTime();
           if (!isNaN(hbMs) && (nowMs - hbMs) <= FRESH_WINDOW_MS) {
@@ -997,49 +1216,66 @@ export class MqttGateway {
       }
     } catch (_) { }
 
-    // 2. Kiểm tra gói tin INCOMING thực sự GẦN ĐÂY (trong 25 giây gần nhất)
+    // 2. Kiểm tra gói tin INCOMING thực sự GẦN ĐÂY
     const hasRecentMsg = this.messageHistory.some((m) => {
       if (m.direction !== 'INCOMING') return false;
       const msgTime = m.timestampMs ?? new Date(m.timestamp).getTime();
       if (isNaN(msgTime) || (nowMs - msgTime) > FRESH_WINDOW_MS) return false;
+      const isDownlink = this.protocolRegistry
+        ? this.protocolRegistry.isDownlinkTopic(m.topic)
+        : (
+            m.topic.toLowerCase().includes('/sub/') ||
+            m.topic.toLowerCase().endsWith('/command') ||
+            m.topic.toLowerCase().endsWith('/cmd') ||
+            m.topic.toLowerCase().endsWith('/set')
+          );
+      if (isDownlink) return false;
       const top = m.topic.toLowerCase();
-      if (top.includes('/sub/') || top.endsWith('/command') || top.endsWith('/cmd') || top.endsWith('/set')) {
-        return false;
-      }
       return (
         top.includes(`/${cleanId}/`) || top.startsWith(`${cleanId}/`) || top.includes(cleanId)
       );
     });
     if (hasRecentMsg) return true;
 
-    // SmartMetter & BMS gốc chỉ báo sống qua telemetry 1s -> quá 25s không có gói là OFFLINE
-    if (isMeter || isBms) return false;
-    // Camera gốc không trả lời sub/isonline -> giữ trạng thái đã có
-    if (isCamera) return false;
-    // Dòng mạch WIFIRF gốc chỉ subscribe sub/action (không có sub/isonline) -> giữ trạng thái hiện có trong cache
-    if (isWifiRfDoor) return cachedOnline;
+    if (isTelemetryMode) return false;
+    if (isStatusOnceMode) return false;
+    if (isBypassMode) return cachedOnline;
 
-    // 3. Cửa cuốn CodeCuaCuonBLE & Ổ cắm CodeOCAM gốc: chủ động hỏi sub/isonline ("1"), đợi trả "1" trên pub/isonline
+    // 3. Chủ động ping sống theo cấu hình động (mặc định sub/isonline="1" -> chờ pub/isonline="1")
     try {
       const prefixes = new Set<string>([
         'USR-330967',
         'amtuong',
         'austec',
-        '00000000-0000-0000-0000-000000000001',
       ]);
-      if (userId && userId.trim().length > 0) prefixes.add(userId.trim());
-      if (cachedOwner) prefixes.add(cachedOwner.trim());
+      this.addPrefixVariants(prefixes, '00000000-0000-0000-0000-000000000001');
+      if (userId && userId.trim().length > 0) this.addPrefixVariants(prefixes, userId);
+      if (cachedOwner) this.addPrefixVariants(prefixes, cachedOwner);
 
-      const ackPromise = this.waitForActionAck(hwId, ['1'], 2000);
-      for (const prefix of prefixes) {
-        this.publishMessage(`${prefix}/${hwId}/sub/isonline`, '1').catch(() => { });
-        if (cleanId !== hwId) {
-          this.publishMessage(`${prefix}/${cleanId}/sub/isonline`, '1').catch(() => { });
+      const hbSendTpl = regDev?.pairing.heartbeatSendTopic || '{user}/{hwId}/sub/isonline';
+      const hbSendCode = (regDev?.pairing.heartbeatSendCode && regDev.pairing.heartbeatSendCode !== '-')
+        ? regDev.pairing.heartbeatSendCode
+        : '1';
+      const hbReplyCode = (regDev?.pairing.heartbeatReplyCode && regDev.pairing.heartbeatReplyCode !== '-')
+        ? regDev.pairing.heartbeatReplyCode
+        : '1';
+      const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '1');
+
+      const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, 2000);
+      const pingTopics = this.protocolRegistry
+        ? this.protocolRegistry.renderTopicsForDevice(hbSendTpl, hwId, prefixes)
+        : Array.from(prefixes).map((p) => `${p}/${hwId}/sub/isonline`);
+      for (const tp of pingTopics) {
+        this.publishMessage(tp, hbSendCode).catch(() => { });
+      }
+      if (cleanId !== hwId && this.protocolRegistry) {
+        for (const tp of this.protocolRegistry.renderTopicsForDevice(hbSendTpl, cleanId, prefixes)) {
+          this.publishMessage(tp, hbSendCode).catch(() => { });
         }
       }
 
       const ack = await ackPromise;
-      if (ack.success && ack.payload?.trim() === '1') {
+      if (ack.success) {
         return true;
       }
     } catch (_) { }

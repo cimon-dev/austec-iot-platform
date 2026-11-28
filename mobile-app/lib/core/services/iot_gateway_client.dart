@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/device_model.dart';
 import '../constants/api_config.dart';
+import '../constants/device_provisioning_catalog.dart';
 import 'auth_service.dart';
 import 'ble_device_control_service.dart';
 
@@ -582,17 +583,19 @@ class IoTGatewayClient {
     }
   }
 
-  /// Xóa / Hủy liên kết thiết bị khỏi tài khoản (API thực tế)
-  Future<bool> unpairDevice(String hardwareId) async {
+  /// Xóa / Hủy liên kết thiết bị khỏi tài khoản (API thực tế, hỗ trợ X-StepUp-Token khi OWNER xóa & Factory Reset)
+  Future<bool> unpairDevice(String hardwareId, {String? stepUpToken}) async {
     try {
-      final token = AuthService().token ?? 'austec-customer-token';
+      final token = AuthService().token ?? '';
+      if (token.isEmpty) return false;
       final res = await http.delete(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
         headers: {
           'Authorization': 'Bearer $token',
           'Accept': 'application/json',
+          if (stepUpToken != null && stepUpToken.isNotEmpty) 'X-StepUp-Token': stepUpToken,
         },
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(const Duration(seconds: 10));
 
       if (res.statusCode == 200) {
         removeDevice(hardwareId);
@@ -601,14 +604,13 @@ class IoTGatewayClient {
     } catch (e) {
       debugPrint('[IoTGatewayClient] unpairDevice error: $e');
     }
-    removeDevice(hardwareId);
     return false;
   }
 
   /// Đổi tên hiển thị thiết bị (API thực tế)
   Future<bool> updateDeviceName(String hardwareId, String newName) async {
     try {
-      final token = AuthService().token ?? 'austec-customer-token';
+      final token = AuthService().token ?? '';
       final res = await http.patch(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
         headers: {
@@ -633,7 +635,7 @@ class IoTGatewayClient {
   /// Đổi vị trí / phòng đặt thiết bị (API thực tế lưu CSDL)
   Future<bool> updateDeviceLocation(String hardwareId, String newLocation) async {
     try {
-      final token = AuthService().token ?? 'austec-customer-token';
+      final token = AuthService().token ?? '';
       final res = await http.patch(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
         headers: {
@@ -664,7 +666,7 @@ class IoTGatewayClient {
   /// Cập nhật các thông số cài đặt / thuộc tính động của thiết bị (API thực tế)
   Future<bool> updateDeviceProperties(String hardwareId, Map<String, dynamic> properties) async {
     try {
-      final token = AuthService().token ?? 'austec-customer-token';
+      final token = AuthService().token ?? '';
       final res = await http.patch(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId/properties'),
         headers: {
@@ -705,7 +707,10 @@ class IoTGatewayClient {
 
     // 2. Thử đồng bộ từ Backend Cloud / PostgreSQL
     try {
-      final authToken = token ?? (AuthService().token ?? 'austec-customer-token');
+      final authToken = token ?? (AuthService().token ?? '');
+      // Đồng bộ danh mục giao thức động (tiền tố mới, chuỗi BLE) từ Backend trong nền
+      DeviceProvisioningCatalog.syncFromBackend();
+
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/my'),
         headers: {'Authorization': 'Bearer $authToken'},
@@ -755,7 +760,7 @@ class IoTGatewayClient {
   /// Nạp danh sách camera phân trang theo yêu cầu (mỗi lượt 4-6 cái)
   Future<List<DeviceItem>> fetchCamerasPaged({int limit = 6, int offset = 0, String? token}) async {
     try {
-      final authToken = token ?? (AuthService().token ?? 'austec-customer-token');
+      final authToken = token ?? (AuthService().token ?? '');
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/my?category=camera&limit=$limit&offset=$offset'),
         headers: {'Authorization': 'Bearer $authToken'},
@@ -808,8 +813,31 @@ class IoTGatewayClient {
 
     final bool isCam = !isSmartSw && !isSmartMeter && (upperHwId.startsWith('CAM') || upperHwId.contains('CAMERA') || upperHwId.contains('ESP32-CAM') || upperHwId.contains('OV2640') || lowerType.contains('camera') || upperModel.startsWith('CAM') || lowerName.contains('camera'));
 
-    // 1. Phân loại theo tiền tố Hardware ID & đặc trưng kỹ thuật Austec
-    if (isSmartSw) {
+    // 0. Ưu tiên danh mục tiền tố động từ Backend (GET /api/protocols/catalog) hoặc category tường minh từ Backend (/api/devices/my)
+    final DeviceCategory? dynamicCat = DeviceProvisioningCatalog.resolveDynamicCategory(hwId);
+    DeviceCategory? serverExplicitCat;
+    if (explicitCat == 'lightswitch' || explicitCat == 'socket') {
+      serverExplicitCat = DeviceCategory.lightSwitch;
+    } else if (explicitCat == 'camera') {
+      serverExplicitCat = DeviceCategory.camera;
+    } else if (explicitCat == 'rollerdoor' || explicitCat == 'door') {
+      serverExplicitCat = DeviceCategory.rollerDoor;
+    } else if (explicitCat == 'energymanage' || explicitCat == 'energy' || explicitCat == 'meter' || explicitCat == 'bms') {
+      serverExplicitCat = DeviceCategory.energyManage;
+    } else if (explicitCat == 'dataanalytics') {
+      serverExplicitCat = DeviceCategory.dataAnalytics;
+    } else if (explicitCat == 'environment') {
+      serverExplicitCat = DeviceCategory.environment;
+    } else if (explicitCat == 'otherscontrol') {
+      serverExplicitCat = DeviceCategory.othersControl;
+    }
+
+    // 1. Ưu tiên danh mục động (catalog / server) trước; chỉ dùng fallback regex cục bộ khi thiết bị cũ/offline chưa có category
+    if (dynamicCat != null) {
+      cat = dynamicCat;
+    } else if (serverExplicitCat != null) {
+      cat = serverExplicitCat;
+    } else if (isSmartSw) {
       cat = DeviceCategory.lightSwitch;
     } else if (isCam) {
       cat = DeviceCategory.camera;
@@ -819,19 +847,6 @@ class IoTGatewayClient {
       cat = DeviceCategory.rollerDoor;
     } else if (upperHwId.startsWith('BMS') || lowerType.contains('bms') || upperModel.contains('BMS')) {
       cat = DeviceCategory.energyManage;
-    // 2. Explicit Category nếu được server/cache trả về rõ ràng
-    } else if (explicitCat == 'lightswitch' || explicitCat == 'socket') {
-      cat = DeviceCategory.lightSwitch;
-    } else if (explicitCat == 'camera') {
-      cat = DeviceCategory.camera;
-    } else if (explicitCat == 'rollerdoor' || explicitCat == 'door') {
-      cat = DeviceCategory.rollerDoor;
-    } else if (explicitCat == 'energymanage' || explicitCat == 'energy' || explicitCat == 'meter' || explicitCat == 'bms') {
-      cat = DeviceCategory.energyManage;
-    } else if (explicitCat == 'dataanalytics') {
-      cat = DeviceCategory.dataAnalytics;
-    } else if (explicitCat == 'environment') {
-      cat = DeviceCategory.environment;
     } else {
       cat = DeviceCategory.othersControl; // Thiết bị chưa phân loại vào OTHERS CONTROL, tuyệt đối không gán bừa Cửa cuốn!
     }
@@ -1013,12 +1028,24 @@ class IoTGatewayClient {
       }
     }
 
-    // 1. Phân loại thiết bị & chuẩn bị kênh điều khiển Bluetooth BLE dự phòng tầm gần
+    // 1. Phân loại thiết bị & chuẩn bị kênh điều khiển Bluetooth BLE dự phòng tầm gần (ưu tiên cấu hình động từ /protocol)
     final upperHwId = hardwareId.toUpperCase();
-    final isSocket = upperHwId.startsWith("OCAM") || upperHwId.contains("SOCKET");
-    final isMeter = upperHwId.contains("SMARTMETTER") || upperHwId.contains("SMARTMETER") || upperHwId.contains("METER");
-    final isBms = upperHwId.contains("BMS") || (device?.modelCode.toUpperCase().contains("BMS") ?? false);
-    final isCamera = upperHwId.startsWith("CAM") || device?.category == DeviceCategory.camera;
+    final dynamicOfflineBle = DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
+    final dynamicCat = DeviceProvisioningCatalog.resolveDynamicCategory(hardwareId);
+    final isSocket = dynamicCat == DeviceCategory.lightSwitch ||
+        device?.category == DeviceCategory.lightSwitch ||
+        upperHwId.startsWith("OCAM") ||
+        upperHwId.contains("SOCKET");
+    final isMeter = (device?.modelCode.toUpperCase() == 'SMART_METER_PRO') ||
+        upperHwId.contains("SMARTMETTER") ||
+        upperHwId.contains("SMARTMETER") ||
+        upperHwId.contains("METER");
+    final isBms = (device?.modelCode.toUpperCase() == 'SMART_BMS_PRO') ||
+        upperHwId.contains("BMS") ||
+        (device?.modelCode.toUpperCase().contains("BMS") ?? false);
+    final isCamera = dynamicCat == DeviceCategory.camera ||
+        device?.category == DeviceCategory.camera ||
+        upperHwId.startsWith("CAM");
 
     String resolvedSocketAction = action;
     if (action == "TOGGLE_RELAY") {
@@ -1026,6 +1053,19 @@ class IoTGatewayClient {
     }
 
     Future<bool> trySendBleFallback() async {
+      // Ưu tiên tuyệt đối luồng Offline BLE 2 chiều ĐỘNG từ Protocol Registry (/protocol -> GET /api/protocols/catalog)
+      final dynamicAction = isSocket ? resolvedSocketAction : action;
+      final dynamicResult = await BleDeviceControlService().sendDynamicOfflineCommand(
+        hardwareId: hardwareId,
+        action: dynamicAction,
+        rawCommand: isBms ? (parameters?['raw_command']?.toString() ?? action) : null,
+        userId: device?.ownerId ?? AuthService().currentUser?.id,
+      );
+      if (dynamicResult != null) {
+        return dynamicResult;
+      }
+
+      // Fallback legacy khi App lần đầu chạy offline chưa kịp tải catalog từ Backend
       if (isSocket) {
         final sAction = (resolvedSocketAction == "TURN_ON" || resolvedSocketAction == "ON" || resolvedSocketAction == "13" || resolvedSocketAction == "1")
             ? "13"
@@ -1069,11 +1109,13 @@ class IoTGatewayClient {
       return false;
     }
 
-    final bool supportsBleControl = isSocket || isBms || (!isMeter && !isCamera);
+    final bool supportsBleControl = dynamicOfflineBle != null
+        ? dynamicOfflineBle.supported
+        : (isSocket || isBms || (!isMeter && !isCamera));
     bool triedBle = false;
     bool bleSuccess = false;
 
-    // Nếu thiết bị đang biết là Ngoại tuyến Wi-Fi và hỗ trợ BLE -> ưu tiên điều khiển BLE ngay (không phải chờ Cloud timeout 6s)
+    // Nếu thiết bị đang biết là Ngoại tuyến Wi-Fi và hỗ trợ BLE -> ưu tiên điều khiển BLE ngay (không phải chờ Cloud timeout)
     if (supportsBleControl && device != null && !device.isOnline) {
       triedBle = true;
       bleSuccess = await trySendBleFallback();
@@ -1095,8 +1137,8 @@ class IoTGatewayClient {
                         ? resolvedSocketAction
                         : action;
 
-        final isRfCmd = beAction == "RF_SETUP" || beAction == "RF_PAIR_NEW" || beAction == "RF_CLEAR" || beAction == "RF_CLEAR_ALL" || beAction == "11" || beAction == "12";
-        final userToken = AuthService().token ?? 'austec-customer-token';
+        final httpTimeoutMs = DeviceProvisioningCatalog.resolveHttpTimeoutMs(hardwareId, beAction);
+        final userToken = AuthService().token ?? '';
         final res = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/api/devices/control'),
           headers: {
@@ -1109,7 +1151,7 @@ class IoTGatewayClient {
             'action': beAction,
             'parameters': parameters ?? {},
           }),
-        ).timeout(Duration(milliseconds: isRfCmd ? 12000 : 6000));
+        ).timeout(Duration(milliseconds: httpTimeoutMs));
 
         bool isSuccess = false;
         String? errorMessage;
