@@ -226,7 +226,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: AppSpacing.lg),
 
                   Text(
-                    "Austec Smart Home",
+                    "Austec Green Technology",
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: textPrimary,

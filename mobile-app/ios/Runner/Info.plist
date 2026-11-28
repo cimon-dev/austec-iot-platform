@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Austec Green App</string>
+	<string>Austec Green Technology</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -83,7 +83,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ứng dụng cần quyền Microphone để quay video hiện trường kèm âm thanh khi gửi hỗ trợ kỹ thuật.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Ứng dụng sử dụng FaceID / TouchID để đăng nhập nhanh và bảo vệ tài khoản Austec Smart Home.</string>
+	<string>Ứng dụng sử dụng FaceID / TouchID để đăng nhập nhanh và bảo vệ tài khoản Austec Green Technology.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

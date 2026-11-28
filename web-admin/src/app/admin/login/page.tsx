@@ -380,7 +380,7 @@ export default function LoginPage() {
               Quản trị tập trung, bảo vệ thiết bị bằng Google OAuth & OTP 2 kênh.
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Tài khoản Quản trị viên bắt buộc xác thực 2FA qua Gmail hoặc Zalo ZNS. Nhân viên CSKH đăng ký mới được kiểm duyệt chặt chẽ trước khi kích hoạt.
+              Bảo vệ tài khoản Quản trị viên bằng xác thực 2 bước qua Gmail hoặc Zalo. Nhân viên CSKH đăng ký mới được kiểm duyệt trước khi kích hoạt.
             </p>
           </div>
 
@@ -391,10 +391,10 @@ export default function LoginPage() {
               </div>
               <div>
                 <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                  Xác Thực 2 Kênh (Gmail & Zalo ZNS)
+                  Bảo Mật 2 Kênh (Gmail &amp; Zalo)
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Luôn có Gmail OTP mặc định và tùy chọn Zalo ZNS bảo vệ đăng nhập Admin, nạp OTA, phân quyền Admin và cài đặt MQTT.
+                  Hỗ trợ xác thực qua Gmail và Zalo cho các thao tác quản trị quan trọng.
                 </p>
               </div>
             </div>
@@ -454,7 +454,7 @@ export default function LoginPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {step === "credentials"
                 ? "Dành cho Quản trị viên (ADMIN) và Nhân viên CSKH đã được phê duyệt"
-                : "Chọn nhận mã OTP 6 chữ số qua Gmail (mặc định) hoặc Zalo ZNS (tùy chọn)"}
+                : "Chọn nhận mã xác thực 6 chữ số qua Gmail hoặc Zalo"}
             </p>
           </div>
 
@@ -632,10 +632,10 @@ export default function LoginPage() {
                       <div className="flex items-center gap-2.5">
                         <MessageSquare className="w-4 h-4 text-blue-500" />
                         <div>
-                          <div className="text-xs font-bold">Zalo ZNS (Tùy chọn)</div>
+                          <div className="text-xs font-bold">Zalo</div>
                           <div className="text-[11px] text-slate-500">
                             {!twoFaChannels?.zalo?.enabledOnServer
-                              ? "Chưa kích hoạt key Zalo ZNS"
+                              ? "Hiện chưa khả dụng"
                               : !twoFaChannels?.zalo?.hasPhone
                               ? "Tài khoản chưa có SĐT"
                               : `Gửi về Zalo ${twoFaChannels.zalo.maskedTarget}`}
@@ -827,7 +827,7 @@ export default function LoginPage() {
             {forgotStep === "identify" ? (
               <form onSubmit={handleForgotLookup} autoComplete="off" className="space-y-3 text-xs">
                 <p className="text-slate-500">
-                  Nhập Email hoặc Số điện thoại tài khoản để chọn kênh nhận mã khôi phục (Gmail hoặc Zalo ZNS).
+                  Nhập Email hoặc Số điện thoại tài khoản để chọn kênh nhận mã khôi phục (Gmail hoặc Zalo).
                 </p>
                 <input
                   type="text"
@@ -876,7 +876,7 @@ export default function LoginPage() {
                         : "border-slate-200 dark:border-slate-700 cursor-pointer"
                     }`}
                   >
-                    <div className="font-bold">Zalo ZNS</div>
+                    <div className="font-bold">Zalo</div>
                     <div className="text-[10px] text-slate-500 truncate">
                       {forgotChannels?.zalo?.available
                         ? forgotChannels.zalo.maskedTarget

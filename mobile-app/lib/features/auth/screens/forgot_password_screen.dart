@@ -183,8 +183,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 const SizedBox(height: 6),
                 Text(
                   _stepVerify
-                      ? 'Hệ thống hỗ trợ nhận mã qua Gmail (mặc định) hoặc Zalo ZNS (tùy chọn).'
-                      : 'Nhập Email hoặc Số điện thoại bạn đã dùng để đăng ký Austec Smart Home.',
+                      ? 'Chọn kênh nhận mã xác thực (Gmail hoặc Zalo) để đặt mật khẩu mới.'
+                      : 'Nhập Email hoặc Số điện thoại bạn đã dùng để đăng ký Austec Green Technology.',
                   style: TextStyle(color: textSecondary, fontSize: 12.5, height: 1.4),
                 ),
                 const SizedBox(height: 16),
@@ -305,7 +305,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Zalo ZNS',
+                                  Text('Zalo',
                                       style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 2),
                                   Text(

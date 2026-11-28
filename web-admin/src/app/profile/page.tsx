@@ -180,7 +180,7 @@ export default function CustomerProfilePage() {
 
             <div className="p-4 rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] space-y-3">
               <h2 className="text-xs font-semibold">
-                Email & số điện thoại nhận OTP (Step-up OTP)
+                Email & số điện thoại
               </h2>
               <div>
                 <label className="block text-xs font-medium mb-1">Email</label>
@@ -193,7 +193,7 @@ export default function CustomerProfilePage() {
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">
-                  Số điện thoại Zalo ZNS
+                  Số điện thoại
                 </label>
                 <input
                   type="tel"
@@ -207,7 +207,7 @@ export default function CustomerProfilePage() {
                 onClick={() => setShowContactStepUp(true)}
                 className="h-8 px-3.5 rounded-lg border border-blue-500/35 bg-blue-600/10 text-blue-500 text-xs font-medium cursor-pointer"
               >
-                Xác thực OTP & cập nhật liên hệ
+                Cập nhật thông tin liên hệ
               </button>
             </div>
           </div>
@@ -217,13 +217,11 @@ export default function CustomerProfilePage() {
             <div className="p-4 rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] space-y-3">
               <div>
                 <h2 className="text-xs font-semibold">
-                  {hasPassword
-                    ? "Đổi mật khẩu bảo mật (Step-up OTP)"
-                    : "Thiết lập mật khẩu lần đầu (Step-up OTP)"}
+                  {hasPassword ? "Đổi mật khẩu" : "Thiết lập mật khẩu"}
                 </h2>
                 {!hasPassword && (
                   <p className="text-[11px] text-[#525D6F] dark:text-[#9BA4B2] mt-1 leading-relaxed">
-                    Tài khoản đang đăng nhập bằng Google và chưa có mật khẩu. Sau khi thiết lập mật khẩu, bạn vẫn có thể đăng nhập bằng cả 2 cách: Google và Email/SĐT + Mật khẩu.
+                    Thiết lập mật khẩu để có thể đăng nhập bằng cả Email/SĐT lẫn Google.
                   </p>
                 )}
               </div>

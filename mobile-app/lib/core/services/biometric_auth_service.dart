@@ -91,7 +91,7 @@ class BiometricAuthService {
 
     try {
       final didAuth = await _localAuth.authenticate(
-        localizedReason: 'Xác nhận Vân tay / FaceID để bật đăng nhập nhanh Austec Smart Home',
+        localizedReason: 'Xác nhận Vân tay / FaceID để bật đăng nhập nhanh Austec Green Technology',
         options: const AuthenticationOptions(
           biometricOnly: true,
           stickyAuth: true,
@@ -167,7 +167,7 @@ class BiometricAuthService {
 
     try {
       final didAuth = await _localAuth.authenticate(
-        localizedReason: 'Quét Vân tay hoặc FaceID để đăng nhập Austec Smart Home',
+        localizedReason: 'Quét Vân tay hoặc FaceID để đăng nhập Austec Green Technology',
         options: const AuthenticationOptions(
           biometricOnly: true,
           stickyAuth: true,

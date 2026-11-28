@@ -67,8 +67,8 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
     }
     await runWithStepUp(
       "CHANGE_PASSWORD",
-      user.hasPassword === false ? "Thiết lập mật khẩu lần đầu" : "Xác thực Đổi mật khẩu",
-      "Xác thực OTP qua Gmail hoặc Zalo trước khi cập nhật mật khẩu đăng nhập.",
+      user.hasPassword === false ? "Thiết lập mật khẩu" : "Đổi mật khẩu",
+      "Nhập mã xác thực để hoàn tất cập nhật mật khẩu tài khoản.",
       async (stepUpToken) => {
         setIsSubmitting(true);
         try {
@@ -101,8 +101,8 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
     e.preventDefault();
     await runWithStepUp(
       "UPDATE_CONTACT",
-      "Xác thực thay đổi Email / Số điện thoại",
-      "Thay đổi thông tin định danh tài khoản yêu cầu xác thực OTP (Gmail hoặc Zalo).",
+      "Cập nhật Email / Số điện thoại",
+      "Nhập mã xác thực để lưu thay đổi thông tin liên hệ của tài khoản.",
       async (stepUpToken) => {
         setIsSubmitting(true);
         try {
@@ -282,7 +282,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                 disabled={isSubmitting}
                 className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-cyan-600 text-white font-bold cursor-pointer disabled:opacity-50"
               >
-                {user.hasPassword === false ? "Thiết lập mật khẩu (Cần OTP)" : "Đổi mật khẩu (Cần OTP)"}
+                {user.hasPassword === false ? "Thiết lập mật khẩu" : "Đổi mật khẩu"}
               </button>
             </form>
           )}
@@ -306,7 +306,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
               </div>
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-semibold mb-1">
-                  Số điện thoại (nhận OTP Zalo ZNS)
+                  Số điện thoại
                 </label>
                 <div className="relative">
                   <Smartphone className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
@@ -325,7 +325,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                 disabled={isSubmitting}
                 className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-cyan-600 text-white font-bold cursor-pointer disabled:opacity-50"
               >
-                Cập nhật liên hệ (Cần OTP)
+                Cập nhật liên hệ
               </button>
             </form>
           )}
@@ -358,7 +358,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                   className="w-full py-2.5 rounded-xl border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Unlink className="w-4 h-4" />
-                  <span>Hủy liên kết Google (Cần OTP)</span>
+                  <span>Hủy liên kết Google</span>
                 </button>
               ) : googleClientId ? (
                 <div className="flex justify-center pt-1">

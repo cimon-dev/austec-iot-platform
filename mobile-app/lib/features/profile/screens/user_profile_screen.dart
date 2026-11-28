@@ -168,9 +168,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final stepUpToken = await StepUpVerifySheet.show(
       context,
       purpose: 'CHANGE_PASSWORD',
-      title: hasPassword ? 'Xác thực Đổi mật khẩu' : 'Xác thực Thiết lập mật khẩu',
-      warningDetail:
-          'Vui lòng xác thực OTP qua Gmail (mặc định) hoặc Zalo ZNS (tùy chọn) để bảo vệ thay đổi mật khẩu tài khoản.',
+      title: hasPassword ? 'Đổi mật khẩu' : 'Thiết lập mật khẩu',
+      warningDetail: hasPassword
+          ? 'Nhập mã xác thực để hoàn tất đổi mật khẩu tài khoản.'
+          : 'Nhập mã xác thực để thiết lập mật khẩu đăng nhập cho tài khoản.',
     );
     if (stepUpToken == null || !mounted) return;
 
@@ -220,9 +221,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final stepUpToken = await StepUpVerifySheet.show(
       context,
       purpose: 'UPDATE_CONTACT',
-      title: 'Xác thực thay đổi Email / SĐT',
+      title: 'Cập nhật Email / SĐT',
       warningDetail:
-          'Số điện thoại và Email gắn trực tiếp với quyền sở hữu thiết bị IoT của bạn. Vui lòng xác thực OTP (Gmail hoặc Zalo) để cập nhật.',
+          'Email và số điện thoại gắn trực tiếp với quyền sở hữu thiết bị của bạn. Nhập mã xác thực để lưu thay đổi.',
     );
     if (stepUpToken == null || !mounted) return;
 
@@ -251,9 +252,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       final stepUpToken = await StepUpVerifySheet.show(
         context,
         purpose: 'UNLINK_GOOGLE',
-        title: 'Xác thực Hủy liên kết Google',
+        title: 'Hủy liên kết Google',
         warningDetail:
-            'Sau khi hủy liên kết Google, bạn sẽ chỉ đăng nhập được bằng Email/SĐT và Mật khẩu. Vui lòng xác thực OTP để tiếp tục.',
+            'Sau khi hủy liên kết Google, bạn sẽ đăng nhập bằng Email/SĐT và Mật khẩu.',
         isDanger: true,
       );
       if (stepUpToken == null || !mounted) return;
@@ -295,9 +296,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final stepUpToken = await StepUpVerifySheet.show(
       context,
       purpose: 'DELETE_ACCOUNT',
-      title: 'Xác thực Xóa tài khoản vĩnh viễn',
+      title: 'Xóa tài khoản vĩnh viễn',
       warningDetail:
-          'Xác thực OTP qua Gmail (mặc định) hoặc Zalo ZNS (tùy chọn) để xác nhận xóa vĩnh viễn tài khoản Austec của bạn. Hành động này không thể hoàn tác.',
+          'Toàn bộ hồ sơ, lịch sử và quyền truy cập thiết bị sẽ bị xóa vĩnh viễn và không thể khôi phục.',
       isDanger: true,
     );
     if (stepUpToken == null || !mounted) return;
@@ -591,18 +592,18 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       const Icon(Icons.lock_reset_rounded, color: AppTheme.amberWarning, size: 20),
                       const SizedBox(width: 8),
                       Text(
-                        hasPassword ? "Đổi mật khẩu" : "Thiết lập mật khẩu lần đầu",
+                        hasPassword ? "Đổi mật khẩu" : "Thiết lập mật khẩu",
                         style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    hasPassword
-                        ? "Yêu cầu xác thực OTP (Gmail hoặc Zalo ZNS) trước khi lưu mật khẩu mới."
-                        : "Tài khoản tạo bằng Google chưa có mật khẩu. Sau khi thiết lập, bạn vẫn đăng nhập được bằng cả Google lẫn SĐT/Email + Mật khẩu.",
-                    style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
-                  ),
+                  if (!hasPassword) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      "Thiết lập mật khẩu để có thể đăng nhập bằng cả Email/SĐT lẫn Google.",
+                      style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
+                    ),
+                  ],
                   const SizedBox(height: 14),
 
                   if (hasPassword) ...[
@@ -655,7 +656,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       label: Text(
                         _isChangingPassword
                             ? "Đang xử lý..."
-                            : (hasPassword ? "Cập nhật mật khẩu (Cần OTP)" : "Thiết lập mật khẩu (Cần OTP)"),
+                            : (hasPassword ? "Cập nhật mật khẩu" : "Thiết lập mật khẩu"),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                     ),
@@ -697,7 +698,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    "Xóa vĩnh viễn tài khoản và dữ liệu cá nhân khỏi hệ thống Austec. Yêu cầu xác thực OTP (Gmail hoặc Zalo) và không còn thiết bị sở hữu chưa bàn giao.",
+                    "Xóa vĩnh viễn tài khoản, hồ sơ cá nhân, lịch sử hoạt động và quyền truy cập khỏi hệ thống. Thao tác không thể hoàn tác; bạn cần chuyển giao hoặc gỡ toàn bộ thiết bị đang sở hữu trước khi xóa.",
                     style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
                   ),
                   const SizedBox(height: 14),
@@ -842,7 +843,7 @@ class _EditContactDialogState extends State<_EditContactDialog> {
             keyboardType: TextInputType.phone,
             style: TextStyle(color: textCol, fontSize: 13),
             decoration: const InputDecoration(
-              labelText: 'Số điện thoại (nhận OTP Zalo)',
+              labelText: 'Số điện thoại',
               border: OutlineInputBorder(),
               isDense: true,
             ),
@@ -862,7 +863,7 @@ class _EditContactDialogState extends State<_EditContactDialog> {
               'phone': _phoneCtrl.text.trim(),
             });
           },
-          child: const Text('Tiếp tục xác thực OTP'),
+          child: const Text('Lưu thay đổi'),
         ),
       ],
     );
@@ -916,9 +917,8 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
               border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.3)),
             ),
             child: Text(
-              "• Toàn bộ hồ sơ, lịch sử và quyền thành viên sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
-              "• Nếu bạn đang là Chủ sở hữu thiết bị, cần chuyển giao hoặc hủy ghép nối hết thiết bị trước.\n"
-              "• Bước tiếp theo yêu cầu xác thực OTP (Gmail hoặc Zalo).",
+              "• Toàn bộ hồ sơ, lịch sử hoạt động và quyền thành viên sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
+              "• Nếu bạn đang là Chủ sở hữu thiết bị, cần chuyển giao quyền sở hữu hoặc hủy ghép nối hết thiết bị trước khi xóa tài khoản.",
               style: TextStyle(color: textCol, fontSize: 12, height: 1.45),
             ),
           ),
@@ -961,7 +961,7 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
             disabledBackgroundColor: AppTheme.roseDanger.withValues(alpha: 0.35),
           ),
           onPressed: _understood ? () => Navigator.of(context).pop(true) : null,
-          child: const Text("Tiếp tục xác thực OTP"),
+          child: const Text("Xác nhận xóa tài khoản"),
         ),
       ],
     );

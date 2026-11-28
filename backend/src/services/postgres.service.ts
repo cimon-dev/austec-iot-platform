@@ -117,6 +117,7 @@ export class PostgresService {
         devices JSONB DEFAULT '[]'::jsonb
       );
       ALTER TABLE users ALTER COLUMN password DROP NOT NULL;
+      ALTER TABLE users ALTER COLUMN password DROP DEFAULT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255);
       ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(30) DEFAULT 'local';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS has_password BOOLEAN DEFAULT TRUE;
@@ -124,6 +125,9 @@ export class PostgresService {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) DEFAULT 'APPROVED';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_portal_status VARCHAR(20) DEFAULT 'NONE';
+      UPDATE users
+      SET password = NULL
+      WHERE has_password = false AND auth_provider = 'google' AND password = 'Austec123!@#';
       UPDATE users
       SET admin_portal_status = CASE
         WHEN role IN ('ADMIN', 'CSKH') AND COALESCE(approval_status, 'APPROVED') = 'APPROVED' THEN 'APPROVED'
@@ -1913,8 +1917,8 @@ export class PostgresService {
       // 1. Users
       for (const u of payload.users || []) {
         await client.query(
-          `INSERT INTO users (id, emp_id, full_name, email, phone_number, company, department, role, role_title, password, address, province, is_active, registered_at, updated_at, updated_by, devices)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          `INSERT INTO users (id, emp_id, full_name, email, phone_number, company, department, role, role_title, password, google_id, auth_provider, has_password, approval_status, admin_portal_status, address, province, is_active, registered_at, updated_at, updated_by, devices)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
            ON CONFLICT (id) DO UPDATE SET
              emp_id = EXCLUDED.emp_id,
              full_name = EXCLUDED.full_name,
@@ -1924,7 +1928,12 @@ export class PostgresService {
              department = EXCLUDED.department,
              role = EXCLUDED.role,
              role_title = EXCLUDED.role_title,
-             password = EXCLUDED.password,
+             password = CASE WHEN EXCLUDED.has_password = false THEN NULL ELSE COALESCE(EXCLUDED.password, users.password) END,
+             google_id = COALESCE(EXCLUDED.google_id, users.google_id),
+             auth_provider = COALESCE(EXCLUDED.auth_provider, users.auth_provider),
+             has_password = COALESCE(EXCLUDED.has_password, users.has_password),
+             approval_status = COALESCE(EXCLUDED.approval_status, users.approval_status),
+             admin_portal_status = COALESCE(EXCLUDED.admin_portal_status, users.admin_portal_status),
              address = EXCLUDED.address,
              province = EXCLUDED.province,
              is_active = EXCLUDED.is_active,
@@ -1941,7 +1950,12 @@ export class PostgresService {
             u.department || null,
             u.role,
             u.roleTitle || null,
-            u.password || 'Austec123!@#',
+            u.hasPassword === false ? null : (u.password ?? null),
+            u.googleId || null,
+            u.authProvider || (u.googleId ? 'google' : 'local'),
+            u.hasPassword !== undefined ? u.hasPassword : Boolean(u.password),
+            u.approvalStatus || 'APPROVED',
+            u.adminPortalStatus || (u.role === 'ADMIN' || u.role === 'CSKH' ? (u.approvalStatus || 'APPROVED') : 'NONE'),
             u.address || null,
             u.province || null,
             u.isActive !== undefined ? u.isActive : true,

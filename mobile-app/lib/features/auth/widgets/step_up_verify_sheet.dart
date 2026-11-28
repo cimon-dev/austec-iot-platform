@@ -170,10 +170,10 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
     final String zaloSubtitle = _channels == null
         ? 'Đang kiểm tra...'
         : !zaloEnabledOnServer
-            ? 'Tùy chọn thêm (chưa bật key Zalo ZNS)'
+            ? 'Hiện chưa khả dụng'
             : !zaloHasPhone
                 ? 'Tài khoản chưa có số điện thoại'
-                : 'Gửi OTP về Zalo ${zaloMap?['maskedTarget'] ?? ''}';
+                : 'Gửi mã về Zalo ${zaloMap?['maskedTarget'] ?? ''}';
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -241,7 +241,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Chọn kênh nhận mã xác thực OTP:',
+                  'Chọn kênh nhận mã xác thực:',
                   style: TextStyle(color: subTextCol, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
@@ -340,7 +340,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                                 Row(
                                   children: [
                                     Text(
-                                      'Xác thực qua Zalo ZNS',
+                                      'Xác thực qua Zalo',
                                       style: TextStyle(
                                         color: textCol,
                                         fontSize: 13,

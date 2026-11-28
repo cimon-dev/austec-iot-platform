@@ -17,8 +17,8 @@ interface CustomerStepUpModalProps {
 export function CustomerStepUpModal({
   isOpen,
   purpose,
-  title = "Xác thực bảo mật 2 lớp (Step-up OTP)",
-  description = "Để bảo vệ an toàn cho ngôi nhà và tài khoản của bạn, vui lòng xác thực mã OTP 6 chữ số.",
+  title = "Xác thực bảo mật",
+  description = "Nhập mã xác thực 6 chữ số được gửi tới Gmail hoặc Zalo của bạn để tiếp tục.",
   onClose,
   onVerified,
 }: CustomerStepUpModalProps) {
@@ -160,7 +160,7 @@ export function CustomerStepUpModal({
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span>Zalo ZNS</span>
+            <span>Zalo</span>
           </button>
         </div>
 

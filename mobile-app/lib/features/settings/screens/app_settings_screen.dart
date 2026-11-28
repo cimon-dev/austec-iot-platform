@@ -166,7 +166,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             Text("Đăng xuất tài khoản", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           ],
         ),
-        content: const Text("Bạn có chắc chắn muốn đăng xuất khỏi ứng dụng Austec Smart Home?"),
+        content: const Text("Bạn có chắc chắn muốn đăng xuất khỏi ứng dụng Austec Green Technology?"),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text("Ở lại")),
           ElevatedButton(
@@ -519,7 +519,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   title: "Hướng dẫn sử dụng & Ghép nối",
                   onTap: () {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Mở tài liệu hướng dẫn kỹ thuật Austec Smart Home")),
+                      const SnackBar(content: Text("Mở tài liệu hướng dẫn kỹ thuật Austec Green Technology")),
                     );
                   },
                   isDark: isDark,

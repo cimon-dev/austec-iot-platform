@@ -12,20 +12,37 @@ const s3 = new S3Client({
 });
 
 async function main() {
-  const apkPath = path.resolve(__dirname, '../../dist-apk/Austec_IoT_v2.5.1.apk');
+  let verName = process.argv[2] || '';
+  if (!verName) {
+    try {
+      const pubspec = fs.readFileSync(path.resolve(__dirname, '../../mobile-app/pubspec.yaml'), 'utf8');
+      const m = pubspec.match(/^version:\s*([^\s+]+)/m);
+      if (m) verName = m[1].trim();
+    } catch (_) {}
+  }
+
+  const versionFileName = verName ? `Austec_IoT_v${verName}.apk` : 'Austec_IoT_latest.apk';
+  const candidatePath = path.resolve(__dirname, `../../dist-apk/${versionFileName}`);
+  const apkPath = fs.existsSync(candidatePath)
+    ? candidatePath
+    : path.resolve(__dirname, '../../dist-apk/Austec_IoT_latest.apk');
+  const uploadVersionKey = `releases/${path.basename(apkPath)}`;
+
   console.log('Reading APK from:', apkPath);
   const file = fs.readFileSync(apkPath);
   console.log('Size:', (file.length / (1024 * 1024)).toFixed(2), 'MB');
 
-  console.log('1. Uploading releases/Austec_IoT_v2.5.1.apk...');
-  await s3.send(new PutObjectCommand({
-    Bucket: 'austec-media',
-    Key: 'releases/Austec_IoT_v2.5.1.apk',
-    Body: file,
-    ContentType: 'application/vnd.android.package-archive',
-    CacheControl: 'public, max-age=31536000, immutable'
-  }));
-  console.log('-> Success: https://pub-fd6df13a6cc4417c8cf0051aebc9758d.r2.dev/releases/Austec_IoT_v2.5.1.apk');
+  if (uploadVersionKey !== 'releases/Austec_IoT_latest.apk') {
+    console.log(`1. Uploading ${uploadVersionKey}...`);
+    await s3.send(new PutObjectCommand({
+      Bucket: 'austec-media',
+      Key: uploadVersionKey,
+      Body: file,
+      ContentType: 'application/vnd.android.package-archive',
+      CacheControl: 'public, max-age=31536000, immutable'
+    }));
+    console.log(`-> Success: https://pub-fd6df13a6cc4417c8cf0051aebc9758d.r2.dev/${uploadVersionKey}`);
+  }
 
   console.log('2. Uploading releases/Austec_IoT_latest.apk...');
   await s3.send(new PutObjectCommand({

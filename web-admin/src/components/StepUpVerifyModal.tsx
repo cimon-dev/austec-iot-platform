@@ -59,9 +59,9 @@ export function StepUpVerifyModal({
   isOpen,
   purpose,
   title,
-  warningTitle = "Xác thực bảo mật 2 lớp (Gmail / Zalo)",
+  warningTitle = "Xác thực tài khoản",
   warningDetail,
-  badgeText = "Yêu cầu xác thực OTP",
+  badgeText = "Xác thực bảo mật",
   badgeType = "warning",
   summaryRows = [],
   confirmBtnLabel = "Xác nhận & Thực hiện",
@@ -164,7 +164,7 @@ export function StepUpVerifyModal({
   const zaloSubtitle = !channels
     ? "Đang kiểm tra..."
     : !channels.zalo.enabledOnServer
-    ? "Tùy chọn thêm (chưa bật key Zalo ZNS)"
+    ? "Hiện chưa khả dụng"
     : !channels.zalo.hasPhone
     ? "Tài khoản chưa có SĐT hợp lệ"
     : `Gửi về Zalo SĐT ${channels.zalo.maskedTarget}`;
@@ -300,7 +300,7 @@ export function StepUpVerifyModal({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <span>Xác thực qua Zalo ZNS</span>
+                    <span>Xác thực qua Zalo</span>
                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 font-semibold">
                       Tùy chọn
                     </span>

@@ -141,7 +141,7 @@ export default function CustomerForgotPasswordPage() {
           <div>
             <h1 className="text-lg font-extrabold">Khôi phục mật khẩu</h1>
             <p className="text-xs text-[#525D6F] dark:text-[#9BA4B2]">
-              Xác thực OTP qua Gmail hoặc Zalo ZNS
+              Nhận mã xác thực qua Gmail hoặc Zalo để đặt lại mật khẩu
             </p>
           </div>
         </div>
@@ -219,7 +219,7 @@ export default function CustomerForgotPasswordPage() {
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>Zalo ZNS</span>
+                <span>Zalo</span>
               </button>
             </div>
 

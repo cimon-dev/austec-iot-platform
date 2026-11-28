@@ -73,7 +73,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     if (!_agreeTerms) {
-      setState(() => _errorMessage = "Vui lòng chấp thuận Điều khoản dịch vụ Austec Smart IoT");
+      setState(() => _errorMessage = "Vui lòng chấp thuận Điều khoản dịch vụ Austec Green Technology");
       return;
     }
 

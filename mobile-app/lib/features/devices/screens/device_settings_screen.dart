@@ -170,9 +170,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 stepUpToken = await StepUpVerifySheet.show(
                   context,
                   purpose: 'UNPAIR_DEVICE',
-                  title: 'Xác thực Hủy ghép nối & Reset thiết bị',
+                  title: 'Hủy ghép nối & Đặt lại thiết bị',
                   warningDetail:
-                      "Thao tác này sẽ xóa toàn bộ thành viên gia đình và gửi lệnh Factory Reset xuống thiết bị '${widget.device.name}' (${widget.device.hardwareId}). Vui lòng xác thực OTP qua Gmail hoặc Zalo.",
+                      "Thao tác này sẽ xóa toàn bộ thành viên gia đình và đặt lại thiết bị '${widget.device.name}' (${widget.device.hardwareId}) về trạng thái xuất xưởng.",
                   isDanger: true,
                 );
                 if (stepUpToken == null || !mounted) return;

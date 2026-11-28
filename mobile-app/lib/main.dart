@@ -58,7 +58,7 @@ class _AustecIoTAppState extends State<AustecIoTApp> {
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
           scaffoldMessengerKey: AppToast.messengerKey,
-          title: 'Austec Smart Home',
+          title: 'Austec Green Technology',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.buildLightTheme(),
           darkTheme: AppTheme.buildDarkTheme(),
