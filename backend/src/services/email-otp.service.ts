@@ -22,12 +22,149 @@ export interface EmailSendResult {
 }
 
 export class EmailOtpService {
-  public static isConfigured(): boolean {
-    const provider = (process.env.EMAIL_PROVIDER || 'smtp').toLowerCase();
-    if (provider === 'resend') {
-      return Boolean(process.env.RESEND_API_KEY?.trim());
+  private static parseFromAddress(rawFrom: string): { name: string; email: string } {
+    const trimmed = (rawFrom || '').trim();
+    const m = trimmed.match(/^(.+?)\s*<([^>]+)>$/);
+    if (m) {
+      return {
+        name: m[1].replace(/^["']|["']$/g, '').trim() || 'Austec Smart IoT',
+        email: m[2].trim(),
+      };
     }
-    return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+    return {
+      name: 'Austec Smart IoT',
+      email: trimmed || process.env.SMTP_USER?.trim() || 'no-reply@austec.vn',
+    };
+  }
+
+  public static isConfigured(): boolean {
+    const provider = (process.env.EMAIL_PROVIDER || 'auto').toLowerCase();
+    const hasWebhook = Boolean(process.env.EMAIL_WEBHOOK_URL?.trim());
+    const hasBrevo = Boolean(process.env.BREVO_API_KEY?.trim());
+    const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+    const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+
+    if (provider === 'apps-script' || provider === 'webhook') return hasWebhook;
+    if (provider === 'brevo') return hasBrevo;
+    if (provider === 'resend') return hasResend;
+    if (provider === 'smtp') return hasSmtp || hasWebhook || hasBrevo || hasResend;
+    return hasWebhook || hasBrevo || hasResend || hasSmtp;
+  }
+
+  private static async sendViaAppsScript(params: {
+    toEmail: string;
+    subject: string;
+    html: string;
+    fromName: string;
+  }): Promise<EmailSendResult> {
+    const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim();
+    if (!webhookUrl) {
+      throw new Error('Thiếu biến EMAIL_WEBHOOK_URL cho Google Apps Script.');
+    }
+    const secret = process.env.EMAIL_WEBHOOK_SECRET?.trim() || '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        signal: controller.signal,
+        body: JSON.stringify({
+          secret,
+          to: params.toEmail,
+          subject: params.subject,
+          html: params.html,
+          fromName: params.fromName,
+        }),
+      });
+      const text = await res.text().catch(() => '');
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch (_) {}
+
+      if (!res.ok || (parsed && parsed.ok === false)) {
+        throw new Error(
+          `Không thể gửi email OTP qua Google Apps Script (HTTP ${res.status}): ${
+            parsed?.error || text.slice(0, 180)
+          }`
+        );
+      }
+      return { delivered: true, devConsoleFallback: false, provider: 'apps-script' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private static async sendViaBrevo(params: {
+    fromName: string;
+    fromEmail: string;
+    toEmail: string;
+    recipientName?: string;
+    subject: string;
+    html: string;
+  }): Promise<EmailSendResult> {
+    const apiKey = process.env.BREVO_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('Thiếu biến BREVO_API_KEY cho Brevo Email API.');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          sender: { name: params.fromName, email: params.fromEmail },
+          to: [{ email: params.toEmail, name: params.recipientName || params.toEmail }],
+          subject: params.subject,
+          htmlContent: params.html,
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Không thể gửi email OTP qua Brevo (HTTP ${res.status}): ${errText}`);
+      }
+      return { delivered: true, devConsoleFallback: false, provider: 'brevo' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private static async sendViaResend(params: {
+    from: string;
+    toEmail: string;
+    subject: string;
+    html: string;
+  }): Promise<EmailSendResult> {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('Thiếu biến RESEND_API_KEY cho Resend Email API.');
+    }
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: params.from,
+        to: [params.toEmail],
+        subject: params.subject,
+        html: params.html,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Không thể gửi email OTP qua Resend (HTTP ${res.status}): ${errText}`);
+    }
+    return { delivered: true, devConsoleFallback: false, provider: 'resend' };
   }
 
   public static getPurposeLabel(purpose: StepUpPurpose): string {
@@ -44,6 +181,7 @@ export class EmailOtpService {
     const { toEmail, code, purpose, expiresMinutes, recipientName } = params;
     const provider = (process.env.EMAIL_PROVIDER || 'smtp').toLowerCase();
     const from = process.env.EMAIL_FROM || `Austec Smart IoT <${process.env.SMTP_USER || 'no-reply@austec.vn'}>`;
+    const parsedFrom = this.parseFromAddress(from);
     const actionLabel = this.getPurposeLabel(purpose);
     const subject = `[Austec Security] Mã OTP ${code} - ${actionLabel}`;
 
@@ -72,49 +210,111 @@ export class EmailOtpService {
       </div>
     `;
 
-    // Chế độ Resend HTTP API
-    if (provider === 'resend' && process.env.RESEND_API_KEY?.trim()) {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [toEmail],
-          subject,
-          html,
-        }),
-      });
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Không thể gửi email OTP qua Resend (HTTP ${res.status}): ${errText}`);
-      }
-      return { delivered: true, devConsoleFallback: false, provider: 'resend' };
-    }
+    const hasWebhook = Boolean(process.env.EMAIL_WEBHOOK_URL?.trim());
+    const hasBrevo = Boolean(process.env.BREVO_API_KEY?.trim());
+    const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+    const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
 
-    // Chế độ SMTP (Gmail / Google Workspace)
-    if (process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()) {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST || 'smtp.gmail.com',
-        port: Number(process.env.SMTP_PORT || 465),
-        secure: (process.env.SMTP_SECURE || 'true') === 'true',
-        auth: {
-          user: process.env.SMTP_USER.trim(),
-          pass: process.env.SMTP_PASS.trim(),
-        },
-      });
-      await transporter.sendMail({
-        from,
-        to: toEmail,
+    // 1. Ưu tiên rõ ràng theo EMAIL_PROVIDER khai báo (HTTPS 443 -> luôn hoạt động trên Render Free Tier)
+    if ((provider === 'apps-script' || provider === 'webhook') && hasWebhook) {
+      return this.sendViaAppsScript({ toEmail, subject, html, fromName: parsedFrom.name });
+    }
+    if (provider === 'brevo' && hasBrevo) {
+      return this.sendViaBrevo({
+        fromName: parsedFrom.name,
+        fromEmail: parsedFrom.email,
+        toEmail,
+        recipientName,
         subject,
         html,
       });
-      return { delivered: true, devConsoleFallback: false, provider: 'smtp' };
+    }
+    if (provider === 'resend' && hasResend) {
+      return this.sendViaResend({ from, toEmail, subject, html });
     }
 
-    // Chế độ Dev (NODE_ENV !== 'production') khi chưa điền SMTP/Resend key vào .env
+    // 2. Trên môi trường Render Cloud: tự động ưu tiên HTTPS API nếu đã cấu hình (tránh bị Render Free chặn cổng SMTP 465/587)
+    if (process.env.RENDER) {
+      if (hasWebhook) {
+        return this.sendViaAppsScript({ toEmail, subject, html, fromName: parsedFrom.name });
+      }
+      if (hasBrevo) {
+        return this.sendViaBrevo({
+          fromName: parsedFrom.name,
+          fromEmail: parsedFrom.email,
+          toEmail,
+          recipientName,
+          subject,
+          html,
+        });
+      }
+      if (hasResend) {
+        return this.sendViaResend({ from, toEmail, subject, html });
+      }
+    }
+
+    // 3. Chế độ SMTP (Gmail / Google Workspace) — có timeout rõ ràng & tự fallback HTTPS nếu có
+    if (hasSmtp) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST || 'smtp.gmail.com',
+          port: Number(process.env.SMTP_PORT || 465),
+          secure: (process.env.SMTP_SECURE || 'true') === 'true',
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000,
+          auth: {
+            user: process.env.SMTP_USER!.trim(),
+            pass: process.env.SMTP_PASS!.trim(),
+          },
+        });
+        await transporter.sendMail({
+          from,
+          to: toEmail,
+          subject,
+          html,
+        });
+        return { delivered: true, devConsoleFallback: false, provider: 'smtp' };
+      } catch (smtpErr: any) {
+        if (hasWebhook) {
+          return this.sendViaAppsScript({ toEmail, subject, html, fromName: parsedFrom.name });
+        }
+        if (hasBrevo) {
+          return this.sendViaBrevo({
+            fromName: parsedFrom.name,
+            fromEmail: parsedFrom.email,
+            toEmail,
+            recipientName,
+            subject,
+            html,
+          });
+        }
+        if (hasResend) {
+          return this.sendViaResend({ from, toEmail, subject, html });
+        }
+        throw smtpErr;
+      }
+    }
+
+    // 4. Fallback HTTPS khi không cấu hình SMTP
+    if (hasWebhook) {
+      return this.sendViaAppsScript({ toEmail, subject, html, fromName: parsedFrom.name });
+    }
+    if (hasBrevo) {
+      return this.sendViaBrevo({
+        fromName: parsedFrom.name,
+        fromEmail: parsedFrom.email,
+        toEmail,
+        recipientName,
+        subject,
+        html,
+      });
+    }
+    if (hasResend) {
+      return this.sendViaResend({ from, toEmail, subject, html });
+    }
+
+    // 5. Chế độ Dev (NODE_ENV !== 'production') khi chưa điền key gửi mail
     if (process.env.NODE_ENV !== 'production') {
       console.log('\n============================================================');
       console.log(`[DEV EMAIL OTP] To: ${toEmail}`);
@@ -125,7 +325,7 @@ export class EmailOtpService {
     }
 
     throw new Error(
-      'Hệ thống chưa cấu hình máy chủ gửi Email OTP (SMTP_USER/SMTP_PASS hoặc RESEND_API_KEY trong backend/.env).'
+      'Hệ thống chưa cấu hình kênh gửi Email OTP (EMAIL_WEBHOOK_URL, BREVO_API_KEY, RESEND_API_KEY hoặc SMTP_USER/SMTP_PASS).'
     );
   }
 }
