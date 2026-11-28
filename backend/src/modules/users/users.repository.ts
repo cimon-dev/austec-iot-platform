@@ -29,7 +29,10 @@ export class UsersRepository {
       const res = await this.client.query(
         `SELECT * FROM public.users
          WHERE role IN ('ADMIN', 'CSKH')
-           AND COALESCE(approval_status, 'APPROVED') = 'APPROVED'
+           AND COALESCE(
+             NULLIF(admin_portal_status, 'NONE'),
+             COALESCE(approval_status, 'APPROVED')
+           ) = 'APPROVED'
          ORDER BY registered_at DESC`
       );
       if (res.rows.length > 0) {
@@ -39,7 +42,9 @@ export class UsersRepository {
       console.warn('[UsersRepository] getStaff DB query failed, fallback:', e.message);
     }
     return this.usersStore.filter(
-      u => (u.role === 'ADMIN' || u.role === 'CSKH') && (u.approvalStatus || 'APPROVED') === 'APPROVED'
+      u =>
+        (u.role === 'ADMIN' || u.role === 'CSKH') &&
+        (u.adminPortalStatus || u.approvalStatus || 'APPROVED') === 'APPROVED'
     );
   }
 
@@ -47,17 +52,44 @@ export class UsersRepository {
     try {
       const res = await this.client.query(
         `SELECT * FROM public.users
-         WHERE role IN ('ADMIN', 'CSKH')
-           AND approval_status = 'PENDING'
-         ORDER BY registered_at DESC`
+         WHERE admin_portal_status = 'PENDING'
+            OR (role IN ('ADMIN', 'CSKH') AND approval_status = 'PENDING')
+         ORDER BY updated_at DESC NULLS LAST, registered_at DESC`
       );
       return res.rows.map(r => this.mapRowToEntity(r));
     } catch (e: any) {
       console.warn('[UsersRepository] getPendingStaff DB query failed:', e.message);
       return this.usersStore.filter(
-        u => (u.role === 'ADMIN' || u.role === 'CSKH') && u.approvalStatus === 'PENDING'
+        u =>
+          u.adminPortalStatus === 'PENDING' ||
+          ((u.role === 'ADMIN' || u.role === 'CSKH') && u.approvalStatus === 'PENDING')
       );
     }
+  }
+
+  public async requestAdminPortalAccess(
+    id: string,
+    extra?: { department?: string; company?: string; phoneNumber?: string }
+  ): Promise<UserEntity | null> {
+    const today = new Date().toISOString().split('T')[0];
+    const cleanPhone = extra?.phoneNumber ? extra.phoneNumber.trim().replace(/[\s.-]/g, '') : null;
+    const res = await this.client.query(
+      `UPDATE public.users SET
+         admin_portal_status = 'PENDING',
+         department = COALESCE(NULLIF($1, ''), NULLIF(department, ''), 'Chăm Sóc Khách Hàng'),
+         company = COALESCE(NULLIF($2, ''), NULLIF(company, ''), 'AUSTEC GROUP'),
+         phone_number = COALESCE(NULLIF(phone_number, ''), NULLIF($3, '')),
+         updated_at = $4,
+         updated_by = 'Self-Request Admin Access'
+       WHERE id = $5
+       RETURNING *`,
+      [extra?.department?.trim() || '', extra?.company?.trim() || '', cleanPhone || '', today, id]
+    );
+    if (res.rows.length === 0) return null;
+    const entity = this.mapRowToEntity(res.rows[0]);
+    this.syncMemoryUser(entity);
+    this.onPersist?.();
+    return entity;
   }
 
   public async approvePendingStaff(
@@ -68,12 +100,21 @@ export class UsersRepository {
     const today = new Date().toISOString().split('T')[0];
     const res = await this.client.query(
       `UPDATE public.users SET
+         admin_portal_status = 'APPROVED',
          approval_status = 'APPROVED',
+         role = CASE WHEN role = 'ADMIN' THEN 'ADMIN' ELSE 'CSKH' END,
+         role_title = CASE
+           WHEN role = 'ADMIN' THEN COALESCE(NULLIF(role_title, ''), 'Administrator')
+           ELSE 'CSKH Support'
+         END,
+         department = COALESCE(NULLIF(department, ''), 'Chăm Sóc Khách Hàng'),
+         company = COALESCE(NULLIF(company, ''), 'AUSTEC GROUP'),
          is_active = true,
          emp_id = COALESCE(emp_id, $1),
          updated_at = $2,
          updated_by = $3
-       WHERE id = $4 AND approval_status = 'PENDING'
+       WHERE id = $4
+         AND (admin_portal_status = 'PENDING' OR approval_status = 'PENDING')
        RETURNING *`,
       [empId || null, today, approverEmail, id]
     );
@@ -90,22 +131,19 @@ export class UsersRepository {
     const today = new Date().toISOString().split('T')[0];
     const res = await this.client.query(
       `UPDATE public.users SET
-         approval_status = 'REJECTED',
-         is_active = false,
+         admin_portal_status = 'REJECTED',
+         approval_status = CASE WHEN role = 'CUSTOMER' THEN approval_status ELSE 'REJECTED' END,
+         is_active = CASE WHEN role = 'CUSTOMER' THEN is_active ELSE false END,
          updated_at = $1,
          updated_by = $2
-       WHERE id = $3 AND approval_status = 'PENDING'
-       RETURNING id`,
+       WHERE id = $3
+         AND (admin_portal_status = 'PENDING' OR approval_status = 'PENDING')
+       RETURNING *`,
       [today, approverEmail, id]
     );
     if (res.rows.length === 0) return false;
-    const mem = this.usersStore.find(u => u.id === id);
-    if (mem) {
-      mem.approvalStatus = 'REJECTED';
-      mem.isActive = false;
-      mem.updatedAt = today;
-      mem.updatedBy = approverEmail;
-    }
+    const entity = this.mapRowToEntity(res.rows[0]);
+    this.syncMemoryUser(entity);
     this.onPersist?.();
     return true;
   }
@@ -242,10 +280,11 @@ export class UsersRepository {
       await this.client.query(
         `INSERT INTO public.users (
            id, emp_id, full_name, email, phone_number, company, department, role, role_title,
-           password, google_id, auth_provider, has_password, email_verified, phone_verified, approval_status,
+           password, google_id, auth_provider, has_password, email_verified, phone_verified,
+           approval_status, admin_portal_status,
            address, province, avatar_url, is_active, registered_at, updated_at, updated_by, devices
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
          ON CONFLICT (id) DO UPDATE SET
            full_name = EXCLUDED.full_name,
            email = EXCLUDED.email,
@@ -261,6 +300,7 @@ export class UsersRepository {
            email_verified = EXCLUDED.email_verified,
            phone_verified = EXCLUDED.phone_verified,
            approval_status = EXCLUDED.approval_status,
+           admin_portal_status = EXCLUDED.admin_portal_status,
            address = EXCLUDED.address,
            province = EXCLUDED.province,
            avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
@@ -284,6 +324,10 @@ export class UsersRepository {
           Boolean(user.emailVerified),
           Boolean(user.phoneVerified),
           user.approvalStatus || 'APPROVED',
+          user.adminPortalStatus ||
+            (user.role === 'ADMIN' || user.role === 'CSKH'
+              ? user.approvalStatus || 'APPROVED'
+              : 'NONE'),
           user.address || null,
           user.province || null,
           user.avatarUrl || null,
@@ -358,13 +402,22 @@ export class UsersRepository {
 
   public async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
     await this.client.query(
-      'UPDATE public.users SET password = $1, has_password = true, updated_at = NOW()::text WHERE id = $2',
+      `UPDATE public.users
+       SET password = $1,
+           has_password = true,
+           auth_provider = CASE
+             WHEN google_id IS NOT NULL AND google_id != '' THEN 'local+google'
+             ELSE 'local'
+           END,
+           updated_at = NOW()::text
+       WHERE id = $2`,
       [passwordHash, userId]
     );
     const memUser = this.usersStore.find(u => u.id === userId);
     if (memUser) {
       memUser.password = passwordHash;
       memUser.hasPassword = true;
+      memUser.authProvider = memUser.googleId ? 'local+google' : 'local';
     }
     this.onPersist?.();
   }
@@ -793,10 +846,16 @@ export class UsersRepository {
       password: r.password || undefined,
       googleId: r.google_id || undefined,
       authProvider: r.auth_provider || (r.google_id ? 'google' : 'local'),
-      hasPassword: r.has_password !== undefined ? Boolean(r.has_password) : Boolean(r.password),
+      hasPassword:
+        r.has_password !== undefined && r.has_password !== null
+          ? Boolean(r.has_password)
+          : Boolean(r.password),
       emailVerified: Boolean(r.email_verified),
       phoneVerified: Boolean(r.phone_verified),
       approvalStatus: r.approval_status || 'APPROVED',
+      adminPortalStatus:
+        r.admin_portal_status ||
+        (r.role === 'ADMIN' || r.role === 'CSKH' ? r.approval_status || 'APPROVED' : 'NONE'),
       address: r.address || undefined,
       province: r.province || undefined,
       avatarUrl: r.avatar_url || undefined,

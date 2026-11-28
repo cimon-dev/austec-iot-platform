@@ -106,6 +106,7 @@ export class PostgresService {
         email_verified BOOLEAN DEFAULT FALSE,
         phone_verified BOOLEAN DEFAULT FALSE,
         approval_status VARCHAR(20) DEFAULT 'APPROVED',
+        admin_portal_status VARCHAR(20) DEFAULT 'NONE',
         address TEXT,
         province VARCHAR(100),
         avatar_url TEXT,
@@ -122,6 +123,16 @@ export class PostgresService {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) DEFAULT 'APPROVED';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_portal_status VARCHAR(20) DEFAULT 'NONE';
+      UPDATE users
+      SET admin_portal_status = CASE
+        WHEN role IN ('ADMIN', 'CSKH') AND COALESCE(approval_status, 'APPROVED') = 'APPROVED' THEN 'APPROVED'
+        WHEN role IN ('ADMIN', 'CSKH') AND approval_status = 'PENDING' THEN 'PENDING'
+        WHEN role IN ('ADMIN', 'CSKH') AND approval_status = 'REJECTED' THEN 'REJECTED'
+        ELSE 'NONE'
+      END
+      WHERE admin_portal_status IS NULL
+         OR (role IN ('ADMIN', 'CSKH') AND admin_portal_status = 'NONE');
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
 
       -- 2. BẢNG NHÓM SẢN PHẨM (DEVICE GROUPS)
@@ -599,6 +610,7 @@ export class PostgresService {
       CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone_number);
       CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
       CREATE INDEX IF NOT EXISTS idx_users_approval ON users(approval_status);
+      CREATE INDEX IF NOT EXISTS idx_users_admin_portal_status ON users(admin_portal_status);
       CREATE INDEX IF NOT EXISTS idx_otp_user_purpose ON otp_verifications(user_id, purpose, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_otp_expires ON otp_verifications(expires_at);
       CREATE INDEX IF NOT EXISTS idx_devices_owner ON device_instances(owner_id);

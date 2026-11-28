@@ -1,5 +1,6 @@
 export type UserRole = 'ADMIN' | 'CSKH' | 'CUSTOMER';
 export type ApprovalStatus = 'APPROVED' | 'PENDING' | 'REJECTED';
+export type AdminPortalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface UserEntity {
   id: string;
@@ -21,6 +22,7 @@ export interface UserEntity {
   emailVerified?: boolean;
   phoneVerified?: boolean;
   approvalStatus?: ApprovalStatus;
+  adminPortalStatus?: AdminPortalStatus;
   isActive: boolean;
   registeredAt: string;
   updatedAt?: string;

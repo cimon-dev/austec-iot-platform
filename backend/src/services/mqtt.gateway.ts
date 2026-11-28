@@ -114,9 +114,9 @@ export class MqttGateway {
         // 1. Khớp tuyệt đối chuỗi payload (ví dụ: "1", "2", "3", "11", "12", "13", "14")
         if (cleanLower === expLower) return true;
 
-        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"})
+        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"} / {"ack":"1"})
         if (parsedJson) {
-          const candidates = [parsedJson.code, parsedJson.action, parsedJson.cmd]
+          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd]
             .filter((v) => v !== undefined && v !== null)
             .map((v) => String(v).trim().toLowerCase());
           if (candidates.includes(expLower)) return true;
@@ -429,9 +429,8 @@ export class MqttGateway {
 
       const camReg = this.protocolRegistry?.matchDevice(hwId);
       const isAustecCam =
-        camReg?.device.category === 'camera' ||
-        hwId.toUpperCase().startsWith('CAM') ||
-        topic.startsWith('devices/');
+        Boolean(camReg?.matched && camReg.device.category === 'camera') ||
+        hwId.toUpperCase().startsWith('CAM');
       if (!isAustecCam) return;
       console.log(`[MQTT Gateway] 📷 Camera [${hwId}] thông báo ONLINE! Payload: ${shortPayload}`);
 

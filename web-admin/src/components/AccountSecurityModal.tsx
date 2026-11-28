@@ -38,6 +38,9 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
 
   if (!isOpen || !user) return null;
 
+  const googleClientId =
+    authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
   const runWithStepUp = async (
     purpose: StepUpPurpose,
     title: string,
@@ -219,7 +222,12 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
           </div>
 
           {activeTab === "password" && (
-            <form onSubmit={handlePasswordSubmit} className="space-y-3 text-xs">
+            <form onSubmit={handlePasswordSubmit} autoComplete="off" className="space-y-3 text-xs">
+              {user.hasPassword === false && (
+                <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px] text-cyan-700 dark:text-cyan-300 leading-relaxed">
+                  Tài khoản đang đăng nhập bằng Google và chưa có mật khẩu. Sau khi thiết lập mật khẩu, bạn vẫn có thể đăng nhập bằng cả Google lẫn Email/SĐT + Mật khẩu.
+                </div>
+              )}
               {user.hasPassword !== false && (
                 <div>
                   <label className="block text-slate-600 dark:text-slate-300 font-semibold mb-1">
@@ -229,26 +237,30 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                     <Lock className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type="password"
+                      autoComplete="new-password"
                       required
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                      placeholder="Nhập mật khẩu hiện tại..."
+                      placeholder="Nhập mật khẩu hiện tại"
                     />
                   </div>
                 </div>
               )}
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-semibold mb-1">
-                  Mật khẩu mới (tối thiểu 6 ký tự)
+                  {user.hasPassword === false
+                    ? "Mật khẩu thiết lập (tối thiểu 6 ký tự)"
+                    : "Mật khẩu mới (tối thiểu 6 ký tự)"}
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                  placeholder="Nhập mật khẩu mới..."
+                  placeholder="Nhập mật khẩu mới"
                 />
               </div>
               <div>
@@ -257,11 +269,12 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                  placeholder="Nhập lại mật khẩu mới..."
+                  placeholder="Nhập lại mật khẩu mới"
                 />
               </div>
               <button
@@ -299,9 +312,10 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                   <Smartphone className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="tel"
+                    autoComplete="off"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="VD: 0944102588"
+                    placeholder="Nhập số điện thoại"
                     className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                   />
                 </div>
@@ -346,7 +360,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
                   <Unlink className="w-4 h-4" />
                   <span>Hủy liên kết Google (Cần OTP)</span>
                 </button>
-              ) : authConfig.googleWebClientId ? (
+              ) : googleClientId ? (
                 <div className="flex justify-center pt-1">
                   <GoogleLogin
                     onSuccess={(cred) => handleLinkGoogleSuccess(cred.credential)}

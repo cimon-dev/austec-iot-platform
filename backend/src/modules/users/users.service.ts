@@ -4,7 +4,7 @@ import { LoginDto, RegisterDto, CreateStaffDto, CreateCustomerDto } from './dto/
 import { AuthService } from '../../services/auth.service.js';
 import { GoogleAuthService } from '../../services/google-auth.service.js';
 import { OtpChannel, VerificationService } from '../../services/verification.service.js';
-import { UserEntity } from './entities/user.entity.js';
+import { AdminPortalStatus, UserEntity } from './entities/user.entity.js';
 import { UnifiedUser } from '../../app.js';
 
 const BCRYPT_ROUNDS = 10;
@@ -14,6 +14,31 @@ export class UsersService {
 
   public async findByIdAsync(userId: string) {
     return this.repo.findByIdAsync(userId);
+  }
+
+  public resolveAdminPortalStatus(userRecord: UserEntity): AdminPortalStatus {
+    if (
+      userRecord.adminPortalStatus &&
+      ['NONE', 'PENDING', 'APPROVED', 'REJECTED'].includes(userRecord.adminPortalStatus)
+    ) {
+      if (
+        (userRecord.role === 'ADMIN' || userRecord.role === 'CSKH') &&
+        userRecord.adminPortalStatus === 'NONE'
+      ) {
+        return userRecord.approvalStatus === 'PENDING'
+          ? 'PENDING'
+          : userRecord.approvalStatus === 'REJECTED'
+          ? 'REJECTED'
+          : 'APPROVED';
+      }
+      return userRecord.adminPortalStatus;
+    }
+    if (userRecord.role === 'ADMIN' || userRecord.role === 'CSKH') {
+      if (userRecord.approvalStatus === 'PENDING') return 'PENDING';
+      if (userRecord.approvalStatus === 'REJECTED') return 'REJECTED';
+      return 'APPROVED';
+    }
+    return 'NONE';
   }
 
   public buildUserPayload(userRecord: UserEntity) {
@@ -34,6 +59,7 @@ export class UsersService {
       emailVerified: Boolean(userRecord.emailVerified),
       phoneVerified: Boolean(userRecord.phoneVerified),
       approvalStatus: userRecord.approvalStatus || 'APPROVED',
+      adminPortalStatus: this.resolveAdminPortalStatus(userRecord),
     };
   }
 
@@ -83,20 +109,6 @@ export class UsersService {
       throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
     }
 
-    if (userRecord.approvalStatus === 'PENDING') {
-      throw new Error('Tài khoản CSKH của bạn đang chờ Quản trị viên phê duyệt.');
-    }
-    if (userRecord.approvalStatus === 'REJECTED') {
-      throw new Error('Yêu cầu đăng ký tài khoản của bạn đã bị Quản trị viên từ chối.');
-    }
-    if (!userRecord.isActive) {
-      throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
-    }
-
-    if (dto.portal === 'admin' && userRecord.role === 'CUSTOMER') {
-      throw new Error('Tài khoản Khách hàng chỉ sử dụng trên Ứng dụng di động (Mobile App).');
-    }
-
     if (!userRecord.password || userRecord.hasPassword === false) {
       throw new Error(
         'Tài khoản này đăng ký bằng Google và chưa thiết lập mật khẩu. Vui lòng đăng nhập bằng Google hoặc dùng Quên mật khẩu.'
@@ -108,21 +120,67 @@ export class UsersService {
       throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
     }
 
-    // Chức năng #1: Bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo) cho tài khoản ADMIN khi đăng nhập cổng Quản trị (portal === 'admin')
-    if (userRecord.role === 'ADMIN' && dto.portal === 'admin') {
-      const preAuthToken = AuthService.signPreAuthToken({
-        id: userRecord.id,
-        email: userRecord.email,
-        role: userRecord.role,
-      });
-      const channels = VerificationService.getAvailableChannels(userRecord);
-      return {
-        require2FA: true,
-        preAuthToken,
-        channels,
-        user: this.buildUserPayload(userRecord),
-        message: 'Mật khẩu hợp lệ. Vui lòng xác thực mã OTP 2FA qua Gmail hoặc Zalo để hoàn tất đăng nhập.',
-      };
+    const adminStatus = this.resolveAdminPortalStatus(userRecord);
+
+    if (dto.portal === 'admin') {
+      if (adminStatus === 'PENDING') {
+        return {
+          pendingApproval: true,
+          require2FA: false,
+          user: this.buildUserPayload(userRecord),
+          message:
+            'Tài khoản của bạn đã gửi yêu cầu truy cập Cổng Quản Trị (CSKH) và đang chờ Quản trị viên phê duyệt.',
+        };
+      }
+      if (adminStatus === 'REJECTED') {
+        throw new Error('Yêu cầu cấp quyền Cổng Quản Trị của tài khoản này đã bị Quản trị viên từ chối.');
+      }
+      if (!userRecord.isActive) {
+        throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
+      }
+      // Cách B: User (CUSTOMER) dùng chính tài khoản của mình đăng nhập sang /admin -> tự động gửi yêu cầu chờ Admin duyệt
+      if (adminStatus === 'NONE' || userRecord.role === 'CUSTOMER') {
+        const updated = (await this.repo.requestAdminPortalAccess(userRecord.id)) || userRecord;
+        return {
+          pendingApproval: true,
+          require2FA: false,
+          user: this.buildUserPayload(updated),
+          message:
+            'Đã gửi yêu cầu cấp quyền truy cập Cổng Quản Trị (CSKH) cho tài khoản của bạn. Vui lòng chờ Quản trị viên phê duyệt — trong thời gian chờ bạn vẫn sử dụng tài khoản Nhà thông minh bình thường.',
+        };
+      }
+
+      // Chức năng #1: Bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo) cho tài khoản ADMIN khi đăng nhập cổng Quản trị (portal === 'admin')
+      if (userRecord.role === 'ADMIN') {
+        const preAuthToken = AuthService.signPreAuthToken({
+          id: userRecord.id,
+          email: userRecord.email,
+          role: userRecord.role,
+        });
+        const channels = VerificationService.getAvailableChannels(userRecord);
+        return {
+          require2FA: true,
+          preAuthToken,
+          channels,
+          user: this.buildUserPayload(userRecord),
+          message: 'Mật khẩu hợp lệ. Vui lòng xác thực mã OTP 2FA qua Gmail hoặc Zalo để hoàn tất đăng nhập.',
+        };
+      }
+
+      const payload = this.buildUserPayload(userRecord);
+      const token = AuthService.signToken(payload as any);
+      return { token, user: payload, require2FA: false };
+    }
+
+    // Luồng User (Web Customer / Mobile App): cả CUSTOMER, CSKH và ADMIN đều dùng chung 1 tài khoản
+    if (userRecord.approvalStatus === 'PENDING') {
+      throw new Error('Tài khoản của bạn đang chờ Quản trị viên phê duyệt.');
+    }
+    if (userRecord.approvalStatus === 'REJECTED') {
+      throw new Error('Yêu cầu đăng ký tài khoản của bạn đã bị Quản trị viên từ chối.');
+    }
+    if (!userRecord.isActive) {
+      throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
     }
 
     const payload = this.buildUserPayload(userRecord);
@@ -175,17 +233,38 @@ export class UsersService {
     if (params.portal === 'admin') {
       if (mode === 'register') {
         if (userRecord) {
-          if (userRecord.approvalStatus === 'PENDING') {
+          const existingAdminStatus = this.resolveAdminPortalStatus(userRecord);
+          if (existingAdminStatus === 'PENDING') {
             throw new Error(
-              'Email Google này đã gửi yêu cầu đăng ký CSKH và đang chờ Quản trị viên phê duyệt.'
+              'Email Google này đã gửi yêu cầu cấp quyền CSKH và đang chờ Quản trị viên phê duyệt.'
             );
           }
-          if (userRecord.role === 'CUSTOMER') {
+          if (existingAdminStatus === 'APPROVED') {
             throw new Error(
-              'Email Google này đã thuộc tài khoản Khách hàng Mobile App. Vui lòng dùng Email công vụ khác.'
+              'Email Google này đã có quyền truy cập Cổng Quản Trị. Vui lòng chuyển sang Đăng nhập.'
             );
           }
-          throw new Error('Email Google này đã có trên hệ thống quản trị. Vui lòng chuyển sang Đăng nhập.');
+          if (!userRecord.isActive) {
+            throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
+          }
+          // Tài khoản Khách hàng đã có -> dùng chung 1 tài khoản và gửi yêu cầu duyệt CSKH
+          if (!userRecord.googleId) {
+            userRecord =
+              (await this.repo.linkGoogleAccount(userRecord.id, profile.googleId, profile.avatarUrl)) ||
+              userRecord;
+          }
+          const updated =
+            (await this.repo.requestAdminPortalAccess(userRecord.id, {
+              phoneNumber: cleanPhone || undefined,
+              department: params.department,
+              company: params.company,
+            })) || userRecord;
+          return {
+            pendingApproval: true,
+            message:
+              'Đã gửi yêu cầu cấp quyền Cổng Quản Trị (CSKH) cho tài khoản hiện có của bạn! Vui lòng chờ Quản trị viên phê duyệt (tài khoản Nhà thông minh vẫn dùng bình thường).',
+            user: this.buildUserPayload(updated),
+          };
         }
 
         const newStaff: UnifiedUser = {
@@ -204,6 +283,7 @@ export class UsersService {
           emailVerified: true,
           phoneVerified: false,
           approvalStatus: 'PENDING',
+          adminPortalStatus: 'PENDING',
           avatarUrl: profile.avatarUrl,
           isActive: false,
           registeredAt: new Date().toISOString().split('T')[0],
@@ -222,17 +302,22 @@ export class UsersService {
       // Admin/CSKH Login bằng Google
       if (!userRecord) {
         throw new Error(
-          'Tài khoản Google này chưa được đăng ký trên cổng quản trị. Bạn có thể đăng ký tài khoản CSKH chờ duyệt.'
+          'Tài khoản Google này chưa được đăng ký trên hệ thống. Bạn có thể đăng ký tài khoản CSKH chờ duyệt.'
         );
       }
-      if (userRecord.role === 'CUSTOMER') {
-        throw new Error('Tài khoản Khách hàng chỉ được phép đăng nhập trên Ứng dụng di động (Mobile App).');
+
+      const adminStatus = this.resolveAdminPortalStatus(userRecord);
+      if (adminStatus === 'PENDING') {
+        return {
+          pendingApproval: true,
+          require2FA: false,
+          user: this.buildUserPayload(userRecord),
+          message:
+            'Tài khoản của bạn đang chờ Quản trị viên phê duyệt quyền truy cập Cổng Quản Trị (CSKH).',
+        };
       }
-      if (userRecord.approvalStatus === 'PENDING') {
-        throw new Error('Tài khoản CSKH của bạn đang chờ Quản trị viên phê duyệt.');
-      }
-      if (userRecord.approvalStatus === 'REJECTED') {
-        throw new Error('Yêu cầu đăng ký tài khoản của bạn đã bị Quản trị viên từ chối.');
+      if (adminStatus === 'REJECTED') {
+        throw new Error('Yêu cầu cấp quyền Cổng Quản Trị của tài khoản này đã bị Quản trị viên từ chối.');
       }
       if (!userRecord.isActive) {
         throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
@@ -242,6 +327,18 @@ export class UsersService {
         userRecord =
           (await this.repo.linkGoogleAccount(userRecord.id, profile.googleId, profile.avatarUrl)) ||
           userRecord;
+      }
+
+      // Cách B: User (CUSTOMER) đăng nhập sang /admin bằng Google -> tự động gửi yêu cầu chờ Admin duyệt
+      if (adminStatus === 'NONE' || userRecord.role === 'CUSTOMER') {
+        const updated = (await this.repo.requestAdminPortalAccess(userRecord.id)) || userRecord;
+        return {
+          pendingApproval: true,
+          require2FA: false,
+          user: this.buildUserPayload(updated),
+          message:
+            'Đã gửi yêu cầu cấp quyền truy cập Cổng Quản Trị (CSKH) cho tài khoản Google của bạn. Vui lòng chờ Quản trị viên phê duyệt — bạn vẫn sử dụng ứng dụng Nhà thông minh bình thường.',
+        };
       }
 
       // Nếu là ADMIN -> vẫn bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo)
@@ -268,7 +365,7 @@ export class UsersService {
     }
 
     // ========================
-    // LUỒNG MOBILE APP (CUSTOMER)
+    // LUỒNG USER (WEB CUSTOMER & MOBILE APP)
     // ========================
     if (userRecord) {
       if (userRecord.approvalStatus === 'PENDING') {
@@ -304,6 +401,7 @@ export class UsersService {
       emailVerified: true,
       phoneVerified: false,
       approvalStatus: 'APPROVED',
+      adminPortalStatus: 'NONE',
       avatarUrl: profile.avatarUrl,
       isActive: true,
       registeredAt: new Date().toISOString().split('T')[0],
@@ -330,16 +428,51 @@ export class UsersService {
       throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
     }
 
+    const isAdminPortal = dto.portal === 'admin';
     const existing = await this.repo.findByEmailOrPhoneAsync(cleanEmail, cleanPhone);
     if (existing) {
-      if (existing.approvalStatus === 'PENDING') {
+      const existingAdminStatus = this.resolveAdminPortalStatus(existing);
+      if (isAdminPortal && existing.role === 'CUSTOMER') {
+        if (existingAdminStatus === 'PENDING') {
+          throw new Error(
+            'Tài khoản này đã gửi yêu cầu cấp quyền CSKH và đang chờ Quản trị viên phê duyệt.'
+          );
+        }
+        if (existingAdminStatus === 'APPROVED') {
+          throw new Error('Tài khoản này đã có quyền truy cập Cổng Quản Trị. Vui lòng đăng nhập.');
+        }
+        // Bảo mật: phải chứng minh đúng chủ tài khoản hiện có (khớp mật khẩu hiện tại)
+        if (!existing.password || existing.hasPassword === false) {
+          throw new Error(
+            'Email/SĐT này thuộc tài khoản Khách hàng đăng ký bằng Google. Vui lòng bấm Đăng nhập bằng Google tại trang Đăng nhập Quản trị để gửi yêu cầu duyệt CSKH.'
+          );
+        }
+        const matched = await this.verifyPasswordWithAutoUpgrade(existing, dto.password);
+        if (!matched) {
+          throw new Error(
+            'Email hoặc số điện thoại này đã thuộc tài khoản Nhà thông minh Austec. Vui lòng nhập đúng mật khẩu hiện có hoặc đăng nhập tại trang Đăng nhập Quản trị để gửi yêu cầu duyệt CSKH.'
+          );
+        }
+        const updated =
+          (await this.repo.requestAdminPortalAccess(existing.id, {
+            phoneNumber: cleanPhone || undefined,
+            department: dto.department,
+            company: dto.company,
+          })) || existing;
+        return {
+          pendingApproval: true,
+          user: this.buildUserPayload(updated),
+          message:
+            'Đã gửi yêu cầu cấp quyền Cổng Quản Trị (CSKH) cho tài khoản hiện có của bạn! Vui lòng chờ Quản trị viên phê duyệt.',
+        };
+      }
+      if (existing.approvalStatus === 'PENDING' || existingAdminStatus === 'PENDING') {
         throw new Error('Email hoặc số điện thoại này đã đăng ký và đang chờ Quản trị viên phê duyệt.');
       }
       throw new Error('Email hoặc số điện thoại này đã được đăng ký trong hệ thống.');
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
-    const isAdminPortal = dto.portal === 'admin';
 
     // Web Admin /register: Luôn mặc định CSKH + trạng thái PENDING chờ Admin phê duyệt
     if (isAdminPortal) {
@@ -358,6 +491,7 @@ export class UsersService {
         emailVerified: false,
         phoneVerified: false,
         approvalStatus: 'PENDING',
+        adminPortalStatus: 'PENDING',
         isActive: false,
         registeredAt: new Date().toISOString().split('T')[0],
         updatedBy: 'Self-Register',
@@ -388,6 +522,7 @@ export class UsersService {
       emailVerified: false,
       phoneVerified: false,
       approvalStatus: 'APPROVED',
+      adminPortalStatus: 'NONE',
       isActive: true,
       registeredAt: new Date().toISOString().split('T')[0],
       devices: [],
@@ -437,9 +572,13 @@ export class UsersService {
 
     const hashed = await bcrypt.hash(newPass, BCRYPT_ROUNDS);
     await this.repo.updatePasswordHash(userId, hashed);
+    const updatedUser = await this.repo.findByIdAsync(userId);
     return {
       wasInitialSetup: !userHasPassword,
-      message: userHasPassword ? 'Đổi mật khẩu thành công!' : 'Thiết lập mật khẩu thành công!',
+      user: updatedUser ? this.buildUserPayload(updatedUser) : undefined,
+      message: userHasPassword
+        ? 'Đổi mật khẩu thành công!'
+        : 'Thiết lập mật khẩu thành công! Tài khoản của bạn giờ có thể đăng nhập bằng cả Google lẫn Email/SĐT + Mật khẩu.',
     };
   }
 
@@ -650,7 +789,9 @@ export class UsersService {
       authProvider: u.authProvider || 'local',
       googleLinked: Boolean(u.googleId),
       avatarUrl: u.avatarUrl,
-      approvalStatus: u.approvalStatus || 'PENDING',
+      approvalStatus: 'PENDING' as const,
+      adminPortalStatus: this.resolveAdminPortalStatus(u),
+      fromExistingCustomer: u.role === 'CUSTOMER',
       registeredAt: u.registeredAt,
     }));
   }
@@ -711,6 +852,7 @@ export class UsersService {
       hasPassword: true,
       emailVerified: true,
       approvalStatus: 'APPROVED',
+      adminPortalStatus: 'APPROVED',
       isActive: true,
       registeredAt: new Date().toISOString().split('T')[0],
       updatedAt: new Date().toISOString().split('T')[0],
@@ -814,6 +956,7 @@ export class UsersService {
       authProvider: 'local',
       hasPassword: true,
       approvalStatus: 'APPROVED',
+      adminPortalStatus: 'NONE',
       isActive: dto.isActive !== false,
       registeredAt: new Date().toISOString().split('T')[0],
       devices: [],

@@ -26,6 +26,7 @@ import {
   Languages,
   MessageSquare,
   Loader2,
+  Clock,
   X,
 } from "lucide-react";
 
@@ -42,6 +43,7 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
 
   // Admin 2FA Step state
   const [step, setStep] = useState<"credentials" | "2fa">("credentials");
@@ -121,6 +123,7 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setPendingMessage(null);
     setIsLoading(true);
 
     try {
@@ -141,6 +144,15 @@ export default function LoginPage() {
         const res = await login({ identifier: identifier.trim(), password, rememberMe });
         if (!res.success) {
           setErrorMessage(res.error || "Đăng nhập thất bại.");
+          return;
+        }
+
+        if (res.pendingApproval) {
+          const msg =
+            res.message ||
+            "Đã gửi yêu cầu cấp quyền Cổng Quản Trị (CSKH). Vui lòng chờ Quản trị viên phê duyệt.";
+          setPendingMessage(msg);
+          toast.info(msg);
           return;
         }
 
@@ -177,11 +189,20 @@ export default function LoginPage() {
       return;
     }
     setErrorMessage(null);
+    setPendingMessage(null);
     setIsLoading(true);
     try {
       const res = await loginWithGoogle(credential);
       if (!res.success) {
         setErrorMessage(res.error || "Đăng nhập bằng Google thất bại.");
+        return;
+      }
+      if (res.pendingApproval) {
+        const msg =
+          res.message ||
+          "Đã gửi yêu cầu cấp quyền Cổng Quản Trị (CSKH). Vui lòng chờ Quản trị viên phê duyệt.";
+        setPendingMessage(msg);
+        toast.info(msg);
         return;
       }
       if (res.require2FA && res.preAuthToken) {
@@ -299,6 +320,8 @@ export default function LoginPage() {
   };
 
   const zalo2FaAvailable = Boolean(twoFaChannels?.zalo?.available);
+  const googleClientId =
+    authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
   return (
     <div className="min-h-screen w-full flex flex-col md:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
@@ -442,7 +465,14 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {pendingMessage && (
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+              <span>{pendingMessage}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
             {step === "credentials" ? (
               <>
                 <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -490,15 +520,16 @@ export default function LoginPage() {
                     )}
                     <input
                       type={authMethod === "email" ? "email" : "tel"}
+                      name="admin_portal_account"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder={
                         authMethod === "email"
-                          ? "Nhập địa chỉ email của bạn..."
-                          : "Nhập số điện thoại đăng ký..."
+                          ? "Nhập địa chỉ email"
+                          : "Nhập số điện thoại đăng ký"
                       }
                       required
-                      autoComplete="username"
+                      autoComplete="off"
                       className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
                     />
                   </div>
@@ -512,7 +543,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setForgotIdentifier(identifier);
+                        setForgotIdentifier("");
                         setForgotStep("identify");
                         setForgotErr(null);
                         setForgotMsg(null);
@@ -527,11 +558,12 @@ export default function LoginPage() {
                     <Lock className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
                     <input
                       type={showPassword ? "text" : "password"}
+                      name="admin_portal_secret"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu..."
+                      placeholder="Nhập mật khẩu"
                       required
-                      autoComplete="current-password"
+                      autoComplete="new-password"
                       className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
                     />
                     <button
@@ -629,13 +661,15 @@ export default function LoginPage() {
                   </label>
                   <input
                     type="text"
+                    name="admin_2fa_otp"
+                    autoComplete="one-time-code"
                     inputMode="numeric"
                     maxLength={6}
                     autoFocus
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                    placeholder="000000"
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-3 text-center text-xl font-mono tracking-[0.5em] text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                    placeholder="Nhập mã OTP gồm 6 chữ số"
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-3 text-center text-base font-mono tracking-widest text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
                   />
                 </div>
 
@@ -703,7 +737,7 @@ export default function LoginPage() {
                 <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
               </div>
 
-              {authConfig.googleWebClientId ? (
+              {googleClientId ? (
                 <div className="flex justify-center">
                   <GoogleLogin
                     onSuccess={(res) => handleGoogleSuccess(res.credential)}
@@ -791,16 +825,18 @@ export default function LoginPage() {
             )}
 
             {forgotStep === "identify" ? (
-              <form onSubmit={handleForgotLookup} className="space-y-3 text-xs">
+              <form onSubmit={handleForgotLookup} autoComplete="off" className="space-y-3 text-xs">
                 <p className="text-slate-500">
                   Nhập Email hoặc Số điện thoại tài khoản để chọn kênh nhận mã khôi phục (Gmail hoặc Zalo ZNS).
                 </p>
                 <input
                   type="text"
+                  name="admin_forgot_account"
+                  autoComplete="off"
                   required
                   value={forgotIdentifier}
                   onChange={(e) => setForgotIdentifier(e.target.value)}
-                  placeholder="Nhập Email hoặc Số điện thoại..."
+                  placeholder="Nhập email hoặc số điện thoại đã đăng ký"
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
                 <button
@@ -812,7 +848,7 @@ export default function LoginPage() {
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleForgotConfirm} className="space-y-3 text-xs">
+              <form onSubmit={handleForgotConfirm} autoComplete="off" className="space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -860,27 +896,33 @@ export default function LoginPage() {
 
                 <input
                   type="text"
+                  name="admin_forgot_otp"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   required
                   value={forgotOtp}
                   onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ""))}
-                  placeholder="Nhập mã OTP 6 chữ số..."
+                  placeholder="Nhập mã OTP gồm 6 chữ số"
                   className="w-full px-3 py-2 text-center font-mono tracking-widest rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
                 <input
                   type="password"
+                  name="admin_forgot_new_pwd"
+                  autoComplete="new-password"
                   required
                   value={forgotNewPwd}
                   onChange={(e) => setForgotNewPwd(e.target.value)}
-                  placeholder="Mật khẩu mới (tối thiểu 6 ký tự)..."
+                  placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
                 <input
                   type="password"
+                  name="admin_forgot_confirm_pwd"
+                  autoComplete="new-password"
                   required
                   value={forgotConfirmPwd}
                   onChange={(e) => setForgotConfirmPwd(e.target.value)}
-                  placeholder="Xác nhận mật khẩu mới..."
+                  placeholder="Nhập lại mật khẩu mới"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
                 <button

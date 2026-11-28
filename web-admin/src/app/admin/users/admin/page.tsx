@@ -459,11 +459,16 @@ export default function AdminManagementPage() {
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
                           <span>{candidate.fullName}</span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
                             CHỜ DUYỆT (CSKH)
                           </span>
+                          {candidate.fromExistingCustomer && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300">
+                              Từ tài khoản Khách hàng
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
                           Ngày gửi: {candidate.registeredAt} • Phương thức:{" "}

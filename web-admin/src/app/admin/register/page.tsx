@@ -32,7 +32,7 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [department, setDepartment] = useState("Chăm Sóc Khách Hàng");
+  const [department, setDepartment] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -40,6 +40,9 @@ export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingSuccessMsg, setPendingSuccessMsg] = useState<string | null>(null);
+
+  const googleClientId =
+    authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
   const getPasswordStrength = () => {
     if (!password) return 0;
@@ -200,7 +203,7 @@ export default function RegisterPage() {
 
             {/* Quick Register with Google */}
             <div className="space-y-3">
-              {authConfig.googleWebClientId ? (
+              {googleClientId ? (
                 <div className="flex justify-center">
                   <GoogleLogin
                     onSuccess={(res) => handleGoogleRegister(res.credential)}
@@ -252,15 +255,17 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Họ và tên đầy đủ *
                 </label>
                 <input
                   type="text"
+                  name="cskh_reg_fullname"
+                  autoComplete="off"
                   required
-                  placeholder="Nhập họ và tên..."
+                  placeholder="Nhập họ và tên"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
@@ -276,8 +281,10 @@ export default function RegisterPage() {
                     <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type="email"
+                      name="cskh_reg_email"
+                      autoComplete="off"
                       required
-                      placeholder="name@austec.vn"
+                      placeholder="Nhập địa chỉ email công vụ"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
@@ -293,8 +300,10 @@ export default function RegisterPage() {
                     <Smartphone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type="tel"
+                      name="cskh_reg_phone"
+                      autoComplete="off"
                       required
-                      placeholder="09xx xxx xxx"
+                      placeholder="Nhập số điện thoại"
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
@@ -311,9 +320,11 @@ export default function RegisterPage() {
                   <Building2 className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="text"
+                    name="cskh_reg_department"
+                    autoComplete="off"
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="VD: Chăm Sóc Khách Hàng / Hỗ trợ kỹ thuật"
+                    placeholder="Nhập phòng ban hoặc bộ phận công tác"
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
                   />
                 </div>
@@ -328,8 +339,10 @@ export default function RegisterPage() {
                     <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type={showPassword ? "text" : "password"}
+                      name="cskh_reg_password"
+                      autoComplete="new-password"
                       required
-                      placeholder="Tối thiểu 6 ký tự..."
+                      placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
@@ -356,8 +369,10 @@ export default function RegisterPage() {
                     <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type={showPassword ? "text" : "password"}
+                      name="cskh_reg_confirm"
+                      autoComplete="new-password"
                       required
-                      placeholder="Nhập lại mật khẩu..."
+                      placeholder="Nhập lại mật khẩu"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"

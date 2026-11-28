@@ -19,6 +19,7 @@ export interface AuthUser {
   emailVerified?: boolean;
   phoneVerified?: boolean;
   approvalStatus?: "APPROVED" | "PENDING" | "REJECTED";
+  adminPortalStatus?: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
   lastLoginAt?: string;
   sessionToken?: string;
 }
@@ -117,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       emailVerified: Boolean(rawUser.emailVerified),
       phoneVerified: Boolean(rawUser.phoneVerified),
       approvalStatus: rawUser.approvalStatus || "APPROVED",
+      adminPortalStatus: rawUser.adminPortalStatus,
       lastLoginAt: new Date().toISOString().replace("T", " ").substring(0, 19),
       sessionToken: token,
     };
@@ -163,7 +165,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const data = await res.json();
       if (data.success && data.user) {
-        if (data.user.role === "CUSTOMER") {
+        if (
+          data.user.role === "CUSTOMER" ||
+          data.user.adminPortalStatus === "PENDING" ||
+          data.user.adminPortalStatus === "REJECTED" ||
+          data.user.adminPortalStatus === "NONE"
+        ) {
           clearSession();
           return;
         }
@@ -247,6 +254,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: data?.error || "Đăng nhập thất bại." };
       }
 
+      if (data.pendingApproval) {
+        return {
+          success: true,
+          pendingApproval: true,
+          message:
+            data.message ||
+            "Yêu cầu truy cập Cổng Quản Trị của tài khoản đang chờ Quản trị viên phê duyệt.",
+        };
+      }
+
       if (data.require2FA && data.preAuthToken) {
         return {
           success: true,
@@ -277,6 +294,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (!res.ok || !data.success) {
         return { success: false, error: data?.error || "Đăng nhập Google thất bại." };
+      }
+
+      if (data.pendingApproval) {
+        return {
+          success: true,
+          pendingApproval: true,
+          message:
+            data.message ||
+            "Yêu cầu truy cập Cổng Quản Trị của tài khoản đang chờ Quản trị viên phê duyệt.",
+        };
       }
 
       if (data.require2FA && data.preAuthToken) {

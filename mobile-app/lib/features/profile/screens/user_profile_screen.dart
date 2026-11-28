@@ -600,7 +600,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   Text(
                     hasPassword
                         ? "Yêu cầu xác thực OTP (Gmail hoặc Zalo ZNS) trước khi lưu mật khẩu mới."
-                        : "Tài khoản tạo bằng Google chưa có mật khẩu. Thiết lập mật khẩu để có thể đăng nhập bằng SĐT/Email.",
+                        : "Tài khoản tạo bằng Google chưa có mật khẩu. Sau khi thiết lập, bạn vẫn đăng nhập được bằng cả Google lẫn SĐT/Email + Mật khẩu.",
                     style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
                   ),
                   const SizedBox(height: 14),

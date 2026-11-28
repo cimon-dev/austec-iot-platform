@@ -30,6 +30,7 @@ export interface CustomerLoginResult {
   success: boolean;
   error?: string;
   message?: string;
+  isNewUser?: boolean;
   require2FA?: boolean;
   preAuthToken?: string;
   channels?: AvailableChannels;
@@ -99,7 +100,6 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
     try {
       localStorage.setItem(CUSTOMER_USER_KEY, JSON.stringify(u));
       localStorage.setItem(CUSTOMER_TOKEN_KEY, jwt);
-      localStorage.setItem("austec_last_customer_identifier", u.phoneNumber || u.email || "");
     } catch {
       // ignore storage errors
     }
@@ -243,7 +243,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
       }
       if (data.token && data.user) {
         saveSession(data.token, data.user);
-        return { success: true };
+        return { success: true, isNewUser: Boolean(data.isNewUser) };
       }
       return { success: false, error: "Phản hồi máy chủ không hợp lệ." };
     } catch (e: any) {
@@ -273,7 +273,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
       }
       if (data.token && data.user) {
         saveSession(data.token, data.user);
-        return { success: true };
+        return { success: true, isNewUser: Boolean(data.isNewUser) };
       }
       return { success: false, error: "Phản hồi xác thực Google không hợp lệ." };
     } catch (e: any) {

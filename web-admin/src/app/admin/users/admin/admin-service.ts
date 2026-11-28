@@ -16,6 +16,8 @@ export interface PendingStaffCandidate {
   googleLinked?: boolean;
   avatarUrl?: string;
   approvalStatus: "PENDING";
+  adminPortalStatus?: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+  fromExistingCustomer?: boolean;
   registeredAt: string;
 }
 

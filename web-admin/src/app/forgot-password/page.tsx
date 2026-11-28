@@ -160,16 +160,18 @@ export default function CustomerForgotPasswordPage() {
         )}
 
         {step === "lookup" ? (
-          <form onSubmit={handleLookup} className="space-y-4">
+          <form onSubmit={handleLookup} autoComplete="off" className="space-y-4">
             <div>
               <label className="block text-xs font-semibold mb-1.5 text-[#525D6F] dark:text-[#9BA4B2]">
                 Email hoặc Số điện thoại đã đăng ký
               </label>
               <input
                 type="text"
+                name="forgot_account"
+                autoComplete="off"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="Nhập Email hoặc Số điện thoại..."
+                placeholder="Nhập email hoặc số điện thoại đã đăng ký"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
                 required
                 autoFocus
@@ -186,7 +188,7 @@ export default function CustomerForgotPasswordPage() {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleConfirmReset} className="space-y-4">
+          <form onSubmit={handleConfirmReset} autoComplete="off" className="space-y-4">
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -226,10 +228,12 @@ export default function CustomerForgotPasswordPage() {
               <div className="flex gap-2">
                 <input
                   type="text"
+                  name="forgot_otp_code"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                  placeholder="123456"
+                  placeholder="Nhập mã OTP gồm 6 chữ số"
                   className="flex-1 px-3.5 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm font-mono tracking-widest"
                   required
                 />
@@ -250,9 +254,11 @@ export default function CustomerForgotPasswordPage() {
                 <Lock className="w-4 h-4 absolute left-3.5 top-2.5 text-[#7B8596]" />
                 <input
                   type="password"
+                  name="forgot_new_password"
+                  autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
+                  placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
                   className="w-full pl-10 pr-3.5 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm"
                   required
                 />
@@ -265,6 +271,8 @@ export default function CustomerForgotPasswordPage() {
                 <Lock className="w-4 h-4 absolute left-3.5 top-2.5 text-[#7B8596]" />
                 <input
                   type="password"
+                  name="forgot_confirm_password"
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Nhập lại mật khẩu mới"

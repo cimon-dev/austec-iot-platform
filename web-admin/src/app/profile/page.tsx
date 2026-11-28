@@ -35,6 +35,10 @@ export default function CustomerProfilePage() {
   const [showUnlinkGoogleStepUp, setShowUnlinkGoogleStepUp] = useState(false);
   const [showDeleteAccountStepUp, setShowDeleteAccountStepUp] = useState(false);
 
+  const hasPassword = user?.hasPassword !== false;
+  const googleClientId =
+    authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
   useEffect(() => {
     if (!user) return;
     setFullName(user.fullName || "");
@@ -211,26 +215,41 @@ export default function CustomerProfilePage() {
           {/* Right 6 cols */}
           <div className="lg:col-span-6 space-y-3">
             <div className="p-4 rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] space-y-3">
-              <h2 className="text-xs font-semibold">
-                Đổi mật khẩu bảo mật (Step-up OTP)
-              </h2>
               <div>
-                <label className="block text-xs font-medium mb-1">
-                  Mật khẩu hiện tại
-                </label>
-                <input
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs"
-                />
+                <h2 className="text-xs font-semibold">
+                  {hasPassword
+                    ? "Đổi mật khẩu bảo mật (Step-up OTP)"
+                    : "Thiết lập mật khẩu lần đầu (Step-up OTP)"}
+                </h2>
+                {!hasPassword && (
+                  <p className="text-[11px] text-[#525D6F] dark:text-[#9BA4B2] mt-1 leading-relaxed">
+                    Tài khoản đang đăng nhập bằng Google và chưa có mật khẩu. Sau khi thiết lập mật khẩu, bạn vẫn có thể đăng nhập bằng cả 2 cách: Google và Email/SĐT + Mật khẩu.
+                  </p>
+                )}
               </div>
+              {hasPassword && (
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Mật khẩu hiện tại
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Nhập mật khẩu hiện tại"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium mb-1">
-                  Mật khẩu mới (tối thiểu 6 ký tự)
+                  {hasPassword ? "Mật khẩu mới (tối thiểu 6 ký tự)" : "Mật khẩu thiết lập (tối thiểu 6 ký tự)"}
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
+                  placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs"
@@ -242,6 +261,8 @@ export default function CustomerProfilePage() {
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
+                  placeholder="Nhập lại mật khẩu mới"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs"
@@ -250,8 +271,16 @@ export default function CustomerProfilePage() {
               <button
                 type="button"
                 onClick={() => {
+                  if (hasPassword && !currentPassword.trim()) {
+                    toast.error("Vui lòng nhập mật khẩu hiện tại");
+                    return;
+                  }
                   if (newPassword.length < 6) {
                     toast.error("Mật khẩu mới phải từ 6 ký tự trở lên");
+                    return;
+                  }
+                  if (hasPassword && currentPassword === newPassword) {
+                    toast.error("Mật khẩu mới không được trùng mật khẩu hiện tại");
                     return;
                   }
                   if (newPassword !== confirmPassword) {
@@ -263,7 +292,7 @@ export default function CustomerProfilePage() {
                 className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>Đổi mật khẩu</span>
+                <span>{hasPassword ? "Đổi mật khẩu" : "Thiết lập mật khẩu"}</span>
               </button>
             </div>
 
@@ -282,7 +311,7 @@ export default function CustomerProfilePage() {
                   <span>Hủy liên kết Google</span>
                 </button>
               ) : (
-                authConfig.googleWebClientId && (
+                googleClientId && (
                   <GoogleLogin
                     onSuccess={async (cred) => {
                       if (!cred.credential) return;
@@ -334,22 +363,38 @@ export default function CustomerProfilePage() {
       <CustomerStepUpModal
         isOpen={showPwdStepUp}
         purpose="CHANGE_PASSWORD"
-        title="Xác thực OTP để đổi mật khẩu"
+        title={
+          hasPassword
+            ? "Xác thực OTP để đổi mật khẩu"
+            : "Xác thực OTP để thiết lập mật khẩu lần đầu"
+        }
         onClose={() => setShowPwdStepUp(false)}
         onVerified={async (stepUpToken) => {
           setShowPwdStepUp(false);
           const res = await customerApi.post(
             "/api/auth/change-password",
-            { currentPassword, newPassword },
+            {
+              currentPassword: hasPassword ? currentPassword : undefined,
+              newPassword,
+              confirmPassword,
+            },
             { stepUpToken }
           );
           if (res.success) {
-            toast.success("Đổi mật khẩu thành công");
+            toast.success(
+              res.message ||
+                (hasPassword
+                  ? "Đổi mật khẩu thành công"
+                  : "Thiết lập mật khẩu thành công! Bạn có thể đăng nhập bằng cả Google lẫn Email/SĐT + Mật khẩu.")
+            );
             setCurrentPassword("");
             setNewPassword("");
             setConfirmPassword("");
+            await refreshProfile();
           } else {
-            toast.error(res.error || "Không thể đổi mật khẩu");
+            toast.error(
+              res.error || (hasPassword ? "Không thể đổi mật khẩu" : "Không thể thiết lập mật khẩu")
+            );
           }
         }}
       />

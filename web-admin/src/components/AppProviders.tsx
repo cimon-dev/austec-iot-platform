@@ -7,13 +7,18 @@ import { LanguageProvider } from "../context/LanguageContext";
 import { SidebarProvider } from "../context/SidebarContext";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { PermissionProvider } from "../context/PermissionContext";
-import { CustomerAuthProvider } from "../customer/context/CustomerAuthContext";
+import { CustomerAuthProvider, useCustomerAuth } from "../customer/context/CustomerAuthContext";
 import { CustomerIoTProvider } from "../customer/context/CustomerIoTContext";
 import { Toaster } from "sonner";
 
 function DynamicGoogleProvider({ children }: { children: React.ReactNode }) {
   const { authConfig } = useAuth();
-  const clientId = authConfig.googleWebClientId;
+  const { authConfig: customerAuthConfig } = useCustomerAuth();
+  const clientId =
+    authConfig.googleWebClientId ||
+    customerAuthConfig.googleWebClientId ||
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+    "";
 
   if (!clientId) {
     return <>{children}</>;

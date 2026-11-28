@@ -59,6 +59,7 @@ export interface UnifiedUser {
   emailVerified?: boolean;
   phoneVerified?: boolean;
   approvalStatus?: 'APPROVED' | 'PENDING' | 'REJECTED';
+  adminPortalStatus?: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   avatarUrl?: string;
   isActive: boolean;
   registeredAt: string;
@@ -142,6 +143,11 @@ export function createApp() {
                   emailVerified: Boolean(r.email_verified),
                   phoneVerified: Boolean(r.phone_verified),
                   approvalStatus: r.approval_status || 'APPROVED',
+                  adminPortalStatus:
+                    r.admin_portal_status ||
+                    (r.role === 'ADMIN' || r.role === 'CSKH'
+                      ? r.approval_status || 'APPROVED'
+                      : 'NONE'),
                   address: r.address || undefined,
                   province: r.province || undefined,
                   avatarUrl: r.avatar_url || undefined,
