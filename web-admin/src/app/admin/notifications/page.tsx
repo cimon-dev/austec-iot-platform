@@ -24,6 +24,7 @@ import { AccessDenied } from "@/components/AccessDenied";
 import { Pagination } from "@/components/Pagination";
 import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { getApiBaseUrl } from "@/context/apiConfig";
+import { formatDateVN, formatDateTimeVN } from "@/utils/date-format";
 
 type NotificationCategory =
   | "SYSTEM"
@@ -521,17 +522,17 @@ export default function NotificationsManagementPage() {
                           <span>{n.channel === "APP_PUSH" ? "App Mobile" : n.channel}</span>
                         </span>
                       </td>
-                      <td className="p-2.5 text-slate-500 font-mono text-[11px]">
-                        <div>{n.sentAt}</div>
+                      <td className="p-2.5 text-slate-500 font-mono text-[11px] whitespace-nowrap">
+                        <div>{formatDateTimeVN(n.sentAt)}</div>
                         {n.expiresAt && (
                           <div className="text-[10px] text-amber-600 dark:text-amber-400">
-                            Hết hạn: {n.expiresAt.slice(0, 10)}
+                            Hết hạn: {formatDateVN(n.expiresAt)}
                           </div>
                         )}
                       </td>
-                      <td className="p-2.5">
+                      <td className="p-2.5 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                             n.status === "SENT"
                               ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                               : n.status === "SCHEDULED"

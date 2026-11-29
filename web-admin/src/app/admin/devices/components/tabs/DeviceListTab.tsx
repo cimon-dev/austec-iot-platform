@@ -37,6 +37,7 @@ import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { ImageZoomModal } from "@/components/ImageZoomModal";
 import { EditDeviceModal } from "../modals/EditDeviceModal";
 import { getApiBaseUrl } from "@/context/apiConfig";
+import { formatDateVN, formatDateTimeVN } from "@/utils/date-format";
 
 interface DeviceListTabProps {
   devices: any[];
@@ -265,32 +266,35 @@ export function DeviceListTab({
     setIsBulkDeleting(true);
     const token = typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
     const idsToDelete = Array.from(selectedHwIds);
-    let deletedCount = 0;
+    const deletedSet = new Set<string>();
 
     for (const hwId of idsToDelete) {
       try {
-        const res = await fetch(`${getApiBaseUrl()}/api/admin/devices/${hwId}`, {
+        const res = await fetch(`${getApiBaseUrl()}/api/admin/devices/${encodeURIComponent(hwId)}`, {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` }
         });
         const data = await res.json();
-        if (data.success) {
-          deletedCount++;
-          if (onDeviceDeleted) onDeviceDeleted(hwId);
+        if (res.ok && data.success) {
+          deletedSet.add(hwId);
         }
       } catch (e) {
         console.warn("Lỗi xóa thiết bị:", hwId, e);
       }
     }
 
-    setDevices(prev => prev.filter(d => !selectedHwIds.has(getHwId(d))));
-    if (selectedDevice && selectedHwIds.has(getHwId(selectedDevice))) {
-      setSelectedDevice(null);
+    if (deletedSet.size > 0) {
+      setDevices(prev => prev.filter(d => !deletedSet.has(getHwId(d))));
+      if (selectedDevice && deletedSet.has(getHwId(selectedDevice))) {
+        setSelectedDevice(null);
+      }
+      toast.success(`Đã xóa vĩnh viễn ${deletedSet.size}/${idsToDelete.length} thiết bị khỏi hệ thống!`);
+    } else {
+      toast.error("Không thể xóa các thiết bị đã chọn. Vui lòng kiểm tra quyền hạn hoặc kết nối máy chủ.");
     }
     setSelectedHwIds(new Set());
     setIsBulkDeleting(false);
     setIsBulkDeleteModalOpen(false);
-    toast.success(`Đã xóa ${deletedCount} thiết bị thành công!`);
   };
 
   // Copy helper
@@ -386,40 +390,28 @@ export function DeviceListTab({
     setIsDeleting(true);
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
-      const res = await fetch(`${getApiBaseUrl()}/api/admin/devices/${hwId}`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/admin/devices/${encodeURIComponent(hwId)}`, {
         method: "DELETE",
         headers: {
           Authorization: `Bearer ${token}`
         }
       });
       const data = await res.json();
-      if (data.success) {
-        setDevices(prev => prev.map(d => getHwId(d) === hwId ? {
-          ...d,
-          owner_name: 'Chưa gán',
-          owner: 'Chưa gán',
-          customer_name: 'Chưa gán',
-          owner_phone: '---',
-          phone: '---',
-          status: 'in_stock',
-          is_online: false
-        } : d));
+      if (res.ok && data.success) {
+        setDevices(prev => prev.filter(d => getHwId(d) !== hwId));
         if (selectedDevice && getHwId(selectedDevice) === hwId) {
-          setSelectedDevice((prev: any) => prev ? {
-            ...prev,
-            owner_name: 'Chưa gán',
-            owner: 'Chưa gán',
-            customer_name: 'Chưa gán',
-            owner_phone: '---',
-            phone: '---',
-            status: 'in_stock',
-            is_online: false
-          } : null);
+          setSelectedDevice(null);
         }
-        toast.success(`Đã xóa thông tin khách hàng khỏi thiết bị ${getName(deletingDevice) || hwId}, thiết bị đã chuyển về kho tổng!`);
+        setSelectedHwIds(prev => {
+          const next = new Set(prev);
+          next.delete(hwId);
+          return next;
+        });
+        if (onDeviceDeleted) onDeviceDeleted(hwId);
+        else toast.success(`Đã xóa vĩnh viễn thiết bị ${getName(deletingDevice) || hwId} khỏi hệ thống!`);
         setDeletingDevice(null);
       } else {
-        toast.error(data.error || "Không thể cập nhật trạng thái thiết bị");
+        toast.error(data.error || "Không thể xóa thiết bị khỏi hệ thống");
       }
     } catch (e: any) {
       toast.error("Lỗi kết nối khi xóa: " + e.message);
@@ -625,14 +617,14 @@ export function DeviceListTab({
                       title="Chọn tất cả"
                     />
                   </th>
-                  <th className="p-2.5">Hardware ID & Loại</th>
-                  <th className="p-2.5">Tên Thiết Bị & Model</th>
-                  <th className="p-2.5">Nhóm Sản Phẩm</th>
-                  <th className="p-2.5">Khách Hàng / SĐT</th>
-                  <th className="p-2.5">Địa Chỉ Lắp Đặt</th>
-                  <th className="p-2.5">Trạng Thái</th>
-                  <th className="p-2.5">Gói DV & Bảo Hành</th>
-                  <th className="p-2.5 text-right">Thao Tác</th>
+                  <th className="p-2.5 whitespace-nowrap">Hardware ID &amp; Loại</th>
+                  <th className="p-2.5 whitespace-nowrap">Tên Thiết Bị &amp; Model</th>
+                  <th className="p-2.5 whitespace-nowrap">Nhóm Sản Phẩm</th>
+                  <th className="p-2.5 whitespace-nowrap">Khách Hàng / SĐT</th>
+                  <th className="p-2.5 whitespace-nowrap">Địa Chỉ Lắp Đặt</th>
+                  <th className="p-2.5 whitespace-nowrap">Trạng Thái</th>
+                  <th className="p-2.5 whitespace-nowrap">Gói DV &amp; Bảo Hành</th>
+                  <th className="p-2.5 text-right whitespace-nowrap">Thao Tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-sans">
@@ -717,16 +709,16 @@ export function DeviceListTab({
                         </td>
 
                         {/* 3. Nhóm Sản Phẩm */}
-                        <td className="p-2.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                            <Layers className="w-3 h-3 text-cyan-500" />
+                        <td className="p-2.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                            <Layers className="w-3 h-3 text-cyan-500 shrink-0" />
                             <span>{group}</span>
                           </span>
                         </td>
 
                         {/* 4. Khách Hàng / SĐT */}
-                        <td className="p-2.5">
-                          <div className="font-medium text-slate-900 dark:text-white">{owner}</div>
+                        <td className="p-2.5 whitespace-nowrap">
+                          <div className="font-medium text-slate-900 dark:text-white max-w-[150px] truncate" title={owner}>{owner}</div>
                           <div className="font-mono text-[11px] text-cyan-600 dark:text-cyan-400 mt-0.5">
                             {phone}
                           </div>
@@ -740,63 +732,63 @@ export function DeviceListTab({
                         </td>
 
                         {/* 6. Trạng Thái */}
-                        <td className="p-2.5">
+                        <td className="p-2.5 whitespace-nowrap">
                           {d.status === "in_stock" ? (
-                            <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-full flex items-center gap-1.5 w-fit font-bold">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                            <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
                               Tồn kho
                             </span>
                           ) : d.isOnline ? (
-                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-1.5 w-fit font-bold">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
                               Online
                             </span>
                           ) : (
-                            <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full flex items-center gap-1.5 w-fit font-bold">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                            <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
                               Offline
                             </span>
                           )}
                         </td>
 
                         {/* 7. Gói DV & Bảo Hành */}
-                        <td className="p-2.5">
+                        <td className="p-2.5 whitespace-nowrap">
                           <div className="mb-1">
                             {d.subscriptionType === "PERPETUAL" ? (
-                              <span className="text-[10px] font-mono text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 px-2 py-0.5 rounded-full flex items-center gap-1 w-fit font-bold">
-                                <ShieldCheck className="w-3 h-3 text-purple-500" /> Vô thời hạn
+                              <span className="text-[10px] font-mono text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap font-bold">
+                                <ShieldCheck className="w-3 h-3 text-purple-500 shrink-0" /> Vô thời hạn
                               </span>
                             ) : d.subscriptionStatus === "EXPIRED" ? (
-                              <span className="text-[10px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full flex items-center gap-1 w-fit font-bold">
-                                <AlertCircle className="w-3 h-3 text-rose-500" /> Hết hạn
+                              <span className="text-[10px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap font-bold">
+                                <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" /> Hết hạn
                               </span>
                             ) : (
-                              <span className="text-[10px] font-mono text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 rounded-full flex items-center gap-1 w-fit font-bold">
-                                <CheckCircle2 className="w-3 h-3 text-cyan-500" /> Hoạt động
+                              <span className="text-[10px] font-mono text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap font-bold">
+                                <CheckCircle2 className="w-3 h-3 text-cyan-500 shrink-0" /> Hoạt động
                               </span>
                             )}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                            BH: {warranty || "12/2028"}
+                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            BH: {formatDateVN(warranty, "12/2028")}
                           </div>
                         </td>
 
                         {/* 8. Thao Tác */}
-                        <td className="p-2.5 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="p-2.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5 flex-nowrap">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedDevice(isSelected ? null : d);
                               }}
-                              className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer transition-colors ${
+                              className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                                 isSelected
                                   ? "bg-cyan-600 text-white border-cyan-600 shadow-xs"
                                   : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-cyan-600 dark:text-cyan-400 border-slate-200 dark:border-slate-700"
                               }`}
                             >
-                              {isSelected ? "Đang xem" : "Chi tiết ➔"}
+                              {isSelected ? "Đang xem" : "Chi tiết →"}
                             </button>
 
                             {canUpdate && (
@@ -1024,13 +1016,13 @@ export function DeviceListTab({
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-semibold">Hạn Bảo Hành</span>
                     <span className="text-emerald-600 dark:text-emerald-400 font-mono font-bold">
-                      {getWarranty(selectedDevice) || "12/2028"}
+                      {formatDateVN(getWarranty(selectedDevice), "12/2028")}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-semibold">Bắt Đầu Bảo Hành</span>
                     <span className="font-mono text-slate-700 dark:text-slate-300">
-                      {selectedDevice.warrantyStartAt ? new Date(selectedDevice.warrantyStartAt).toLocaleDateString('vi-VN') : "Từ ngày kích hoạt"}
+                      {selectedDevice.warrantyStartAt ? formatDateVN(selectedDevice.warrantyStartAt) : "Từ ngày kích hoạt"}
                     </span>
                   </div>
                   <div>
@@ -1044,13 +1036,13 @@ export function DeviceListTab({
                   <div className="col-span-2 pt-1 border-t border-slate-200/60 dark:border-slate-700/60 flex justify-between items-center">
                     <span className="text-slate-400 text-[10px] uppercase font-semibold">Ngày Tạo / Nhập Kho</span>
                     <span className="font-mono text-slate-700 dark:text-slate-300">
-                      {selectedDevice.createdAt ? new Date(selectedDevice.createdAt).toLocaleString('vi-VN') : "---"}
+                      {formatDateTimeVN(selectedDevice.createdAt)}
                     </span>
                   </div>
                   <div className="col-span-2 flex justify-between items-center">
                     <span className="text-slate-400 text-[10px] uppercase font-semibold">Nhịp Tim Cuối (Heartbeat)</span>
                     <span className="font-mono text-slate-700 dark:text-slate-300">
-                      {selectedDevice.lastHeartbeat ? new Date(selectedDevice.lastHeartbeat).toLocaleString('vi-VN') : "Đang chờ gói tin..."}
+                      {selectedDevice.lastHeartbeat ? formatDateTimeVN(selectedDevice.lastHeartbeat) : "Đang chờ gói tin..."}
                     </span>
                   </div>
                 </div>
@@ -1080,7 +1072,7 @@ export function DeviceListTab({
                     {selectedDevice.subscriptionType === 'PERPETUAL'
                       ? 'Vĩnh viễn'
                       : selectedDevice.subscriptionExpiresAt
-                      ? new Date(selectedDevice.subscriptionExpiresAt).toLocaleDateString('vi-VN')
+                      ? formatDateVN(selectedDevice.subscriptionExpiresAt, '31/12/2028')
                       : '31/12/2028'}
                   </span>
                 </div>
@@ -1272,8 +1264,8 @@ export function DeviceListTab({
           onClose={() => setDeletingDevice(null)}
           onConfirm={handleDeleteConfirm}
           itemName={getName(deletingDevice) || getHwId(deletingDevice)}
-          itemType="khách hàng khỏi thiết bị"
-          description={`Bạn có chắc chắn muốn xóa thông tin khách hàng và chuyển thiết bị "${getName(deletingDevice) || getHwId(deletingDevice)}" (${getHwId(deletingDevice)}) về kho tổng?`}
+          itemType="thiết bị vĩnh viễn"
+          description={`Bạn có chắc chắn muốn xóa vĩnh viễn thiết bị "${getName(deletingDevice) || getHwId(deletingDevice)}" (${getHwId(deletingDevice)}) khỏi CSDL? Thao tác này không thể hoàn tác. (Nếu chỉ muốn gỡ chủ sở hữu về kho tổng, hãy dùng nút "Thu hồi thiết bị" trong phần Chỉnh sửa).`}
           isDeleting={isDeleting}
         />
       )}

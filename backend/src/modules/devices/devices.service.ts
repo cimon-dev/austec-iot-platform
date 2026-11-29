@@ -141,6 +141,10 @@ export class DevicesService {
     return await this.repo.updateDevice(hardwareId, raw as any);
   }
 
+  public async revokeDeviceOwnership(hardwareId: string) {
+    return await this.repo.revokeDeviceOwnership(hardwareId);
+  }
+
   public async deleteDevice(hardwareId: string) {
     return await this.repo.deleteDevice(hardwareId);
   }

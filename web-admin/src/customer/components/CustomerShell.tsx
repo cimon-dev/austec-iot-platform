@@ -225,38 +225,57 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex flex-col min-h-0 flex-1">
           {/* Brand Row (h-12 = 48px) */}
-          <div className="h-12 flex items-center justify-between px-3 border-b border-black/[0.08] dark:border-white/[0.08] shrink-0">
-            <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
+          <div
+            className={`h-12 flex items-center border-b border-black/[0.08] dark:border-white/[0.08] shrink-0 ${
+              isCollapsed && !mobileMenuOpen ? "justify-center px-2" : "justify-between px-3"
+            }`}
+          >
+            <Link
+              href="/"
+              title="Austec Green Technology"
+              className="flex items-center gap-2 min-w-0 overflow-hidden"
+            >
               <div className="w-7 h-7 rounded-lg bg-[#1C232E] dark:bg-[#1C232E] border border-white/10 flex items-center justify-center p-1 shrink-0">
                 <img src="/logo-app.webp" alt="Austec" className="w-full h-full object-contain rounded-xs" />
               </div>
               {(!isCollapsed || mobileMenuOpen) && (
-                <span className="text-[14px] font-semibold tracking-tight truncate text-[#11161F] dark:text-[#F3F5F8]">
-                  Austec Home
+                <span className="text-[13px] font-semibold tracking-tight truncate text-[#11161F] dark:text-[#F3F5F8]">
+                  Austec Green Technology
                 </span>
               )}
             </Link>
 
-            <button
-              type="button"
-              onClick={() => setIsCollapsed(!isCollapsed)}
-              className="hidden md:flex p-1.5 rounded-lg text-[#7B8596] hover:text-[#11161F] dark:hover:text-[#F3F5F8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
-              title={isCollapsed ? "Mở rộng" : "Thu gọn"}
-            >
-              {isCollapsed ? (
-                <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
-              ) : (
+            {(!isCollapsed || mobileMenuOpen) && (
+              <button
+                type="button"
+                onClick={() => setIsCollapsed(true)}
+                className="hidden md:flex p-1.5 rounded-lg text-[#7B8596] hover:text-[#11161F] dark:hover:text-[#F3F5F8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors shrink-0 cursor-pointer"
+                title="Thu gọn"
+              >
                 <ChevronLeft className="w-4 h-4" strokeWidth={1.5} />
-              )}
-            </button>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="md:hidden p-1.5 rounded-lg text-[#7B8596]"
+              className="md:hidden p-1.5 rounded-lg text-[#7B8596] shrink-0"
             >
               <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
+
+          {isCollapsed && !mobileMenuOpen && (
+            <div className="hidden md:flex justify-center py-1.5 border-b border-black/[0.06] dark:border-white/[0.06] shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsCollapsed(false)}
+                className="p-1.5 rounded-lg text-[#7B8596] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+                title="Mở rộng"
+              >
+                <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+          )}
 
           {/* Nav Links (34px height, 2px gap, aligned 16px icons) */}
           <nav className="p-2 space-y-0.5 overflow-y-auto flex-1">

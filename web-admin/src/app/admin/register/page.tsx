@@ -189,7 +189,7 @@ export default function RegisterPage() {
                 Tài khoản CSKH đăng ký mới sẽ cần <strong>Quản trị viên phê duyệt</strong> trước khi kích hoạt.
                 <br />
                 <span className="text-[11px] text-slate-400">
-                  (Khách hàng sử dụng thiết bị vui lòng đăng ký trực tiếp trên ứng dụng di động Austec Smart Home)
+                  (Khách hàng sử dụng thiết bị vui lòng đăng ký trực tiếp trên ứng dụng di động Austec Green Technology)
                 </span>
               </p>
             </div>

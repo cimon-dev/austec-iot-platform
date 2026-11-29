@@ -2140,6 +2140,59 @@ export class DeviceOperationsController {
       res.status(500).json({ success: false, error: e.message });
     }
   }
+
+  @Post('/:hardwareId/renew', authenticate)
+  public async renewDeviceSubscription(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const hwId = String(req.params.hardwareId || '').trim();
+      const months = Math.max(1, Number(req.body?.months) || 12);
+      const isPerpetual = Boolean(req.body?.isPerpetual);
+      const now = new Date();
+      let expiresAt: string | null = null;
+      if (!isPerpetual) {
+        const curRes = await this.client.query(
+          'SELECT subscription_expires_at FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1',
+          [hwId]
+        );
+        const curRaw = curRes.rows?.[0]?.subscription_expires_at;
+        let baseDate = curRaw ? new Date(curRaw) : new Date(now);
+        if (isNaN(baseDate.getTime()) || baseDate < now) baseDate = new Date(now);
+        baseDate.setMonth(baseDate.getMonth() + months);
+        expiresAt = baseDate.toISOString();
+      }
+      await this.client.query(
+        `UPDATE device_instances
+         SET subscription_type = $2,
+             subscription_expires_at = $3,
+             subscription_status = $4
+         WHERE LOWER(hardware_id) = LOWER($1)`,
+        [hwId, isPerpetual ? 'PERPETUAL' : 'LIMITED', expiresAt, isPerpetual ? 'LIFETIME' : 'ACTIVE']
+      );
+      res.json({
+        success: true,
+        hardwareId: hwId,
+        subscriptionType: isPerpetual ? 'PERPETUAL' : 'LIMITED',
+        subscriptionExpiresAt: expiresAt,
+        subscriptionStatus: isPerpetual ? 'LIFETIME' : 'ACTIVE',
+      });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  @Post('/:hardwareId/reboot', authenticate)
+  public async rebootDevice(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const hwId = String(req.params.hardwareId || '').trim();
+      if (this.mqttGateway && typeof this.mqttGateway.publishMessage === 'function') {
+        await this.mqttGateway.publishMessage(`austec/${hwId}/command`, 'REBOOT').catch(() => {});
+        await this.mqttGateway.publishMessage(`devices/${hwId}/cmd`, 'REBOOT').catch(() => {});
+      }
+      res.json({ success: true, message: `Đã gửi lệnh khởi động lại tới thiết bị ${hwId}!` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
 }
 
 @Controller('/pairing')

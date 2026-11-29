@@ -27,7 +27,7 @@ function DevicesManagementContent() {
   const switchTab = (tab: string) => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, '', '/devices?tab=' + tab);
+      window.history.replaceState(null, '', '/admin/devices?tab=' + tab);
     }
     loadMasterData();
   };

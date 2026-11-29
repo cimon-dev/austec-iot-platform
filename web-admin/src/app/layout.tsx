@@ -6,8 +6,8 @@ import { AppProviders } from "../components/AppProviders";
 import { AppShell } from "../components/AppShell";
 
 export const metadata: Metadata = {
-  title: "Austec Smart Home — Hệ sinh thái IoT Thông minh",
-  description: "Nền tảng điều khiển nhà thông minh và quản trị thiết bị IoT Austec",
+  title: "Austec Green Technology — Hệ sinh thái IoT Thông minh",
+  description: "Nền tảng điều khiển nhà thông minh và quản trị thiết bị IoT Austec Green Technology",
   icons: {
     icon: "/logo-app.webp",
     shortcut: "/logo-app.webp",

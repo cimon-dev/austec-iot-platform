@@ -10,12 +10,12 @@ export class DashboardRepository {
 
   public async getStats(): Promise<DashboardStatsEntity> {
     try {
-      const assignedExpr = `(owner_id IS NOT NULL OR (owner_name IS NOT NULL AND TRIM(owner_name) <> '' AND owner_name <> 'Chưa gán') OR last_heartbeat IS NOT NULL)`;
+      const assignedExpr = `(owner_id IS NOT NULL OR (owner_name IS NOT NULL AND TRIM(owner_name) <> '' AND owner_name <> 'Chưa gán'))`;
       const instanceRes = await this.client.query(`
         SELECT
-          COUNT(*) FILTER (WHERE is_online = true) AS online_count,
-          COUNT(*) FILTER (WHERE COALESCE(is_online, false) = false AND ${assignedExpr}) AS offline_count,
-          COUNT(*) FILTER (WHERE COALESCE(is_online, false) = false AND NOT ${assignedExpr}) AS instock_instance_count
+          COUNT(*) FILTER (WHERE ${assignedExpr} AND is_online = true) AS online_count,
+          COUNT(*) FILTER (WHERE ${assignedExpr} AND COALESCE(is_online, false) = false) AS offline_count,
+          COUNT(*) FILTER (WHERE NOT ${assignedExpr}) AS instock_instance_count
         FROM device_instances
       `);
       const extraStockRes = await this.client.query(`

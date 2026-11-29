@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GoogleLogin } from "@react-oauth/google";
+import { GoogleSignInButtonGroup } from "@/components/GoogleSignInButtonGroup";
 import { useAuth, AvailableChannels } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -183,8 +183,8 @@ export default function LoginPage() {
     }
   };
 
-  const handleGoogleSuccess = async (credential?: string) => {
-    if (!credential) {
+  const handleGoogleSuccess = async (credential?: string, accessToken?: string) => {
+    if (!credential && !accessToken) {
       setErrorMessage("Không nhận được mã xác thực từ Google.");
       return;
     }
@@ -192,7 +192,7 @@ export default function LoginPage() {
     setPendingMessage(null);
     setIsLoading(true);
     try {
-      const res = await loginWithGoogle(credential);
+      const res = await loginWithGoogle(credential, accessToken);
       if (!res.success) {
         setErrorMessage(res.error || "Đăng nhập bằng Google thất bại.");
         return;
@@ -738,17 +738,16 @@ export default function LoginPage() {
               </div>
 
               {googleClientId ? (
-                <div className="flex justify-center">
-                  <GoogleLogin
-                    onSuccess={(res) => handleGoogleSuccess(res.credential)}
-                    onError={() => setErrorMessage("Đăng nhập bằng Google thất bại hoặc đã bị hủy.")}
-                    theme={theme === "dark" ? "filled_black" : "outline"}
-                    size="large"
-                    width="380"
-                    text="signin_with"
-                    shape="rectangular"
-                  />
-                </div>
+                <GoogleSignInButtonGroup
+                  onIdToken={(cred) => handleGoogleSuccess(cred, undefined)}
+                  onAccessToken={(at) => handleGoogleSuccess(undefined, at)}
+                  onError={() => setErrorMessage("Đăng nhập bằng Google thất bại hoặc đã bị hủy.")}
+                  theme={theme === "dark" ? "filled_black" : "outline"}
+                  width="380"
+                  text="signin_with"
+                  switchLabel="Hoặc chọn tài khoản Google khác"
+                  disabled={isLoading}
+                />
               ) : (
                 <button
                   type="button"

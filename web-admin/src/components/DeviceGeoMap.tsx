@@ -22,6 +22,7 @@ import {
   Loader2
 } from "lucide-react";
 import { getApiBaseUrl, getWsChatUrl } from "@/context/apiConfig";
+import { formatDateTimeVN } from "@/utils/date-format";
 
 export interface DeviceGeoLocation {
   hardwareId: string;
@@ -58,9 +59,18 @@ const PROVINCE_COORDS: Record<string, { lat: number; lng: number }> = {
 interface DeviceGeoMapProps {
   refreshTrigger?: number;
   onDeviceStateChange?: () => void;
+  externalStatusFilter?: string;
+  onStatusFilterChange?: (status: string) => void;
+  fillHeight?: boolean;
 }
 
-export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: DeviceGeoMapProps = {}) {
+export function DeviceGeoMap({
+  refreshTrigger = 0,
+  onDeviceStateChange,
+  externalStatusFilter,
+  onStatusFilterChange,
+  fillHeight = false,
+}: DeviceGeoMapProps = {}) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markersLayerRef = useRef<any>(null);
@@ -73,7 +83,18 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
   const [deviceList, setDeviceList] = useState<DeviceGeoLocation[]>([]);
   const [isLoadingDevices, setIsLoadingDevices] = useState(true);
   const [selectedProvince, setSelectedProvince] = useState<string>("ALL");
-  const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
+  const [selectedStatus, setSelectedStatus] = useState<string>(externalStatusFilter || "ALL");
+
+  useEffect(() => {
+    if (externalStatusFilter !== undefined) {
+      setSelectedStatus(externalStatusFilter);
+    }
+  }, [externalStatusFilter]);
+
+  const handleStatusChange = (next: string) => {
+    setSelectedStatus(next);
+    onStatusFilterChange?.(next);
+  };
   const [searchFilter, setSearchFilter] = useState<string>("");
   const [selectedDevice, setSelectedDevice] = useState<DeviceGeoLocation | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
@@ -94,11 +115,14 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
           const provinceName = d.province || "Hà Nội";
           const defCoords = PROVINCE_COORDS[provinceName] || { lat: 21.0285, lng: 105.8542 };
           const rawStatus = String(d.status || '').toUpperCase();
+          const hasOwner = Boolean(
+            d.ownerId || (d.ownerName && String(d.ownerName).trim() !== '' && String(d.ownerName).trim() !== 'Chưa gán')
+          );
           const normalizedStatus: "ONLINE" | "OFFLINE" | "IN_STOCK" =
-            d.isOnline === true || rawStatus === 'ONLINE' || rawStatus === 'TRUE'
-              ? 'ONLINE'
-              : (rawStatus === 'IN_STOCK' || rawStatus === 'MANUFACTURED' || rawStatus === 'IN_WAREHOUSE')
+            !hasOwner || rawStatus === 'IN_STOCK' || rawStatus === 'MANUFACTURED' || rawStatus === 'IN_WAREHOUSE'
               ? 'IN_STOCK'
+              : (d.isOnline === true || rawStatus === 'ONLINE' || rawStatus === 'TRUE')
+              ? 'ONLINE'
               : 'OFFLINE';
 
           return {
@@ -117,7 +141,7 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
             district: d.district || '',
             province: provinceName,
             formattedAddress: d.address || [d.district, d.province].filter(Boolean).join(', ') || 'Chưa cập nhật địa chỉ',
-            lastTelemetryAt: d.lastHeartbeat ? new Date(d.lastHeartbeat).toLocaleTimeString() : 'Chưa có viễn thám',
+            lastTelemetryAt: d.lastHeartbeat ? formatDateTimeVN(d.lastHeartbeat) : 'Chưa có viễn thám',
             batteryLevel: typeof d.batteryLevel === 'number' ? d.batteryLevel : 100,
             signalDbm: typeof d.rssiSignal === 'number' ? d.rssiSignal : -70,
           };
@@ -475,7 +499,9 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
       <div className={`${
         isFullscreen 
           ? "fixed inset-3 md:inset-6 z-50 rounded-xl shadow-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
-          : "rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col overflow-hidden"
+          : fillHeight
+            ? "flex-1 min-h-0 h-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex flex-col overflow-hidden"
+            : "rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col overflow-hidden"
       }`}>
         {/* Top Map Header & Filter Controls */}
         <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 flex flex-col md:flex-row md:items-center justify-between gap-2 shrink-0">
@@ -512,7 +538,7 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">Trạng thái:</span>
               <select
                 value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
+                onChange={(e) => handleStatusChange(e.target.value)}
                 className="text-[11px] py-0.5 bg-transparent text-slate-900 dark:text-white focus:outline-none cursor-pointer font-medium"
               >
                 <option value="ALL">Tất cả ({deviceList.length})</option>
@@ -601,7 +627,7 @@ export function DeviceGeoMap({ refreshTrigger = 0, onDeviceStateChange }: Device
         </div>
 
         {/* Main Map Body + Side Inspector Split Pane */}
-        <div className={`grid grid-cols-1 lg:grid-cols-12 relative overflow-hidden ${isFullscreen ? "flex-1 min-h-0" : "h-[420px]"}`}>
+        <div className={`grid grid-cols-1 lg:grid-cols-12 relative overflow-hidden ${isFullscreen || fillHeight ? "flex-1 min-h-0" : "h-[420px]"}`}>
         {/* Leaflet Map Canvas (8.5 cols) */}
         <div className={`${mobileMapTab === "map" ? "block" : "hidden lg:block"} lg:col-span-8 relative h-full w-full bg-slate-100 dark:bg-slate-950`}>
           <div ref={mapContainerRef} className="h-full w-full z-0" />

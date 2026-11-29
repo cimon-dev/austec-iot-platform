@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { ShieldAlert, Mail, MessageSquare, KeyRound, Loader2, CheckCircle2, Info, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/services/api-client";
@@ -102,7 +103,7 @@ export function StepUpVerifyModal({
     return () => clearInterval(t);
   }, [cooldown]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
   const handleSendOtp = async () => {
     setErrorMsg(null);
@@ -169,8 +170,8 @@ export function StepUpVerifyModal({
     ? "Tài khoản chưa có SĐT hợp lệ"
     : `Gửi về Zalo SĐT ${channels.zalo.maskedTarget}`;
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
       <form
         onSubmit={handleConfirm}
         className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-5 space-y-4"
@@ -397,7 +398,8 @@ export function StepUpVerifyModal({
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body
   );
 }
 

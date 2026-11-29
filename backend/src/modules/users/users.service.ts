@@ -212,14 +212,18 @@ export class UsersService {
   }
 
   public async googleAuth(params: {
-    idToken: string;
+    idToken?: string;
+    accessToken?: string;
     portal: 'admin' | 'mobile';
     mode?: 'login' | 'register';
     phoneNumber?: string;
     department?: string;
     company?: string;
   }) {
-    const profile = await GoogleAuthService.verifyIdToken(params.idToken);
+    const profile = await GoogleAuthService.verifyCredential({
+      idToken: params.idToken,
+      accessToken: params.accessToken,
+    });
     const mode = params.mode || 'login';
     const cleanPhone = (params.phoneNumber || '').trim().replace(/[\s.-]/g, '');
 

@@ -228,5 +228,34 @@ export class CskhController {
       res.status(400).json({ success: false, error: e.message });
     }
   }
+
+  /**
+   * PUT /api/cskh/requests/:requestId/response
+   * Quản trị viên / CSKH phản hồi phiếu yêu cầu hỗ trợ kỹ thuật
+   */
+  @Put('/requests/:requestId/response', authenticate)
+  public async respondToRequest(req: AuthenticatedRequest, res: Response) {
+    try {
+      const requestId = String(req.params.requestId);
+      const { adminResponse, status } = req.body || {};
+      const nextStatus = status || 'RESOLVED';
+      const now = new Date().toISOString();
+
+      if (this.client.getConnected()) {
+        await this.client.query(
+          `UPDATE customer_support_requests
+           SET admin_response = COALESCE($2, admin_response),
+               status = $3,
+               resolved_at = CASE WHEN $3 IN ('RESOLVED', 'CLOSED') THEN $4 ELSE resolved_at END,
+               updated_at = $4
+           WHERE id = $1`,
+          [requestId, adminResponse ?? null, nextStatus, now]
+        );
+      }
+      res.json({ success: true, message: 'Đã gửi phản hồi phiếu hỗ trợ thành công!' });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
 }
 

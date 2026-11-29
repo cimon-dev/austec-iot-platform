@@ -6,6 +6,7 @@ import { CustomerAccount } from "../../types";
 import { Pagination } from "@/components/Pagination";
 import { CustomerDetailModal } from "../modals/CustomerDetailModal";
 import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
+import { formatDateVN } from "@/utils/date-format";
 
 interface CustomerAccountsTabProps {
   customers: CustomerAccount[];
@@ -249,35 +250,35 @@ export function CustomerAccountsTab({
                           {cust.devices.length} TB
                         </span>
                       </td>
-                      <td className="p-2.5">
+                      <td className="p-2.5 whitespace-nowrap">
                         {cust.isActive ? (
-                          <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-1.5 w-fit font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                          <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
                             Hoạt động
                           </span>
                         ) : (
-                          <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full flex items-center gap-1.5 w-fit font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                          <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
                             Tạm khóa
                           </span>
                         )}
                       </td>
-                      <td className="p-2.5 font-mono text-slate-500 dark:text-slate-400">{cust.registeredAt}</td>
-                      <td className="p-2.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="p-2.5 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">{formatDateVN(cust.registeredAt)}</td>
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5 flex-nowrap">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               onSelectCustomer(viewCustomer?.id === cust.id ? null : cust);
                             }}
-                            className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer transition-colors ${
+                            className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                               isViewing
                                 ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white"
                                 : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
                             }`}
                           >
-                            {isViewing ? "Đang xem" : "Chi tiết ➔"}
+                            {isViewing ? "Đang xem" : "Chi tiết →"}
                           </button>
                           {canUpdate && (
                             <button

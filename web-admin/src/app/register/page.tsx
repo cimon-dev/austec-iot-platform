@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GoogleLogin } from "@react-oauth/google";
+import { GoogleSignInButtonGroup } from "@/components/GoogleSignInButtonGroup";
 import { useCustomerAuth } from "@/customer/context/CustomerAuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -94,7 +94,7 @@ export default function CustomerRegisterPage() {
       <div className="flex items-center justify-between max-w-5xl w-full mx-auto">
         <Link href="/login" className="flex items-center gap-2.5">
           <img src="/logo-app.webp" alt="Austec" className="w-8 h-8 rounded-xl" />
-          <span className="font-extrabold text-sm">AUSTEC SMART HOME</span>
+          <span className="font-extrabold text-sm">AUSTEC GREEN TECHNOLOGY</span>
         </Link>
         <div className="flex items-center gap-2">
           <button
@@ -126,7 +126,7 @@ export default function CustomerRegisterPage() {
           </h1>
           <p className="text-xs text-[#525D6F] dark:text-[#9BA4B2] mt-1">
             {language === "vi"
-              ? "Tài khoản dùng chung trên cả phiên bản Web và ứng dụng di động Austec Smart Home."
+              ? "Tài khoản dùng chung trên cả phiên bản Web và ứng dụng di động Austec Green Technology."
               : "One account for both Austec Web and Mobile App."}
           </p>
         </div>
@@ -298,10 +298,20 @@ export default function CustomerRegisterPage() {
         <div className="pt-2 flex flex-col items-center gap-2.5">
           <span className="text-[11px] text-[#7B8596]">Hoặc đăng ký nhanh bằng Google</span>
           {googleClientId ? (
-            <GoogleLogin
-              onSuccess={async (cred) => {
-                if (!cred.credential) return;
-                const res = await registerWithGoogle(cred.credential, phoneNumber);
+            <GoogleSignInButtonGroup
+              onIdToken={async (cred) => {
+                if (!cred) return;
+                const res = await registerWithGoogle(cred, phoneNumber);
+                if (res.success) {
+                  toast.success("Đăng ký bằng Google thành công!");
+                  router.push("/");
+                } else {
+                  setErrorMsg(res.error || "Lỗi đăng ký Google.");
+                }
+              }}
+              onAccessToken={async (at) => {
+                if (!at) return;
+                const res = await registerWithGoogle(undefined, phoneNumber, at);
                 if (res.success) {
                   toast.success("Đăng ký bằng Google thành công!");
                   router.push("/");
@@ -311,10 +321,10 @@ export default function CustomerRegisterPage() {
               }}
               onError={() => setErrorMsg("Lỗi kết nối Google.")}
               theme={theme === "dark" ? "filled_black" : "outline"}
-              shape="rectangular"
-              size="large"
               width="380"
               text="signup_with"
+              switchLabel="Hoặc chọn tài khoản Google khác"
+              disabled={isLoading}
             />
           ) : (
             <button
@@ -358,7 +368,7 @@ export default function CustomerRegisterPage() {
       </div>
 
       <div className="text-center text-xs text-[#7B8596] font-mono">
-        Austec Smart Home Ecosystem • 2026
+        Austec Green Technology • 2026
       </div>
     </div>
   );

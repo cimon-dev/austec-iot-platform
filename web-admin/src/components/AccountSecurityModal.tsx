@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { X, Lock, Mail, Smartphone, ShieldCheck, Unlink, Link2 } from "lucide-react";
 import { GoogleLogin } from "@react-oauth/google";
 import { toast } from "sonner";
@@ -36,7 +37,7 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
     action: (token: string) => Promise<void>;
   } | null>(null);
 
-  if (!isOpen || !user) return null;
+  if (!isOpen || !user || typeof document === "undefined") return null;
 
   const googleClientId =
     authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
@@ -165,9 +166,9 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
     );
   };
 
-  return (
+  return createPortal(
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-5 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-2">
@@ -393,7 +394,8 @@ export function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalPr
           }}
         />
       )}
-    </>
+    </>,
+    document.body
   );
 }
 

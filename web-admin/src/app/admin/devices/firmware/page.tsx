@@ -26,6 +26,7 @@ import {
   Info
 } from "lucide-react";
 import { getApiBaseUrl } from "@/context/apiConfig";
+import { formatDateVN } from "@/utils/date-format";
 import { toast } from "sonner";
 import { usePermissions } from "@/context/PermissionContext";
 import { AccessDenied } from "@/components/AccessDenied";
@@ -1105,7 +1106,7 @@ export default function FirmwareOtaPage() {
                                 {fw.releaseType}
                               </span>
                               <span className="text-[11px] text-slate-400">
-                                {new Date(fw.createdAt).toLocaleDateString("vi-VN")}
+                                {formatDateVN(fw.createdAt)}
                               </span>
                             </div>
 

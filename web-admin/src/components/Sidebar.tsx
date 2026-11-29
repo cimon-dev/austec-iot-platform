@@ -77,13 +77,13 @@ function SidebarNavigation({
           <Link
             href="/admin/dashboard"
             onClick={onNavigate}
-            className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all group relative ${
-              pathname === "/admin/dashboard" 
-                ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs" 
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+            className={`flex items-center ${isCollapsed ? "justify-center" : "gap-2.5"} px-2.5 py-1.5 rounded-lg text-xs transition-all group relative ${
+              pathname === "/admin/dashboard"
+                ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
             }`}
           >
-            <LayoutDashboard className={`w-4 h-4 shrink-0 ${pathname === "/admin/dashboard" ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+            <LayoutDashboard className={`w-4 h-4 shrink-0 ${pathname === "/admin/dashboard" ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
             {!isCollapsed && <span className="truncate">{t("dashboard", "Dashboard Tổng quan")}</span>}
           </Link>
         </div>
@@ -100,7 +100,7 @@ function SidebarNavigation({
                 className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
-                  <Radio className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <Radio className={`w-3.5 h-3.5 ${pathname.startsWith("/admin/devices") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   <span>{t("devices", "Quản lý thiết bị")}</span>
                 </span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${deviceMenuOpen ? "rotate-180" : ""}`} />
@@ -118,12 +118,13 @@ function SidebarNavigation({
                         key={sub.id}
                         href={sub.href}
                         onClick={onNavigate}
-                        className={`flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        className={`flex items-center px-2.5 py-1.5 rounded-md text-xs transition-colors ${
                           isSubActive
-                            ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 font-semibold shadow-xs"
-                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                            ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                            : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/50"
                         }`}
                       >
+                        <span className={`w-1.5 h-1.5 rounded-full mr-2 shrink-0 ${isSubActive ? "bg-blue-600 dark:bg-blue-400" : "bg-transparent"}`} />
                         <span className="truncate">{sub.label}</span>
                       </Link>
                     );
@@ -138,11 +139,11 @@ function SidebarNavigation({
               title="Quản lý thiết bị"
               className={`flex items-center justify-center p-2 rounded-lg transition-colors ${
                 pathname.startsWith("/admin/devices")
-                  ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                  ? "bg-[#EEF1F5] dark:bg-[#1C232E] border border-black/[0.06] dark:border-white/[0.08]"
                   : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              <Radio className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <Radio className={`w-4 h-4 ${pathname.startsWith("/admin/devices") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
             </Link>
           )}
         </div>
@@ -159,7 +160,7 @@ function SidebarNavigation({
                 className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
-                  <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <Users className={`w-3.5 h-3.5 ${pathname.startsWith("/admin/users") || pathname === "/admin/customers" ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   <span>Người dùng & Quyền</span>
                 </span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${userMenuOpen ? "rotate-180" : ""}`} />
@@ -176,12 +177,13 @@ function SidebarNavigation({
                         key={sub.href}
                         href={sub.href}
                         onClick={onNavigate}
-                        className={`flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        className={`flex items-center px-2.5 py-1.5 rounded-md text-xs transition-colors ${
                           isSubActive
-                            ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 font-semibold shadow-xs"
-                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                            ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                            : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/50"
                         }`}
                       >
+                        <span className={`w-1.5 h-1.5 rounded-full mr-2 shrink-0 ${isSubActive ? "bg-blue-600 dark:bg-blue-400" : "bg-transparent"}`} />
                         <span className="truncate">{sub.label}</span>
                       </Link>
                     );
@@ -196,11 +198,11 @@ function SidebarNavigation({
               title="Quản lý người dùng"
               className={`flex items-center justify-center p-2 rounded-lg transition-colors ${
                 pathname.startsWith("/admin/users") || pathname === "/admin/customers"
-                  ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                  ? "bg-[#EEF1F5] dark:bg-[#1C232E] border border-black/[0.06] dark:border-white/[0.08]"
                   : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              <Users className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <Users className={`w-4 h-4 ${pathname.startsWith("/admin/users") || pathname === "/admin/customers" ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
             </Link>
           )}
         </div>
@@ -212,14 +214,14 @@ function SidebarNavigation({
           <Link
             href="/admin/notifications"
             onClick={onNavigate}
-            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all group ${
+            className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all group ${
               pathname === "/admin/notifications"
-                ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
             }`}
           >
             <div className="flex items-center gap-2.5 overflow-hidden">
-              <Bell className={`w-4 h-4 shrink-0 ${pathname === "/admin/notifications" ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+              <Bell className={`w-4 h-4 shrink-0 ${pathname === "/admin/notifications" ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
               {!isCollapsed && <span className="truncate">Thông Báo (Push Hub)</span>}
             </div>
           </Link>
@@ -240,14 +242,14 @@ function SidebarNavigation({
               <Link
                 href="/admin/cskh"
                 onClick={onNavigate}
-                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
                   pathname.startsWith("/admin/cskh")
-                    ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
                 }`}
               >
                 <div className="flex items-center gap-2.5 overflow-hidden">
-                  <Headphones className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/cskh") ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+                  <Headphones className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/cskh") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   {!isCollapsed && <span className="truncate">{t("cskhHub", "CSKH Hub & Live Chat")}</span>}
                 </div>
               </Link>
@@ -257,14 +259,14 @@ function SidebarNavigation({
               <Link
                 href="/admin/blackbox"
                 onClick={onNavigate}
-                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
                   pathname.startsWith("/admin/blackbox")
-                    ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
                 }`}
               >
                 <div className="flex items-center gap-2.5 overflow-hidden">
-                  <ShieldAlert className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/blackbox") ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+                  <ShieldAlert className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/blackbox") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   {!isCollapsed && <span className="truncate">{t("blackbox", "Hộp đen Kiểm toán")}</span>}
                 </div>
               </Link>
@@ -274,14 +276,14 @@ function SidebarNavigation({
               <Link
                 href="/admin/store"
                 onClick={onNavigate}
-                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
                   pathname.startsWith("/admin/store")
-                    ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
                 }`}
               >
                 <div className="flex items-center gap-2.5 overflow-hidden">
-                  <ShoppingBag className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/store") ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+                  <ShoppingBag className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/store") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   {!isCollapsed && <span className="truncate">{language === "vi" ? "Gian Hàng & Thương Phẩm" : "Store & Catalog"}</span>}
                 </div>
               </Link>
@@ -291,14 +293,14 @@ function SidebarNavigation({
               <Link
                 href="/admin/guides"
                 onClick={onNavigate}
-                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
                   pathname.startsWith("/admin/guides")
-                    ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
                 }`}
               >
                 <div className="flex items-center gap-2.5 overflow-hidden">
-                  <BookOpen className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/guides") ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+                  <BookOpen className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/guides") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   {!isCollapsed && <span className="truncate">{language === "vi" ? "Hướng Dẫn Lắp Đặt & Reset" : "Install & Reset Manuals"}</span>}
                 </div>
               </Link>
@@ -313,13 +315,13 @@ function SidebarNavigation({
           <Link
             href="/admin/settings"
             onClick={onNavigate}
-            className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center ${isCollapsed ? "justify-center" : "gap-2.5"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
               pathname === "/admin/settings"
-                ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 shadow-xs"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
             }`}
           >
-            <Settings className={`w-4 h-4 shrink-0 ${pathname === "/admin/settings" ? "text-white dark:text-zinc-950" : "text-slate-500 dark:text-slate-400"}`} />
+            <Settings className={`w-4 h-4 shrink-0 ${pathname === "/admin/settings" ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
             {!isCollapsed && <span className="truncate">Cài Đặt Hệ Thống</span>}
           </Link>
         </div>
@@ -372,55 +374,74 @@ export function Sidebar() {
           ${isCollapsed ? "md:w-20" : "md:w-64"}`}
       >
         {/* Top Header & Brand */}
-        <div>
-          <div className="h-12 flex items-center justify-between px-3 md:px-4 border-b border-slate-200/80 dark:border-slate-800/70">
+        <div className="flex flex-col min-h-0 flex-1">
+          <div
+            className={`h-12 flex items-center border-b border-slate-200/80 dark:border-slate-800/70 shrink-0 ${
+              isCollapsed && !isMobileOpen ? "justify-center px-2" : "justify-between px-3 md:px-4"
+            }`}
+          >
             <Link
               href="/admin"
               onClick={closeMobileSidebar}
               className="flex items-center gap-2.5 overflow-hidden group py-1"
-              title="AUSTEC IoT Platform"
+              title="Austec Green Technology"
             >
               {(!isCollapsed || isMobileOpen) ? (
                 <div className="flex items-center gap-2">
                   <img
                     src="/austec_logo_2026.svg"
-                    alt="AUSTEC"
-                    className="h-7 w-auto max-w-[170px] object-contain dark:brightness-110"
+                    alt="Austec Green Technology"
+                    className="h-7 w-auto max-w-[165px] object-contain dark:brightness-110"
                   />
                 </div>
               ) : (
-                <div className="w-8 h-8 rounded-lg bg-zinc-950 dark:bg-zinc-100 flex items-center justify-center p-1 shadow-xs">
+                <div className="w-8 h-8 rounded-lg bg-[#1C232E] border border-white/10 flex items-center justify-center p-1 shadow-xs shrink-0">
                   <img
                     src="/logo-app.webp"
-                    alt="A"
+                    alt="Austec"
                     className="w-6 h-6 object-contain rounded"
                   />
                 </div>
               )}
             </Link>
 
-            <div className="flex items-center gap-1">
-              {/* Close Button on Mobile Drawer */}
-              <button
-                type="button"
-                onClick={closeMobileSidebar}
-                title="Đóng thanh điều hướng"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors md:hidden cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            {(!isCollapsed || isMobileOpen) && (
+              <div className="flex items-center gap-1 shrink-0">
+                {/* Close Button on Mobile Drawer */}
+                <button
+                  type="button"
+                  onClick={closeMobileSidebar}
+                  title="Đóng thanh điều hướng"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors md:hidden cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
 
-              {/* Toggle Sidebar Collapse Button (Desktop only) */}
+                {/* Collapse Sidebar Button (Desktop only) */}
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  title={t("collapseSidebar", "Thu gọn sidebar")}
+                  className="hidden md:flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors border border-transparent hover:border-slate-200 dark:hover:border-slate-700/60 cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isCollapsed && !isMobileOpen && (
+            <div className="hidden md:flex justify-center py-1.5 border-b border-slate-200/70 dark:border-slate-800/70 shrink-0">
               <button
                 type="button"
                 onClick={toggleSidebar}
-                title={isCollapsed ? t("expandSidebar", "Mở rộng sidebar") : t("collapseSidebar", "Thu gọn sidebar")}
-                className="hidden md:flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors border border-transparent hover:border-slate-200 dark:hover:border-slate-700/60 cursor-pointer"
+                title={t("expandSidebar", "Mở rộng sidebar")}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
               >
-                {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-          </div>
+          )}
 
           {/* Navigation Items wrapped in Suspense for searchParams safe usage */}
           <Suspense fallback={<div className="p-4 text-xs text-slate-400">Loading nav...</div>}>

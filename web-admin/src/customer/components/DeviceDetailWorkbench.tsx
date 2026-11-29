@@ -392,41 +392,41 @@ export function DeviceDetailWorkbench({
     <div className="h-full min-h-0 flex flex-col bg-[#F6F7F9] dark:bg-[#0D1015] text-[#11161F] dark:text-[#F3F5F8] overflow-hidden">
       {/* Unified Header — Left-aligned Device Name + Vertical-aligned Online Status (matches Mobile standard) */}
       <div className="px-4 py-3 border-b border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           {!isModal && (
             <Link
               href="/"
-              className="p-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] text-[#525D6F] dark:text-[#9BA4B2]"
+              className="p-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] text-[#525D6F] dark:text-[#9BA4B2] shrink-0"
               title="Quay lại"
             >
               <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
             </Link>
           )}
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold leading-tight truncate">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] font-semibold leading-snug break-words whitespace-normal">
               {device.name}
             </h2>
-            <div className="flex items-center gap-1.5 mt-0.5 text-[11.5px]">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11.5px]">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   device.isOnline ? "bg-emerald-500" : "bg-[#7B8596]"
                 }`}
               />
               <span
-                className={`font-medium ${
+                className={`font-medium whitespace-nowrap ${
                   device.isOnline ? "text-emerald-500" : "text-[#7B8596]"
                 }`}
               >
                 {device.isOnline ? "Trực tuyến" : "Ngoại tuyến"}
               </span>
               <span className="text-[#7B8596]">·</span>
-              <span className="text-[#7B8596] font-mono text-[11px] truncate">
+              <span className="text-[#7B8596] font-mono text-[11px] break-all">
                 {device.hardwareId}
               </span>
               {device.roomName && (
                 <>
                   <span className="text-[#7B8596] hidden sm:inline">·</span>
-                  <span className="text-[#7B8596] hidden sm:inline truncate">
+                  <span className="text-[#7B8596] hidden sm:inline break-words">
                     {device.roomName}
                   </span>
                 </>

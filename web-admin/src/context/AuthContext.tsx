@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { googleLogout } from "@react-oauth/google";
 import { getApiBaseUrl } from "./apiConfig";
 
 export interface AuthUser {
@@ -77,10 +78,10 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (params: LoginParams) => Promise<LoginResult>;
-  loginWithGoogle: (idToken: string) => Promise<LoginResult>;
+  loginWithGoogle: (idToken?: string, accessToken?: string) => Promise<LoginResult>;
   verifyAdmin2FA: (preAuthToken: string, code: string, challengeId?: string) => Promise<{ success: boolean; error?: string }>;
   register: (params: RegisterParams) => Promise<{ success: boolean; pendingApproval?: boolean; message?: string; error?: string }>;
-  registerWithGoogle: (idToken: string, extra?: { phoneNumber?: string; department?: string; company?: string }) => Promise<{ success: boolean; pendingApproval?: boolean; message?: string; error?: string }>;
+  registerWithGoogle: (idToken?: string, extra?: { phoneNumber?: string; department?: string; company?: string; accessToken?: string }) => Promise<{ success: boolean; pendingApproval?: boolean; message?: string; error?: string }>;
   refreshUser: () => Promise<void>;
   logout: () => void;
 }
@@ -284,12 +285,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginWithGoogle = async (idToken: string): Promise<LoginResult> => {
+  const loginWithGoogle = async (idToken?: string, accessToken?: string): Promise<LoginResult> => {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/auth/google`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, portal: "admin", mode: "login" }),
+        body: JSON.stringify({
+          ...(idToken ? { idToken } : {}),
+          ...(accessToken ? { accessToken } : {}),
+          portal: "admin",
+          mode: "login",
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -391,15 +397,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerWithGoogle = async (
-    idToken: string,
-    extra?: { phoneNumber?: string; department?: string; company?: string }
+    idToken?: string,
+    extra?: { phoneNumber?: string; department?: string; company?: string; accessToken?: string }
   ) => {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/auth/google`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          idToken,
+          ...(idToken ? { idToken } : {}),
+          ...(extra?.accessToken ? { accessToken: extra.accessToken } : {}),
           portal: "admin",
           mode: "register",
           phoneNumber: extra?.phoneNumber,
@@ -422,6 +429,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    try {
+      googleLogout();
+      const g = (window as any)?.google?.accounts?.id;
+      if (g && typeof g.disableAutoSelect === "function") g.disableAutoSelect();
+      if (g && typeof g.cancel === "function") g.cancel();
+    } catch {
+      // ignore
+    }
     clearSession();
     router.push("/admin/login");
   };

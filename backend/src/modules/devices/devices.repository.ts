@@ -519,12 +519,13 @@ export class DevicesRepository {
       const params: any[] = [];
       let idx = 1;
 
+      const assignedSql = `(di.owner_id IS NOT NULL OR (di.owner_name IS NOT NULL AND TRIM(di.owner_name) <> '' AND di.owner_name <> 'Chưa gán'))`;
       if (status === 'online') {
-        query += ` AND di.is_online = true`;
+        query += ` AND ${assignedSql} AND di.is_online = true`;
       } else if (status === 'offline') {
-        query += ` AND COALESCE(di.is_online, false) = false AND (di.owner_id IS NOT NULL OR (di.owner_name IS NOT NULL AND TRIM(di.owner_name) <> '' AND di.owner_name <> 'Chưa gán') OR di.last_heartbeat IS NOT NULL)`;
+        query += ` AND ${assignedSql} AND COALESCE(di.is_online, false) = false`;
       } else if (status === 'in_stock') {
-        query += ` AND COALESCE(di.is_online, false) = false AND di.owner_id IS NULL AND (di.owner_name IS NULL OR TRIM(di.owner_name) = '' OR di.owner_name = 'Chưa gán') AND di.last_heartbeat IS NULL`;
+        query += ` AND NOT ${assignedSql}`;
       }
 
       if (search) {
@@ -564,10 +565,10 @@ export class DevicesRepository {
         batchNumber: r.batch_number || '',
         productionDate: r.production_date || '',
         macAddress: r.mac_address || '',
-        isOnline: !!r.is_online,
-        status: r.is_online
-          ? 'online'
-          : (r.owner_id || (r.resolved_owner_name && r.resolved_owner_name !== 'Chưa gán') || r.last_heartbeat ? 'offline' : 'in_stock'),
+        isOnline: !!r.is_online && Boolean(r.owner_id || (r.resolved_owner_name && r.resolved_owner_name !== 'Chưa gán')),
+        status: !(r.owner_id || (r.resolved_owner_name && r.resolved_owner_name !== 'Chưa gán'))
+          ? 'in_stock'
+          : (r.is_online ? 'online' : 'offline'),
         lastHeartbeat: r.last_heartbeat,
         currentProperties: r.current_properties || {},
         battery: (r.current_properties && r.current_properties.battery_level) || 100,
@@ -781,10 +782,10 @@ export class DevicesRepository {
         ownerName: r.owner_name || owner || 'Chưa gán',
         phone: r.owner_phone || phone || '---',
         ownerPhone: r.owner_phone || phone || '---',
-        status: r.is_online
-          ? 'online'
-          : (r.owner_id || (r.owner_name && r.owner_name !== 'Chưa gán') || r.last_heartbeat ? 'offline' : 'in_stock'),
-        isOnline: !!r.is_online,
+        status: !(r.owner_id || (r.owner_name && r.owner_name !== 'Chưa gán'))
+          ? 'in_stock'
+          : (r.is_online ? 'online' : 'offline'),
+        isOnline: !!r.is_online && Boolean(r.owner_id || (r.owner_name && r.owner_name !== 'Chưa gán')),
         battery: 100,
         openState: r.is_online ? 'CLOSED' : 'STOCK',
         isLocked: false,
@@ -804,34 +805,71 @@ export class DevicesRepository {
     }
   }
 
-  public async deleteDevice(hardwareId: string): Promise<boolean> {
+  public async revokeDeviceOwnership(hardwareId: string): Promise<any | null> {
     try {
       const hwId = hardwareId.trim();
-      // Xóa toàn bộ liên kết quyền sở hữu của người dùng đối với thiết bị
       await this.client.query('DELETE FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
       await this.client.query('DELETE FROM device_rf_remotes WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+      await this.client.query('DELETE FROM device_ownership_transfers WHERE LOWER(hardware_id) = LOWER($1)', [hwId]).catch(() => {});
 
-      // Cập nhật lại device_instances: Xóa thông tin khách hàng, đưa về kho tổng
-      await this.client.query(
+      const updRes = await this.client.query(
         `UPDATE device_instances
          SET owner_id = NULL,
              owner_name = 'Chưa gán',
              owner_phone = '---',
              address_display = 'Kho tổng Austec',
              is_online = false,
+             last_heartbeat = NULL,
              current_properties = '{}'::jsonb
+         WHERE LOWER(hardware_id) = LOWER($1)
+         RETURNING *`,
+        [hwId]
+      );
+
+      await this.client.query(
+        `UPDATE device_inventory
+         SET status = 'IN_WAREHOUSE'
          WHERE LOWER(hardware_id) = LOWER($1)`,
         [hwId]
       );
 
-      // Cập nhật lại device_inventory: Đưa về trạng thái kho sẵn sàng
-      await this.client.query(
-        `UPDATE device_inventory
-         SET status = 'IN_WAREHOUSE',
-             installed_at = NULL
-         WHERE LOWER(hardware_id) = LOWER($1)`,
-        [hwId]
-      );
+      const r = updRes.rows?.[0];
+      if (!r) return null;
+      return {
+        id: r.id,
+        hwId: r.hardware_id,
+        hardwareId: r.hardware_id,
+        name: r.custom_name || r.hardware_id,
+        customName: r.custom_name || r.hardware_id,
+        ownerId: null,
+        owner: 'Chưa gán',
+        ownerName: 'Chưa gán',
+        phone: '---',
+        ownerPhone: '---',
+        address: 'Kho tổng Austec',
+        addressDisplay: 'Kho tổng Austec',
+        status: 'in_stock',
+        isOnline: false,
+        lastHeartbeat: null,
+        warranty: r.warranty_end_at,
+        warrantyEndAt: r.warranty_end_at,
+        subscriptionType: r.subscription_type,
+        subscriptionStatus: r.subscription_status,
+      };
+    } catch (e: any) {
+      console.warn('[DevicesRepository] revokeDeviceOwnership error:', e.message);
+      throw e;
+    }
+  }
+
+  public async deleteDevice(hardwareId: string): Promise<boolean> {
+    try {
+      const hwId = hardwareId.trim();
+      await this.client.query('DELETE FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+      await this.client.query('DELETE FROM device_rf_remotes WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+      await this.client.query('DELETE FROM device_ownership_transfers WHERE LOWER(hardware_id) = LOWER($1)', [hwId]).catch(() => {});
+      await this.client.query('DELETE FROM device_instances WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+      await this.client.query('DELETE FROM device_inventory WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
       return true;
     } catch (e: any) {
       console.warn('[DevicesRepository] deleteDevice error:', e.message);

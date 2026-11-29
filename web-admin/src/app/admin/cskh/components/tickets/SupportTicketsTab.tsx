@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { formatDateTimeVN } from "@/utils/date-format";
 import { Search, Plus, FileText, Mail, Phone, Bell, Send } from "lucide-react";
 import { SupportRequestTicket } from "../../types";
 
@@ -193,21 +194,21 @@ export const SupportTicketsTab: React.FC<SupportTicketsTabProps> = ({
                             : "TỪ CHỐI"}
                         </span>
                       </td>
-                      <td className="p-2.5 font-mono text-[10px] text-slate-400">{req.createdAt}</td>
-                      <td className="p-2.5 text-right">
+                      <td className="p-2.5 font-mono text-[10px] text-slate-400 whitespace-nowrap">{formatDateTimeVN(req.createdAt)}</td>
+                      <td className="p-2.5 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectRequestId(req.id);
                           }}
-                          className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer ${
+                          className={`text-[11px] px-2 py-1 rounded-md border font-semibold cursor-pointer whitespace-nowrap ${
                             isSelected
                               ? "bg-blue-600 text-white border-blue-600"
                               : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-blue-600 dark:text-blue-400 border-slate-200 dark:border-slate-700"
                           }`}
                         >
-                          {isSelected ? "Đang xem" : "Xem phiếu ➔"}
+                          {isSelected ? "Đang xem" : "Xem phiếu →"}
                         </button>
                       </td>
                     </tr>

@@ -173,7 +173,7 @@ export function CompactDeviceCard({
   return (
     <div
       onClick={() => onOpenDetail(dev.hardwareId, "control")}
-      className={`rounded-xl border p-2.5 flex flex-col gap-2 cursor-pointer transition-colors ${
+      className={`rounded-xl border p-2.5 flex flex-col gap-2 min-w-0 overflow-hidden cursor-pointer transition-colors ${
         !dev.isOnline
           ? "border-rose-500/30 bg-rose-500/[0.03] dark:bg-[#191317] hover:border-rose-500/50"
           : "border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] hover:border-blue-500/45"
@@ -195,17 +195,20 @@ export function CompactDeviceCard({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h4 className="text-[13px] font-semibold leading-tight truncate text-[#11161F] dark:text-[#F3F5F8]">
+            <h4
+              title={dev.name}
+              className="text-[13px] font-semibold leading-tight truncate text-[#11161F] dark:text-[#F3F5F8]"
+            >
               {dev.name}
             </h4>
-            <div className="flex items-center gap-1.5 mt-0.5">
+            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   dev.isOnline ? "bg-emerald-500" : "bg-rose-500"
                 }`}
               />
               <span
-                className={`text-[11px] font-medium leading-none ${
+                className={`text-[11px] font-medium leading-none whitespace-nowrap shrink-0 ${
                   dev.isOnline
                     ? "text-emerald-600 dark:text-emerald-400"
                     : "text-rose-600 dark:text-rose-400"
@@ -215,8 +218,11 @@ export function CompactDeviceCard({
               </span>
               {dev.roomName && (
                 <>
-                  <span className="text-[10px] text-[#7B8596]">•</span>
-                  <span className="text-[11px] text-[#525D6F] dark:text-[#9BA4B2] truncate">
+                  <span className="text-[10px] text-[#7B8596] shrink-0">•</span>
+                  <span
+                    title={dev.roomName}
+                    className="text-[11px] text-[#525D6F] dark:text-[#9BA4B2] truncate min-w-0"
+                  >
                     {dev.roomName}
                   </span>
                 </>

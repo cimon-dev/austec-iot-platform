@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GoogleLogin } from "@react-oauth/google";
+import { GoogleSignInButtonGroup } from "@/components/GoogleSignInButtonGroup";
 import { useCustomerAuth } from "@/customer/context/CustomerAuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -66,12 +66,12 @@ export default function CustomerLoginPage() {
     }
   };
 
-  const handleGoogleLogin = async (credential?: string) => {
-    if (!credential) return;
+  const handleGoogleLogin = async (credential?: string, accessToken?: string) => {
+    if (!credential && !accessToken) return;
     setErrorMsg(null);
     setIsLoading(true);
     try {
-      const res = await loginWithGoogle(credential);
+      const res = await loginWithGoogle(credential, accessToken);
       if (res.success) {
         toast.success(
           res.isNewUser
@@ -100,7 +100,7 @@ export default function CustomerLoginPage() {
             <img src="/logo-app.webp" alt="Austec" className="w-full h-full object-contain rounded" />
           </div>
           <div>
-            <h1 className="text-base font-extrabold tracking-tight">AUSTEC SMART HOME</h1>
+            <h1 className="text-base font-extrabold tracking-tight">AUSTEC GREEN TECHNOLOGY</h1>
             <p className="text-xs text-[#9BA4B2] font-mono">Web Desktop Cockpit • Cloud & Realtime IoT</p>
           </div>
         </div>
@@ -110,8 +110,8 @@ export default function CustomerLoginPage() {
             <Home className="w-3.5 h-3.5" />
             <span>
               {language === "vi"
-                ? "Hệ sinh thái Nhà thông minh Austec trên trình duyệt"
-                : "Austec Smart Home Ecosystem on Web"}
+                ? "Hệ sinh thái Nhà thông minh Austec Green Technology"
+                : "Austec Green Technology Ecosystem on Web"}
             </span>
           </div>
 
@@ -123,8 +123,8 @@ export default function CustomerLoginPage() {
 
           <p className="text-sm text-[#9BA4B2] leading-relaxed">
             {language === "vi"
-              ? "Đồng bộ tức thời với ứng dụng di động Austec Smart Home: vận hành cửa cuốn, giám sát dàn Camera WebRTC 4K, theo dõi công tơ chống giật & hệ thống Pin BMS 16S, phân quyền thành viên gia đình và chat trực tiếp với kỹ thuật viên CSKH."
-              : "Real-time synchronization with the Austec mobile app: operate roller doors, monitor 4K WebRTC camera walls, inspect SmartMetter & 16S BMS battery cells, manage family permissions, and chat live with support."}
+              ? "Đồng bộ tức thời với ứng dụng di động Austec Green Technology: vận hành cửa cuốn, giám sát dàn Camera WebRTC 4K, theo dõi công tơ chống giật & hệ thống Pin BMS 16S, phân quyền thành viên gia đình và chat trực tiếp với kỹ thuật viên CSKH."
+              : "Real-time synchronization with the Austec Green Technology mobile app: operate roller doors, monitor 4K WebRTC camera walls, inspect SmartMetter & 16S BMS battery cells, manage family permissions, and chat live with support."}
           </p>
 
           <div className="grid grid-cols-3 gap-3 pt-2">
@@ -156,7 +156,7 @@ export default function CustomerLoginPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5 lg:hidden">
             <img src="/logo-app.webp" alt="Austec" className="w-8 h-8 rounded-xl" />
-            <span className="font-extrabold text-sm">AUSTEC SMART HOME</span>
+            <span className="font-extrabold text-sm">AUSTEC GREEN TECHNOLOGY</span>
           </div>
           <div className="flex items-center gap-2 ml-auto">
             <button
@@ -188,8 +188,8 @@ export default function CustomerLoginPage() {
             </h2>
             <p className="text-xs text-[#525D6F] dark:text-[#9BA4B2] mt-1">
               {language === "vi"
-                ? "Sử dụng tài khoản ứng dụng Austec Smart Home để tiếp tục."
-                : "Use your Austec Smart Home mobile account to continue."}
+                ? "Sử dụng tài khoản ứng dụng Austec Green Technology để tiếp tục."
+                : "Use your Austec Green Technology account to continue."}
             </p>
           </div>
 
@@ -282,17 +282,20 @@ export default function CustomerLoginPage() {
               <div className="flex-grow border-t border-[#E2E6EC] dark:border-[#252D3A]" />
             </div>
             {googleClientId ? (
-              <div className="flex justify-center">
-                <GoogleLogin
-                  onSuccess={(res) => handleGoogleLogin(res.credential)}
-                  onError={() => setErrorMsg("Không thể xác thực với Google.")}
-                  theme={theme === "dark" ? "filled_black" : "outline"}
-                  shape="rectangular"
-                  size="large"
-                  width="380"
-                  text="signin_with"
-                />
-              </div>
+              <GoogleSignInButtonGroup
+                onIdToken={(cred) => handleGoogleLogin(cred, undefined)}
+                onAccessToken={(at) => handleGoogleLogin(undefined, at)}
+                onError={() => setErrorMsg("Không thể xác thực với Google.")}
+                theme={theme === "dark" ? "filled_black" : "outline"}
+                width="380"
+                text="signin_with"
+                switchLabel={
+                  language === "vi"
+                    ? "Hoặc chọn tài khoản Google khác"
+                    : "Or sign in with another Google account"
+                }
+                disabled={isLoading}
+              />
             ) : (
               <button
                 type="button"

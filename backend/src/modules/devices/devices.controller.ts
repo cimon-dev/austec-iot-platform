@@ -221,11 +221,29 @@ export class DevicesController {
     }
   }
 
+  @Post('/devices/:hardwareId/revoke', authenticate, requireRole(['ADMIN']))
+  public async revokeDeviceOwnership(req: Request, res: Response) {
+    try {
+      const device = await this.service.revokeDeviceOwnership(String(req.params.hardwareId));
+      if (!device) {
+        res.status(404).json({ success: false, error: 'Không tìm thấy thiết bị để thu hồi!' });
+        return;
+      }
+      res.json({ success: true, device, message: 'Đã thu hồi quyền sở hữu và đưa thiết bị về kho tổng!' });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
   @Delete('/devices/:hardwareId', authenticate, requireRole(['ADMIN']))
   public async deleteDevice(req: Request, res: Response) {
     try {
-      await this.service.deleteDevice(String(req.params.hardwareId));
-      res.json({ success: true, message: 'Xóa thiết bị thành công!' });
+      const deleted = await this.service.deleteDevice(String(req.params.hardwareId));
+      if (!deleted) {
+        res.status(500).json({ success: false, error: 'Không thể xóa thiết bị khỏi CSDL.' });
+        return;
+      }
+      res.json({ success: true, message: 'Đã xóa vĩnh viễn thiết bị khỏi hệ thống!' });
     } catch (e: any) {
       res.status(400).json({ success: false, error: e.message });
     }

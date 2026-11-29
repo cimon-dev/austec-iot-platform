@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Edit3, X, Loader2 } from "lucide-react";
+import { Edit3, X, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { getApiBaseUrl } from "@/context/apiConfig";
+import { formatDateVN } from "@/utils/date-format";
 
 interface EditDeviceModalProps {
   isOpen: boolean;
@@ -58,9 +59,12 @@ export function EditDeviceModal({
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRevoking, setIsRevoking] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
 
   useEffect(() => {
     if (device) {
+      setConfirmRevoke(false);
       setForm({
         customName: device.customName || device.name || "",
         modelName: device.modelName || device.model || "",
@@ -69,12 +73,46 @@ export function EditDeviceModal({
         owner: device.ownerName || device.owner || "",
         phone: device.ownerPhone || device.phone || "",
         addressDisplay: device.addressDisplay || device.address || "",
-        warrantyEndAt: device.warrantyEndAt || device.warranty || "",
+        warrantyEndAt: formatDateVN(device.warrantyEndAt || device.warranty, ""),
         subscriptionType: device.subscriptionType || "LIMITED",
         subscriptionStatus: device.subscriptionStatus || "ACTIVE"
       });
     }
   }, [device]);
+
+  const handleRevokeOwnership = async () => {
+    if (!device) return;
+    const hwId = device.hardwareId || device.hwId;
+    setIsRevoking(true);
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
+      const res = await fetch(`${getApiBaseUrl()}/api/admin/devices/${encodeURIComponent(hwId)}/revoke`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.device) {
+        setForm(prev => ({
+          ...prev,
+          owner: "Chưa gán",
+          phone: "---",
+          addressDisplay: "Kho tổng Austec"
+        }));
+        onUpdated(data.device);
+        toast.success(data.message || `Đã thu hồi thiết bị ${hwId} về kho tổng!`);
+        onClose();
+      } else {
+        toast.error(data.error || "Không thể thu hồi thiết bị.");
+      }
+    } catch (err: any) {
+      toast.error("Lỗi kết nối khi thu hồi thiết bị: " + err.message);
+    } finally {
+      setIsRevoking(false);
+      setConfirmRevoke(false);
+    }
+  };
 
   if (!isOpen || !device) return null;
 
@@ -349,6 +387,51 @@ export function EditDeviceModal({
               onChange={(e) => setForm({ ...form, addressDisplay: e.target.value })}
               className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
             />
+          </div>
+
+          {/* Khối Thu hồi quyền sở hữu (đưa thiết bị về kho tổng) */}
+          <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-rose-700 dark:text-rose-400">
+                  Thu hồi thiết bị về kho tổng
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Xóa toàn bộ thông tin chủ sở hữu, SĐT, địa chỉ và quyền gia đình khỏi thiết bị này.
+                </p>
+              </div>
+              {!confirmRevoke ? (
+                <button
+                  type="button"
+                  disabled={isRevoking}
+                  onClick={() => setConfirmRevoke(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Thu hồi thiết bị</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isRevoking}
+                    onClick={() => setConfirmRevoke(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRevoking}
+                    onClick={handleRevokeOwnership}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    {isRevoking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Xác nhận thu hồi</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { formatDateVN } from "@/utils/date-format";
 import { X, Lock, Unlock, Edit3 } from "lucide-react";
 import { CustomerAccount } from "../../types";
 
@@ -130,7 +131,7 @@ export function CustomerDetailModal({
                   <span>
                     Vai trò: <strong className="text-slate-900 dark:text-white">{dev.roleInHome}</strong>
                   </span>
-                  <span>BH: {dev.warrantyUntil}</span>
+                  <span>BH: {formatDateVN(dev.warrantyUntil)}</span>
                 </div>
               </div>
             ))}

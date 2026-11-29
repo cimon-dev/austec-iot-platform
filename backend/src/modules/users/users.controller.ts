@@ -80,13 +80,15 @@ export class UsersController {
   @Post('/auth/google')
   public async googleAuth(req: Request, res: Response) {
     try {
-      const { idToken, credential, portal, mode, phoneNumber, department, company } = req.body || {};
+      const { idToken, credential, accessToken, portal, mode, phoneNumber, department, company } = req.body || {};
       const tokenStr = String(idToken || credential || '');
+      const accessTokenStr = String(accessToken || '');
       const resolvedPortal: 'admin' | 'mobile' = portal === 'admin' ? 'admin' : 'mobile';
       const resolvedMode: 'login' | 'register' = mode === 'register' ? 'register' : 'login';
 
       const result = await this.service.googleAuth({
-        idToken: tokenStr,
+        idToken: tokenStr || undefined,
+        accessToken: accessTokenStr || undefined,
         portal: resolvedPortal,
         mode: resolvedMode,
         phoneNumber,

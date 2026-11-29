@@ -214,7 +214,7 @@ export default function CustomerShopPage() {
           </div>
           <div>
             <h1 className="text-sm font-semibold">
-              Gian hàng chính hãng Austec Smart Home
+              Gian hàng chính hãng Austec Green Technology
             </h1>
             <p className="text-[11px] text-[#525D6F] dark:text-[#9BA4B2]">
               Cửa cuốn, khóa thông minh, lưu điện UPS & cảm biến IoT bảo hành điện tử theo Hardware ID
