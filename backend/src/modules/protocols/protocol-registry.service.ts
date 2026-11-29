@@ -760,6 +760,22 @@ export class ProtocolRegistryService {
   }
 
   /**
+   * Biến 1 hoặc nhiều topic template (phân tách bằng "|") thành danh sách MQTT subscribe wildcard an toàn.
+   */
+  public templateToSubscribePatterns(template: string): string[] {
+    const rawList = String(template || '')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const out: string[] = [];
+    for (const item of rawList) {
+      const p = this.templateToSubscribePattern(item);
+      if (p) out.push(p);
+    }
+    return out;
+  }
+
+  /**
    * Biến 1 topic template (VD "{user}/{hwId}/pub/action" hay "custom/{hwId}/ack") thành MQTT subscribe wildcard an toàn.
    */
   public templateToSubscribePattern(template: string): string | null {
@@ -792,6 +808,7 @@ export class ProtocolRegistryService {
       'austec/#',
       '+/+/pub/#',
       '+/+/onboard',
+      '+/+/sub/action',
       'devices/+/camera/#',
       'devices/+/status',
       'esp32/+/status',
@@ -808,8 +825,9 @@ export class ProtocolRegistryService {
         ...(d.uplinkEvents || []).map((e) => e.topic),
       ];
       for (const tpl of rawTemplates) {
-        const pat = this.templateToSubscribePattern(tpl);
-        if (pat) topics.add(pat);
+        for (const pat of this.templateToSubscribePatterns(tpl)) {
+          topics.add(pat);
+        }
       }
     }
 
@@ -823,30 +841,42 @@ export class ProtocolRegistryService {
     template: string,
     actualTopic: string
   ): { matched: boolean; user?: string; hwId?: string } {
-    const tpl = (template || '').trim();
-    if (!tpl || tpl.startsWith('(') || tpl.toUpperCase().startsWith('HTTP')) {
-      return { matched: false };
-    }
-    const tplParts = tpl.split('/').filter(Boolean);
+    const rawTemplates = String(template || '')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
     const actParts = (actualTopic || '').trim().split('/').filter(Boolean);
-    if (tplParts.length !== actParts.length) return { matched: false };
 
-    let user: string | undefined;
-    let hwId: string | undefined;
+    for (const tpl of rawTemplates) {
+      if (!tpl || tpl.startsWith('(') || tpl.toUpperCase().startsWith('HTTP')) {
+        continue;
+      }
+      const tplParts = tpl.split('/').filter(Boolean);
+      if (tplParts.length !== actParts.length) continue;
 
-    for (let i = 0; i < tplParts.length; i++) {
-      const t = tplParts[i];
-      const a = actParts[i];
-      if (t === '{user}' || t === '{user_32chars}' || t === '{userId}') {
-        user = a;
-      } else if (t === '{hwId}') {
-        hwId = a;
-      } else if (t !== '+' && t.toLowerCase() !== a.toLowerCase()) {
-        return { matched: false };
+      let user: string | undefined;
+      let hwId: string | undefined;
+      let ok = true;
+
+      for (let i = 0; i < tplParts.length; i++) {
+        const t = tplParts[i];
+        const a = actParts[i];
+        if (t === '{user}' || t === '{user_32chars}' || t === '{userId}') {
+          user = a;
+        } else if (t === '{hwId}') {
+          hwId = a;
+        } else if (t !== '+' && t.toLowerCase() !== a.toLowerCase()) {
+          ok = false;
+          break;
+        }
+      }
+
+      if (ok) {
+        return { matched: true, user, hwId };
       }
     }
 
-    return { matched: true, user, hwId };
+    return { matched: false };
   }
 
   /**

@@ -29,6 +29,7 @@ export class MqttGateway {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private isScanningHeartbeat: boolean = false;
   private subscribedTopics: Set<string> = new Set();
+  private recentOwnPublishes: Map<string, number> = new Map();
 
   constructor(
     private postgresService: PostgresService,
@@ -354,6 +355,15 @@ export class MqttGateway {
   }
 
   private async handleIncomingMessage(topic: string, message: Buffer) {
+    // Chặn vòng lặp echo: nếu gói đến trên topic /sub/ trùng khớp gói Backend vừa publish trong 4s gần nhất thì bỏ qua
+    if (topic.includes('/sub/')) {
+      const rawStr = message.toString();
+      const ownTs = this.recentOwnPublishes.get(`${topic}\0${rawStr}`);
+      if (ownTs && Date.now() - ownTs < 4000) {
+        return;
+      }
+    }
+
     // Bắt sự kiện Broker báo thiết bị ngắt kết nối TCP/Keep-Alive ($SYS/brokers/+/clients/{clientId}/disconnected)
     if (topic.startsWith('$SYS')) {
       if (topic.includes('/clients/') && topic.endsWith('/disconnected')) {
@@ -712,24 +722,58 @@ export class MqttGateway {
       const hwId = parts[1];
       const subType = parts[2];
 
-      // 1. Gói tin ONBOARDING từ chip ESP32
-      if (subType === 'onboard' || topic.endsWith('/onboard')) {
-        console.log(`[MQTT Gateway] 🚀 Thiết bị [${hwId}] thông báo ONBOARD thành công! Chủ sở hữu: ${user}`);
+      // 1. Gói tin ONBOARDING từ chip ESP32 (áp dụng chung cho MỌI loại thiết bị Austec):
+      //    - Trường hợp 1 (chuẩn): {user}/{hwId}/onboard (payload "1" hoặc bất kỳ)
+      //    - Trường hợp 2 (mạch đăng ký thẳng qua sub/action & không gửi "1"): {user}/{hwId}/sub/action (VD: USR-192473/WIFIRF_ECO.../sub/action)
+      const upperUser = (user || '').toUpperCase();
+      const isAustecUserPrefix =
+        upperUser.startsWith('USR-') ||
+        upperUser.startsWith('STAFF-') ||
+        upperUser.startsWith('ADMIN-') ||
+        upperUser === 'AMTUONG' ||
+        upperUser === 'AUSTEC' ||
+        /^[0-9A-F-]{32,36}$/i.test(user || '');
+      const isKnownAustecDevice = Boolean(this.protocolRegistry?.matchDevice(hwId)?.matched);
+
+      const isSubActionOnboard =
+        subType === 'sub' &&
+        parts[3] === 'action' &&
+        cleanPayload !== '1' &&
+        (isAustecUserPrefix || isKnownAustecDevice);
+
+      if (subType === 'onboard' || topic.endsWith('/onboard') || isSubActionOnboard) {
+        const learnedControlTopic = isSubActionOnboard ? topic : `${user}/${hwId}/sub/action`;
+        console.log(
+          `[MQTT Gateway] 🚀 Thiết bị [${hwId}] thông báo ONBOARD thành công (${isSubActionOnboard ? 'sub/action không gửi 1' : 'onboard'})! Chủ sở hữu: ${user}, controlTopic="${learnedControlTopic}", payload="${cleanPayload}"`
+        );
+        const onboardProps = {
+          open_state: 'CLOSED',
+          ownerId: user,
+          learnedControlTopic,
+        };
         const stateObj = {
           isOnline: true,
-          currentProperties: { open_state: 'CLOSED', ownerId: user },
+          currentProperties: onboardProps,
           lastHeartbeat: new Date().toISOString(),
         };
         await this.hotCache.setDeviceState(hwId, stateObj);
         await this.hotCache.setDeviceState(hwId.toLowerCase(), stateObj);
         await this.hotCache.setDeviceState(hwId.toUpperCase(), stateObj);
         try {
-          await this.postgresService.query('UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+          await this.postgresService.query(
+            `UPDATE device_instances
+             SET is_online = true,
+                 current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                 last_heartbeat = NOW()::text
+             WHERE LOWER(hardware_id) = LOWER($2)`,
+            [JSON.stringify(onboardProps), hwId]
+          );
         } catch (_) { }
         if (this.onStateChangeCallback) {
-          this.onStateChangeCallback(hwId, { isOnline: true, paired: true });
+          this.onStateChangeCallback(hwId, { isOnline: true, paired: true, learnedControlTopic });
         }
-        this.resolvePendingAck(hwId, payload);
+        this.resolvePendingAck(hwId, cleanPayload || '1');
+        return;
       }
 
       // 2. Gói tin Phản Hồi Trạng Thái Trực Tuyến: {user}/{hwId}/pub/isonline
@@ -1021,11 +1065,17 @@ export class MqttGateway {
       try {
         if (this.postgresService && typeof this.postgresService.query === 'function') {
           const ownersRes = await this.postgresService.query(
-            `SELECT owner_id FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+            `SELECT owner_id, current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
             [hwId]
           );
-          if (ownersRes && ownersRes.rows && ownersRes.rows.length > 0 && ownersRes.rows[0].owner_id) {
-            userPrefixes.add(String(ownersRes.rows[0].owner_id).trim());
+          if (ownersRes && ownersRes.rows && ownersRes.rows.length > 0) {
+            if (ownersRes.rows[0].owner_id) {
+              userPrefixes.add(String(ownersRes.rows[0].owner_id).trim());
+            }
+            const dbLearned = ownersRes.rows[0].current_properties?.learnedControlTopic;
+            if (dbLearned && typeof dbLearned === 'string' && dbLearned.trim()) {
+              candidateTopics.add(dbLearned.trim());
+            }
           }
           const permsRes = await this.postgresService.query(
             `SELECT user_id FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
@@ -1044,6 +1094,10 @@ export class MqttGateway {
         const knownOwner = (state?.currentProperties as any)?.ownerId;
         if (knownOwner) {
           userPrefixes.add(String(knownOwner).trim());
+        }
+        const learnedTopic = (state?.currentProperties as any)?.learnedControlTopic;
+        if (learnedTopic && typeof learnedTopic === 'string' && learnedTopic.trim()) {
+          candidateTopics.add(learnedTopic.trim());
         }
       } catch (_) { }
     }
@@ -1130,6 +1184,14 @@ export class MqttGateway {
    */
   public publishMessage(topic: string, payload: string): Promise<boolean> {
     return new Promise((resolve) => {
+      // Ghi nhận gói vừa phát từ Backend để chặn vòng lặp echo nếu BE có subscribe ngược lại topic /sub/
+      const now = Date.now();
+      this.recentOwnPublishes.set(`${topic}\0${payload}`, now);
+      if (this.recentOwnPublishes.size > 200) {
+        for (const [k, ts] of this.recentOwnPublishes.entries()) {
+          if (now - ts > 4000) this.recentOwnPublishes.delete(k);
+        }
+      }
       this.recordMessage(topic, payload, 'OUTGOING');
       if (this.client && this.client.connected) {
         this.client.publish(topic, payload, { qos: 0 }, (err) => {
