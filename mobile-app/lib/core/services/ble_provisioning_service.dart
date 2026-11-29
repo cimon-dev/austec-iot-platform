@@ -8,6 +8,7 @@ import '../constants/api_config.dart';
 import '../constants/device_provisioning_catalog.dart';
 import 'iot_gateway_client.dart';
 import 'auth_service.dart';
+import 'ble_debug_logger.dart';
 import 'ble_web_scanner.dart';
 
 enum PairingMethod {
@@ -551,6 +552,13 @@ class BleProvisioningService {
                     notifySub = notifyChar.onValueReceived.listen((val) {
                       final str = utf8.decode(val, allowMalformed: true);
                       debugPrint("BLE Notification from ESP32: $str");
+                      BleDebugLogger.logIncoming(
+                        hardwareId: targetDevice.hardwareId,
+                        deviceName: targetDevice.modelName,
+                        phase: 'ONBOARD',
+                        charUuid: notifyChar.uuid.toString(),
+                        payload: str,
+                      );
                       if (str.contains("WIFI_FAIL") || str.contains("FAIL")) {
                         isWifiCheckFailed = true;
                         if (!wifiCheckCompleter.isCompleted) wifiCheckCompleter.complete(false);
@@ -576,6 +584,13 @@ class BleProvisioningService {
                 final int writeTimeoutSec = isBmsProfile ? 14 : 10;
                 final bool withoutResponse = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
                 await Future.delayed(const Duration(milliseconds: 150));
+                BleDebugLogger.logOutgoing(
+                  hardwareId: targetDevice.hardwareId,
+                  deviceName: targetDevice.modelName,
+                  phase: 'ONBOARD',
+                  charUuid: rxChar.uuid.toString(),
+                  payload: payloadString,
+                );
                 try {
                   await rxChar.write(
                     utf8.encode(payloadString),

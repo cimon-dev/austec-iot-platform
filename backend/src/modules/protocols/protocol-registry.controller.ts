@@ -1,7 +1,65 @@
 import crypto from 'crypto';
 import { Request, Response } from 'express';
-import { Controller, Get, Post } from '../../core/decorators/index.js';
+import { Controller, Delete, Get, Post } from '../../core/decorators/index.js';
 import { ProtocolRegistryService } from './protocol-registry.service.js';
+
+export interface BleDebugLogEntry {
+  id: string;
+  timestamp: string;
+  timestampMs: number;
+  direction: 'OUTGOING' | 'INCOMING' | 'INFO';
+  hardwareId: string;
+  deviceName?: string;
+  phase: 'ONBOARD' | 'CONTROL' | 'RAW';
+  charUuid?: string;
+  payload: string;
+  status?: 'OK' | 'ERROR' | 'INFO';
+  latencyMs?: number;
+  appPlatform?: string;
+}
+
+const MAX_BLE_LOGS = 400;
+const bleDebugLogs: BleDebugLogEntry[] = [];
+
+function normalizeBleLogItem(raw: any): BleDebugLogEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = String(raw.payload ?? '').slice(0, 2048);
+  const hardwareId = String(raw.hardwareId ?? raw.hwId ?? 'UNKNOWN').trim().slice(0, 120) || 'UNKNOWN';
+  if (!payload && !raw.status) return null;
+
+  const tsMs = typeof raw.timestampMs === 'number' && Number.isFinite(raw.timestampMs)
+    ? raw.timestampMs
+    : Date.now();
+  const d = new Date(tsMs);
+  const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+
+  const dirRaw = String(raw.direction || '').toUpperCase();
+  const direction: BleDebugLogEntry['direction'] =
+    dirRaw === 'INCOMING' ? 'INCOMING' : dirRaw === 'INFO' ? 'INFO' : 'OUTGOING';
+
+  const phaseRaw = String(raw.phase || '').toUpperCase();
+  const phase: BleDebugLogEntry['phase'] =
+    phaseRaw === 'ONBOARD' ? 'ONBOARD' : phaseRaw === 'RAW' ? 'RAW' : 'CONTROL';
+
+  const statusRaw = String(raw.status || '').toUpperCase();
+  const status: BleDebugLogEntry['status'] =
+    statusRaw === 'ERROR' ? 'ERROR' : statusRaw === 'INFO' ? 'INFO' : 'OK';
+
+  return {
+    id: `${tsMs}-${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: String(raw.timestamp || timeStr),
+    timestampMs: tsMs,
+    direction,
+    hardwareId,
+    deviceName: raw.deviceName ? String(raw.deviceName).slice(0, 120) : undefined,
+    phase,
+    charUuid: raw.charUuid ? String(raw.charUuid).slice(0, 64) : undefined,
+    payload,
+    status,
+    latencyMs: typeof raw.latencyMs === 'number' ? Math.round(raw.latencyMs) : undefined,
+    appPlatform: raw.appPlatform ? String(raw.appPlatform).slice(0, 32) : undefined,
+  };
+}
 
 function verifyDevPin(req: Request): { ok: boolean; status?: number; error?: string } {
   const configuredPin = (process.env.DEV_PROTOCOL_PIN || '').trim();
@@ -100,6 +158,71 @@ export class ProtocolRegistryController {
     } catch (e: any) {
       res.status(500).json({ success: false, error: e?.message || 'Lỗi máy chủ khi lưu phiên bản.' });
     }
+  }
+
+  /**
+   * POST /api/protocols/ble-logs
+   * Mobile App gửi log giao tiếp BLE (RX gửi xuống & TX mạch trả về) để soi realtime trên /protocol
+   * kể cả khi mạch phần cứng đang offline (chỉ cần điện thoại có mạng).
+   */
+  @Post('/protocols/ble-logs')
+  public async ingestBleLogs(req: Request, res: Response) {
+    const body = req.body || {};
+    const items = Array.isArray(body.logs) ? body.logs : [body];
+    let added = 0;
+
+    for (const item of items) {
+      const normalized = normalizeBleLogItem(item);
+      if (!normalized) continue;
+      bleDebugLogs.unshift(normalized);
+      added++;
+    }
+
+    if (bleDebugLogs.length > MAX_BLE_LOGS) {
+      bleDebugLogs.length = MAX_BLE_LOGS;
+    }
+
+    res.json({ success: true, added, total: bleDebugLogs.length });
+  }
+
+  /**
+   * GET /api/dev/protocols/ble-logs
+   * Trang /protocol poll danh sách gói BLE mới nhất.
+   */
+  @Get('/dev/protocols/ble-logs')
+  public async getDevBleLogs(req: Request, res: Response) {
+    const auth = verifyDevPin(req);
+    if (!auth.ok) {
+      res.status(auth.status || 401).json({ success: false, error: auth.error });
+      return;
+    }
+
+    const sinceMs = Number(req.query.sinceMs || 0);
+    const limit = Math.min(Math.max(Number(req.query.limit || 250), 1), MAX_BLE_LOGS);
+    const filtered = sinceMs > 0
+      ? bleDebugLogs.filter((l) => l.timestampMs > sinceMs)
+      : bleDebugLogs;
+
+    res.json({
+      success: true,
+      logs: filtered.slice(0, limit),
+      total: bleDebugLogs.length,
+    });
+  }
+
+  /**
+   * DELETE /api/dev/protocols/ble-logs
+   * Xóa bộ đệm log BLE trên Backend.
+   */
+  @Delete('/dev/protocols/ble-logs')
+  public async clearDevBleLogs(req: Request, res: Response) {
+    const auth = verifyDevPin(req);
+    if (!auth.ok) {
+      res.status(auth.status || 401).json({ success: false, error: auth.error });
+      return;
+    }
+    bleDebugLogs.length = 0;
+    res.json({ success: true, total: 0 });
   }
 }
 

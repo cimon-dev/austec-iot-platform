@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../constants/device_provisioning_catalog.dart';
 import 'auth_service.dart';
+import 'ble_debug_logger.dart';
 
 class BleDeviceControlService {
   static final BleDeviceControlService _instance = BleDeviceControlService._internal();
@@ -179,18 +180,39 @@ class BleDeviceControlService {
           txSub = txChar.onValueReceived.listen((bytes) {
             final reply = utf8.decode(bytes, allowMalformed: true).trim();
             debugPrint("[BLE Dynamic Control] 📥 Mạch [$hardwareId] phản hồi BLE TX: $reply (kỳ vọng: $expectedReply)");
+            BleDebugLogger.logIncoming(
+              hardwareId: hardwareId,
+              deviceName: targetDevice?.platformName,
+              phase: 'CONTROL',
+              charUuid: txChar?.uuid.toString(),
+              payload: reply,
+            );
           });
         } catch (_) {}
       }
 
       final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
       await rxChar.write(utf8.encode(primaryPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
+      BleDebugLogger.logOutgoing(
+        hardwareId: hardwareId,
+        deviceName: targetDevice.platformName,
+        phase: 'CONTROL',
+        charUuid: rxChar.uuid.toString(),
+        payload: primaryPayload,
+      );
 
       // Giữ tương thích EEPROM cũ (USR-330967 / austec) khi mẫu gửi có chứa {user}
       if (usesUserVar && uid != 'USR-330967') {
         await Future.delayed(const Duration(milliseconds: 30));
         final eepromFallback = _renderOfflineTemplate(tpl, userId: 'USR-330967', hardwareId: hardwareId, code: code);
         await rxChar.write(utf8.encode(eepromFallback), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+        BleDebugLogger.logOutgoing(
+          hardwareId: hardwareId,
+          deviceName: targetDevice.platformName,
+          phase: 'CONTROL',
+          charUuid: rxChar.uuid.toString(),
+          payload: eepromFallback,
+        );
       }
 
       await Future.delayed(const Duration(milliseconds: 120));
@@ -236,6 +258,13 @@ class BleDeviceControlService {
         final bool withoutResponse =
             _rxCharacteristic!.properties.writeWithoutResponse && !_rxCharacteristic!.properties.write;
         await _rxCharacteristic!.write(utf8.encode(payloadPrimary), withoutResponse: withoutResponse).timeout(const Duration(seconds: 2));
+        BleDebugLogger.logOutgoing(
+          hardwareId: hardwareId,
+          deviceName: _connectedDevice?.platformName,
+          phase: 'CONTROL',
+          charUuid: _rxCharacteristic!.uuid.toString(),
+          payload: payloadPrimary,
+        );
         await Future.delayed(const Duration(milliseconds: 30));
         await _rxCharacteristic!.write(utf8.encode("austec/$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
         await Future.delayed(const Duration(milliseconds: 30));
@@ -350,6 +379,13 @@ class BleDeviceControlService {
       if (rxChar != null) {
         final bool withoutResponse = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
         await rxChar.write(utf8.encode(payloadPrimary), withoutResponse: withoutResponse).timeout(const Duration(seconds: 2));
+        BleDebugLogger.logOutgoing(
+          hardwareId: hardwareId,
+          deviceName: targetDevice.platformName,
+          phase: 'CONTROL',
+          charUuid: rxChar.uuid.toString(),
+          payload: payloadPrimary,
+        );
         await Future.delayed(const Duration(milliseconds: 30));
         await rxChar.write(utf8.encode("austec/$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
         await Future.delayed(const Duration(milliseconds: 30));
@@ -485,8 +521,22 @@ class BleDeviceControlService {
           final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
           // Gửi theo định dạng chuẩn ocammoi với user EEPROM phần cứng (USR-330967)
           await rxChar.write(utf8.encode(eepromPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
+          BleDebugLogger.logOutgoing(
+            hardwareId: hardwareId,
+            deviceName: targetDevice.platformName,
+            phase: 'CONTROL',
+            charUuid: rxChar.uuid.toString(),
+            payload: eepromPayload,
+          );
           await Future.delayed(const Duration(milliseconds: 30));
           await rxChar.write(utf8.encode(primaryPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+          BleDebugLogger.logOutgoing(
+            hardwareId: hardwareId,
+            deviceName: targetDevice.platformName,
+            phase: 'CONTROL',
+            charUuid: rxChar.uuid.toString(),
+            payload: primaryPayload,
+          );
           await Future.delayed(const Duration(milliseconds: 30));
           await rxChar.write(utf8.encode("austec/$hardwareId/action/$socketCode"), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
           await Future.delayed(const Duration(milliseconds: 30));
@@ -590,6 +640,13 @@ class BleDeviceControlService {
         if (rxChar != null) {
           final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
           await rxChar.write(utf8.encode(command), withoutResponse: withoutResp).timeout(const Duration(seconds: 3));
+          BleDebugLogger.logOutgoing(
+            hardwareId: hardwareId,
+            deviceName: targetDevice.platformName,
+            phase: 'CONTROL',
+            charUuid: rxChar.uuid.toString(),
+            payload: command,
+          );
           debugPrint("[BLE BMS Control] ⚡ Đã truyền lệnh xuống BMS qua BLE: $command");
           return true;
         }
