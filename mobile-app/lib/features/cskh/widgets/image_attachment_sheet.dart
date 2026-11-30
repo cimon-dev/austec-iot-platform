@@ -25,11 +25,18 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
       },
     ];
 
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final cardBorder = AppTheme.dynamicCardBorder;
+
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: cardBorder)),
       ),
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -39,25 +46,25 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.add_photo_alternate, color: AppTheme.cyanAccent, size: 20),
-                  SizedBox(width: 8),
+                  const Icon(Icons.add_photo_alternate, color: AppTheme.cyanAccent, size: 20),
+                  const SizedBox(width: 8),
                   Text(
                     "ĐÍNH KÈM ẢNH HIỆN TRƯỜNG",
-                    style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white60, size: 20),
+                icon: Icon(Icons.close, color: subCol, size: 20),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
-          const Text(
+          Text(
             "Chọn hình ảnh mô tả hiện trường sự cố để kỹ thuật viên kiểm tra từ xa:",
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+            style: TextStyle(color: subCol, fontSize: 11),
           ),
           const SizedBox(height: 12),
 
@@ -73,9 +80,9 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: AppTheme.surface,
+                    color: cardBg,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.cardBorder),
+                    border: Border.all(color: cardBorder),
                   ),
                   child: Row(
                     children: [
@@ -88,7 +95,7 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(s['title']!, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                            Text(s['title']!, style: TextStyle(color: textCol, fontSize: 11.5, fontWeight: FontWeight.bold)),
                             Text(s['desc']!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 10)),
                           ],
                         ),

@@ -288,6 +288,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final dialogBg = isDark ? const Color(0xFF14171F) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final boxBg = isDark ? Colors.white.withValues(alpha: 0.04) : AppTheme.lightSurfaceRaised;
+    final boxBorder = isDark ? Colors.white.withValues(alpha: 0.1) : AppTheme.lightBorder;
     final currentText = 'v${widget.packageInfo.version} (${widget.packageInfo.buildNumber})';
     final targetText = 'v${widget.updateInfo.latestVersion} (Build ${widget.updateInfo.buildCode})';
 
@@ -298,7 +304,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         child: Container(
           decoration: BoxDecoration(
-            color: const Color(0xFF14171F),
+            color: dialogBg,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
               color: AppTheme.brandBlue.withValues(alpha: 0.35),
@@ -306,7 +312,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.6),
+                color: Colors.black.withValues(alpha: isDark ? 0.6 : 0.14),
                 blurRadius: 28,
                 spreadRadius: 4,
                 offset: const Offset(0, 10),
@@ -350,10 +356,10 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               const SizedBox(height: 16),
 
               // Title
-              const Text(
+              Text(
                 'CẬP NHẬT ỨNG DỤNG',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: textCol,
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.2,
@@ -365,9 +371,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
+                  color: boxBg,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white12),
+                  border: Border.all(color: boxBorder),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -375,7 +381,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                     Text(
                       currentText,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.6),
+                        color: subCol,
                         fontSize: 12,
                         decoration: TextDecoration.lineThrough,
                       ),
@@ -400,7 +406,6 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               // Downloading UI or Changelog UI
               if (_isDownloading) ...[
                 const SizedBox(height: 10),
-                // Tiến trình tròn tải xuống (Circular Progress Indicator)
                 SizedBox(
                   width: 124,
                   height: 124,
@@ -413,7 +418,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                         child: CircularProgressIndicator(
                           value: _downloadPercent > 0 ? (_downloadPercent / 100.0).clamp(0.0, 1.0) : null,
                           strokeWidth: 8,
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          backgroundColor: boxBg,
                           valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.brandBlue),
                         ),
                       ),
@@ -422,8 +427,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                         children: [
                           Text(
                             '${_downloadPercent.toInt()}%',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: textCol,
                               fontSize: 26,
                               fontWeight: FontWeight.bold,
                               letterSpacing: 0.5,
@@ -449,7 +454,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                   _statusText,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
+                    color: textCol,
                     fontSize: 13,
                   ),
                 ),
@@ -458,7 +463,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                   'Vui lòng giữ ứng dụng mở cho đến khi xuất hiện thông báo cài đặt của Android.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.4),
+                    color: subCol,
                     fontSize: 11,
                   ),
                 ),
@@ -469,15 +474,15 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.03),
+                    color: boxBg,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    border: Border.all(color: boxBorder),
                   ),
                   child: SingleChildScrollView(
                     child: Text(
                       widget.updateInfo.releaseNotes,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.85),
+                        color: textCol,
                         fontSize: 13,
                         height: 1.45,
                       ),
@@ -522,7 +527,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                         child: OutlinedButton(
                           onPressed: () => Navigator.of(context).pop(),
                           style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                            side: BorderSide(color: boxBorder),
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
@@ -531,7 +536,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                           child: Text(
                             'Để sau',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.7),
+                              color: subCol,
                               fontSize: 14,
                             ),
                           ),
@@ -564,15 +569,14 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                     ),
                   ],
                 ),
-                // Browser Fallback link if error occurs
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 10),
                   TextButton.icon(
                     onPressed: _openBrowserDownload,
-                    icon: const Icon(Icons.open_in_browser_rounded, size: 16, color: Color(0xFF00E5FF)),
+                    icon: const Icon(Icons.open_in_browser_rounded, size: 16, color: AppTheme.brandBlue),
                     label: const Text(
                       'Tải trực tiếp bằng trình duyệt',
-                      style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12.5),
+                      style: TextStyle(color: AppTheme.brandBlue, fontSize: 12.5),
                     ),
                   ),
                 ],
@@ -583,11 +587,11 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                       child: OutlinedButton(
                         onPressed: () => Navigator.of(context).pop(),
                         style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Colors.white24),
+                          side: BorderSide(color: boxBorder),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           padding: const EdgeInsets.symmetric(vertical: 13),
                         ),
-                        child: const Text('Đóng', style: TextStyle(color: Colors.white70)),
+                        child: Text('Đóng', style: TextStyle(color: subCol)),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -595,8 +599,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                       child: ElevatedButton(
                         onPressed: _openBrowserDownload,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF00E5FF),
-                          foregroundColor: Colors.black,
+                          backgroundColor: AppTheme.brandBlue,
+                          foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           padding: const EdgeInsets.symmetric(vertical: 13),
                         ),

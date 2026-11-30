@@ -927,13 +927,13 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
     );
   }
 
-  // Trang điều khiển chính: Khôi phục nền đặc trưng AUSTEC + lớp phủ tối nhẹ giữ độ tương phản
+  // Trang điều khiển chính: Khôi phục nền đặc trưng AUSTEC + lớp phủ đồng bộ Dark / Light Mode
   Widget _buildControlPageWithBackground(bool isDark) {
     return Stack(
       children: [
         Positioned.fill(
           child: Image.asset(
-            "assets/austec_banner_new.png",
+            isDark ? "assets/austec_banner_new.png" : "assets/austec_banner_light.png",
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) {
               return Container(color: AppTheme.dynamicBackground);
@@ -942,7 +942,9 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
         ),
         Positioned.fill(
           child: Container(
-            color: Colors.black.withValues(alpha: isDark ? 0.65 : 0.45),
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.65)
+                : Colors.white.withValues(alpha: 0.52),
           ),
         ),
         Column(

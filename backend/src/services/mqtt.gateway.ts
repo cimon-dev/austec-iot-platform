@@ -105,22 +105,47 @@ export class MqttGateway {
       }
     }
 
+    const stripOkSuffix = (val: string): string => {
+      let s = val.trim().toLowerCase();
+      if (s.endsWith('/ok')) s = s.slice(0, -3).trim();
+      else if (s.endsWith('_ok')) s = s.slice(0, -3).trim();
+      if (s.includes('/action/')) {
+        const afterAction = s.split('/action/').pop() || s;
+        return afterAction.trim();
+      }
+      if (s.includes('/')) {
+        const lastSeg = s.split('/').filter(Boolean).pop() || s;
+        return lastSeg.trim();
+      }
+      return s;
+    };
+
+    const normalizedPayloadCode = stripOkSuffix(cleanLower);
+
     const matchesExpected = (expectedActions?: string[]): boolean => {
       if (!expectedActions || expectedActions.length === 0) return true;
       for (const rawExp of expectedActions) {
         const exp = (rawExp || '').trim();
         if (!exp) continue;
         const expLower = exp.toLowerCase();
+        const normalizedExpCode = stripOkSuffix(expLower);
 
-        // 1. Khớp tuyệt đối chuỗi payload (ví dụ: "1", "2", "3", "11", "12", "13", "14")
-        if (cleanLower === expLower) return true;
+        // 1. Khớp tuyệt đối hoặc khớp chuẩn hậu tố /OK (ví dụ: "1", "1/OK", "usr/hw/action/1/OK", "6/OK", "13/OK")
+        if (
+          cleanLower === expLower ||
+          cleanLower === `${expLower}/ok` ||
+          (normalizedPayloadCode && normalizedPayloadCode === normalizedExpCode) ||
+          cleanLower.endsWith(`/action/${normalizedExpCode}/ok`)
+        ) {
+          return true;
+        }
 
-        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"} / {"ack":"1"})
+        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"} / {"ack":"1/OK"})
         if (parsedJson) {
-          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd]
+          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd, parsedJson.status]
             .filter((v) => v !== undefined && v !== null)
-            .map((v) => String(v).trim().toLowerCase());
-          if (candidates.includes(expLower)) return true;
+            .map((v) => stripOkSuffix(String(v)));
+          if (candidates.includes(normalizedExpCode) || candidates.includes(expLower)) return true;
         }
       }
       return false;
@@ -829,14 +854,21 @@ export class MqttGateway {
         const canonAction = this.protocolRegistry?.resolveCanonicalActionFromUplink(hwId, cleanPayload);
 
         if (isSocket) {
+          let normSocketCode = cleanPayload.trim();
+          if (normSocketCode.toUpperCase().endsWith('/OK')) {
+            normSocketCode = normSocketCode.slice(0, -3).trim();
+          }
+          if (normSocketCode.includes('/')) {
+            normSocketCode = normSocketCode.split('/').filter(Boolean).pop() || normSocketCode;
+          }
           // Xác định trạng thái Bật/Tắt theo canonicalAction động trong Protocol Registry (fallback chuẩn ocammoi 13/1)
           const isRelayOn =
             canonAction === 'TURN_ON' ||
-            (canonAction !== 'TURN_OFF' && canonAction !== 'STOP' && (cleanPayload === '13' || cleanPayload === '1'));
+            (canonAction !== 'TURN_OFF' && canonAction !== 'STOP' && (normSocketCode === '13' || normSocketCode === '1'));
           console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm phản hồi Rơ-le: Action = ${cleanPayload} (${canonAction || 'raw'}) -> ${isRelayOn ? 'BẬT (ON)' : 'TẮT (OFF)'}`);
           const socketState = {
             isOnline: true,
-            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: cleanPayload, ownerId: user },
+            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: normSocketCode, ownerId: user },
             lastHeartbeat: new Date().toISOString(),
           };
           await this.hotCache.setDeviceState(hwId, socketState);
@@ -855,8 +887,8 @@ export class MqttGateway {
           return;
         }
 
-        // Hỗ trợ cả plain text ("1","2","3","4","5") lẫn JSON từ firmware gốc WIFIRF_TT ({"cmd":1}, {"cmd":2}, {"cmd":3}...)
-        let actionVal = cleanPayload;
+        // Hỗ trợ cả plain text ("1","2","3","4","5","6"), hậu tố "/OK" ("1/OK", "{user}/{hwId}/action/1/OK") lẫn JSON ({"cmd":1})
+        let actionVal = cleanPayload.trim();
         if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
           try {
             const parsed = JSON.parse(cleanPayload);
@@ -867,18 +899,51 @@ export class MqttGateway {
             }
           } catch (_) { }
         }
+        if (actionVal.toUpperCase().endsWith('/OK')) {
+          actionVal = actionVal.slice(0, -3).trim();
+        }
+        if (actionVal.includes('/')) {
+          actionVal = actionVal.split('/').filter(Boolean).pop() || actionVal;
+        }
 
         console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi rơ-le/cảm biến: Action = ${actionVal} (${canonAction || 'raw'})`);
+        if (canonAction === 'REVERSE_DIRECTION' || actionVal === '6') {
+          try {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId]
+            );
+          } catch (_) { }
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, { isOnline: true, action: '6', lastHeartbeat: new Date().toISOString() });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
+        }
+
         let openState = 'MOVING';
-        if (actionVal === '4') openState = 'OPEN';        // Chạm công tắc trên CB_UP (Mở hoàn toàn)
-        if (actionVal === '5') openState = 'CLOSED';      // Chạm công tắc dưới CB_DOWN (Đóng hoàn toàn)
+        let limitPosPercent: number | undefined;
+        if (actionVal === '4') {
+          openState = 'OPEN';        // Chạm công tắc trên CB_UP (Mở hoàn toàn 100%)
+          limitPosPercent = 100;
+        }
+        if (actionVal === '5') {
+          openState = 'CLOSED';      // Chạm công tắc dưới CB_DOWN (Đóng hoàn toàn 0%)
+          limitPosPercent = 0;
+        }
         if (canonAction === 'OPEN' || actionVal === '1') openState = 'OPENING';     // Rơ-le mở đang kích hoạt
         if (canonAction === 'CLOSE' || actionVal === '2') openState = 'CLOSING';    // Rơ-le đóng đang kích hoạt
         if (canonAction === 'STOP' || actionVal === '3') openState = 'PAUSED';      // Đã dừng khẩn cấp
 
+        const doorProps: Record<string, any> = { open_state: openState, lastAction: actionVal, ownerId: user };
+        if (limitPosPercent !== undefined) {
+          doorProps.door_state = openState;
+          doorProps.position_percent = limitPosPercent;
+        }
+
         const doorStateObj = {
           isOnline: true,
-          currentProperties: { open_state: openState, lastAction: actionVal, ownerId: user },
+          currentProperties: doorProps,
           lastHeartbeat: new Date().toISOString(),
         };
         await this.hotCache.setDeviceState(hwId, doorStateObj);
@@ -897,14 +962,31 @@ export class MqttGateway {
         });
 
         try {
-          await this.postgresService.query(
-            `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
-            [hwId]
-          );
+          if (limitPosPercent !== undefined) {
+            await this.postgresService.query(
+              `UPDATE device_instances
+               SET is_online = true,
+                   last_heartbeat = NOW()::text,
+                   current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('door_state', $2::text, 'position_percent', $3::int)
+               WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId, openState, limitPosPercent]
+            );
+          } else {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId]
+            );
+          }
         } catch (_) { }
 
         if (this.onStateChangeCallback) {
-          this.onStateChangeCallback(hwId, { isOnline: true, open_state: openState, action: actionVal, lastHeartbeat: new Date().toISOString() });
+          this.onStateChangeCallback(hwId, {
+            isOnline: true,
+            open_state: openState,
+            ...(limitPosPercent !== undefined ? { door_state: openState, position_percent: limitPosPercent } : {}),
+            action: actionVal,
+            lastHeartbeat: new Date().toISOString(),
+          });
         }
         this.resolvePendingAck(hwId, cleanPayload);
       }

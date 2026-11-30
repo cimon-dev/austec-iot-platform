@@ -113,6 +113,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   Widget build(BuildContext context) {
     final isDark = AppTheme.isDarkMode;
     final bg = AppTheme.dynamicBackground;
+    final textCol = AppTheme.dynamicTextPrimary;
 
     return Scaffold(
       backgroundColor: bg,
@@ -121,7 +122,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: DeviceDetailAppBarTitle(
@@ -132,7 +133,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         actions: [
           if (_device.canViewHistory)
             IconButton(
-              icon: const Icon(Icons.history_rounded, color: Colors.white, size: 20),
+              icon: Icon(Icons.history_rounded, color: textCol, size: 20),
               tooltip: "Xem lịch sử",
               onPressed: () {
                 Navigator.of(context).push(
@@ -171,7 +172,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           ),
           if (_device.canConfig)
             IconButton(
-              icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 20),
+              icon: Icon(Icons.settings_outlined, color: textCol, size: 20),
               tooltip: "Cài đặt thiết bị",
               onPressed: () async {
                 final deleted = await Navigator.of(context).push(
@@ -189,10 +190,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Background đặc trưng AUSTEC
+            // Background đặc trưng AUSTEC (Đồng bộ Dark / Light Mode)
             Positioned.fill(
               child: Image.asset(
-                'assets/austec_banner_new.png',
+                isDark ? 'assets/austec_banner_new.png' : 'assets/austec_banner_light.png',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
                 errorBuilder: (_, __, ___) => Container(color: bg),
@@ -200,7 +201,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
             Positioned.fill(
               child: Container(
-                color: Colors.black.withValues(alpha: isDark ? 0.74 : 0.58),
+                color: isDark
+                    ? Colors.black.withValues(alpha: 0.74)
+                    : Colors.white.withValues(alpha: 0.56),
               ),
             ),
             SafeArea(
@@ -296,8 +299,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   isScheduleLimit
                       ? "Chủ nhà chỉ cho phép điều khiển trong khung giờ ${_device.accessStartTime} - ${_device.accessEndTime}."
                       : "Tài khoản của bạn là thành viên phụ và chưa được chủ nhà cấp quyền điều khiển thiết bị này.",
-                  style: const TextStyle(
-                    color: Colors.white70,
+                  style: TextStyle(
+                    color: AppTheme.dynamicTextSecondary,
                     fontSize: 11.5,
                     height: 1.3,
                   ),
@@ -392,20 +395,25 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 2. Chi Tiết Cửa Cuốn
   Widget _buildRollerDoorDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final cardBg = isDark ? const Color(0xFF141924) : Colors.white;
+    final cardBorder = isDark ? const Color(0xFF26324A) : AppTheme.lightBorder;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           "ĐIỀU KHIỂN HÀNH TRÌNH CỬA CUỐN",
-          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+          style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
         ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: cardBg,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+            border: Border.all(color: cardBorder, width: 1.2),
           ),
           child: Column(
             children: [
@@ -415,24 +423,24 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 children: [
                   Text(
                     "Trạng thái: ${_device.stateSummary}",
-                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   Text(
                     "${_device.positionPercent}%",
-                    style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold, fontFamily: "monospace"),
+                    style: TextStyle(color: textCol, fontSize: 24, fontWeight: FontWeight.bold, fontFamily: "monospace"),
                   ),
                 ],
               ),
               const SizedBox(height: 14),
 
-              // Thanh Slider trực quan Monochrome
+              // Thanh Slider trực quan
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: Colors.white,
-                  inactiveTrackColor: AppTheme.cardBorder,
-                  thumbColor: Colors.white,
+                  activeTrackColor: isDark ? Colors.white : AppTheme.brandBlue,
+                  inactiveTrackColor: cardBorder,
+                  thumbColor: isDark ? Colors.white : AppTheme.brandBlue,
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
-                  overlayColor: Colors.white.withValues(alpha: 0.1),
+                  overlayColor: AppTheme.brandBlue.withValues(alpha: 0.1),
                 ),
                 child: Slider(
                   value: _device.positionPercent.toDouble(),
@@ -477,7 +485,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
 
               const SizedBox(height: 18),
-              const Divider(color: AppTheme.cardBorder, height: 1),
+              Divider(color: cardBorder, height: 1),
               const SizedBox(height: 16),
 
               // Các nút vị trí nhanh
@@ -495,17 +503,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         ),
 
         const SizedBox(height: 20),
-        const Text(
+        Text(
           "CÀI ĐẶT AN TOÀN & TAY ĐIỀU KHIỂN RF",
-          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+          style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
         ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: cardBg,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+            border: Border.all(color: cardBorder, width: 1.2),
           ),
           child: Column(
             children: [
@@ -513,11 +521,11 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Column(
+                  Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text("Khóa An Toàn Trẻ Em", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                      Text("Vô hiệu hóa toàn bộ remote RF chống bấm nhầm", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                      Text("Khóa An Toàn Trẻ Em", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Text("Vô hiệu hóa toàn bộ remote RF chống bấm nhầm", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                     ],
                   ),
                   Switch(
@@ -528,7 +536,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   ),
                 ],
               ),
-              const Divider(color: AppTheme.cardBorder, height: 20),
+              Divider(color: cardBorder, height: 20),
 
               // Quản lý Remote RF
               Row(
@@ -539,7 +547,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     children: [
                       Text(
                         "Remote RF Đã Gán: ${_device.rfRemoteCount} tay cầm",
-                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                        style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       const Text("Thêm hoặc xóa tay cầm điều khiển", style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
                     ],
@@ -576,17 +584,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         ),
 
         const SizedBox(height: 20),
-        const Text(
+        Text(
           "Thông số hoạt động",
-          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+          style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: cardBg,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+            border: Border.all(color: cardBorder, width: 1.2),
           ),
           child: Column(
             children: [
@@ -603,6 +611,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 3. Chi Tiết Ổ Cắm Thông Minh & Chiếu Sáng (Mặt ổ cắm điện thực tế + Công tắc gạt cơ học ON/OFF)
   Widget _buildLightSwitchDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
     final isOn = _device.isRelayOn;
     // Trạng thái ON - Công tắc màu xanh lá. Trạng thái OFF - Công tắc màu đỏ.
     const onColor = Color(0xFF10B981); // ON: Xanh lá (Đang cấp điện)
@@ -612,7 +621,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF141924),
+        color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: switchColor.withValues(alpha: 0.45),
@@ -912,12 +921,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 4. Chi Tiết Camera (Tối Giản, Không Viền Mờ, Không Endpoint Kỹ Thuật Rối Mắt)
   Widget _buildCameraDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
+    final cardBg = isDark ? const Color(0xFF141924) : Colors.white;
+    final cardBorder = isDark ? const Color(0xFF26324A) : AppTheme.lightBorder;
+    final textCol = AppTheme.dynamicTextPrimary;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF141924),
+        color: cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+        border: Border.all(color: cardBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -930,7 +944,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF131722),
+                      color: isDark ? const Color(0xFF131722) : AppTheme.lightSurfaceRaised,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: AppTheme.amberWarning.withValues(alpha: 0.6),
@@ -966,8 +980,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                         Text(
                           _device.scheduleBlockedReason,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: textCol,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -989,7 +1003,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     width: double.infinity,
                     decoration: BoxDecoration(
                       color: Colors.black,
-                      border: Border.all(color: const Color(0xFF26324A)),
+                      border: Border.all(color: cardBorder),
                     ),
                     child: Stack(
                       children: [
@@ -1058,8 +1072,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white70,
-                    side: const BorderSide(color: Color(0xFF3F3F46)),
+                    foregroundColor: AppTheme.dynamicTextSecondary,
+                    side: BorderSide(color: cardBorder),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
@@ -1094,12 +1108,13 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 5. Chi Tiết Cảm Biến
   Widget _buildSensorDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF141924),
+        color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+        border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, width: 1.2),
       ),
       child: Column(
         children: [
@@ -1114,7 +1129,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           const SizedBox(height: 14),
           Text(
             "Mức pin trạm cảm biến: ${_device.batteryPercent}% • Tự động kích hoạt thông gió khi nồm ẩm",
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+            style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11),
           ),
         ],
       ),
@@ -1123,14 +1138,16 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 6. Chi Tiết Lưu Điện UPS & Pin Lưu Trữ BMS
   Widget _buildUpsDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = AppTheme.dynamicTextPrimary;
     final bool isBms = _device.hardwareId.toUpperCase().contains('BMS') || _device.modelCode.contains('BMS');
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF141924),
+        color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+        border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1157,9 +1174,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
+            Text(
               "Cấu hình nhanh hệ pin",
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w500),
+              style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12, fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 8),
             Row(
@@ -1180,8 +1197,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   child: OutlinedButton(
                     onPressed: () => _triggerAction("SET_LIION"),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.amberAccent,
-                      side: const BorderSide(color: Colors.amberAccent),
+                      foregroundColor: AppTheme.amberWarning,
+                      side: const BorderSide(color: AppTheme.amberWarning),
                       padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
                     child: const Text("Li-ion (4.20V)", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
@@ -1209,8 +1226,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text("Xả Pin Bảo Dưỡng Tự Động", style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                    Text(_device.isDischarging ? "Đang chạy chu trình xả ắc quy" : "Đang duy trì điện lưới 220V", style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+                    Text("Xả Pin Bảo Dưỡng Tự Động", style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
+                    Text(_device.isDischarging ? "Đang chạy chu trình xả ắc quy" : "Đang duy trì điện lưới 220V", style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
                   ],
                 ),
                 Switch(
@@ -1232,12 +1249,13 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
   // 7. Chi Tiết Khóa Masaru
   Widget _buildLockDetailedControls() {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF141924),
+        color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF26324A), width: 1.2),
+        border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, width: 1.2),
       ),
       child: Column(
         children: [
@@ -1248,16 +1266,16 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               height: 84,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: const Color(0xFF27272A),
-                border: Border.all(color: const Color(0xFF3F3F46), width: 2),
+                color: isDark ? const Color(0xFF27272A) : AppTheme.lightSurfaceRaised,
+                border: Border.all(color: isDark ? const Color(0xFF3F3F46) : AppTheme.lightBorder, width: 2),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.25),
+                    color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.08),
                     blurRadius: 8,
                   ),
                 ],
               ),
-              child: Icon(_device.isLocked ? Icons.lock_rounded : Icons.lock_open_rounded, color: Colors.white, size: 38),
+              child: Icon(_device.isLocked ? Icons.lock_rounded : Icons.lock_open_rounded, color: AppTheme.dynamicTextPrimary, size: 38),
             ),
           ),
           const SizedBox(height: 12),
@@ -1271,27 +1289,30 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Text("Nhật ký: ${_device.lastUnlockUser}", style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+          Text("Nhật ký: ${_device.lastUnlockUser}", style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
         ],
       ),
     );
   }
 
   Widget _buildQuickPresetButton(String label, int targetPos) {
+    final isDark = AppTheme.isDarkMode;
     final isCurrent = _device.positionPercent == targetPos;
     return GestureDetector(
       onTap: () => _triggerAction("SET_POSITION", {"position": targetPos}),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: isCurrent ? Colors.white : const Color(0xFF1E2024),
+          color: isCurrent
+              ? AppTheme.brandBlue
+              : (isDark ? const Color(0xFF1E2024) : AppTheme.lightSurfaceRaised),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: isCurrent ? Colors.white : AppTheme.cardBorder),
+          border: Border.all(color: isCurrent ? AppTheme.brandBlue : AppTheme.dynamicCardBorder),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isCurrent ? Colors.black : AppTheme.textSecondary,
+            color: isCurrent ? Colors.white : AppTheme.dynamicTextSecondary,
             fontSize: 11,
             fontWeight: FontWeight.bold,
           ),
@@ -1342,14 +1363,14 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         children: [
           Row(
             children: [
-              Icon(icon, color: Colors.white70, size: 16),
+              Icon(icon, color: AppTheme.dynamicTextSecondary, size: 16),
               const SizedBox(width: 8),
-              Text(title, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+              Text(title, style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
             ],
           ),
           Text(
             val,
-            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: "monospace"),
+            style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: "monospace"),
           ),
         ],
       ),
@@ -1361,8 +1382,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
       children: [
         Icon(icon, color: color, size: 26),
         const SizedBox(height: 6),
-        Text(val, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-        Text(title, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
+        Text(val, style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+        Text(title, style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 10)),
       ],
     );
   }

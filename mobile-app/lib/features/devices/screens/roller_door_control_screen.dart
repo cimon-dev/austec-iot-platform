@@ -45,17 +45,17 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
   @override
   void initState() {
     super.initState();
-    _device = widget.device;
-    _currentPercent = _device.positionPercent.toDouble();
+    _device = _gateway.findByHardwareId(widget.device.hardwareId) ?? widget.device;
+    _currentPercent = _device.exactPositionPercent;
     _isOpening = _device.isMoving && _device.movingDirection == 'up';
     _isClosing = _device.isMoving && _device.movingDirection == 'down';
     _isStopped = !_device.isMoving;
 
     _deviceUpdateSub = _gateway.onDeviceUpdated.listen((updatedDev) {
-      if (updatedDev.hardwareId == _device.hardwareId && mounted) {
+      if (updatedDev.hardwareId.toLowerCase() == _device.hardwareId.toLowerCase() && mounted) {
         setState(() {
           _device = updatedDev;
-          _currentPercent = updatedDev.positionPercent.toDouble();
+          _currentPercent = updatedDev.exactPositionPercent;
           _isOpening = updatedDev.isMoving && updatedDev.movingDirection == 'up';
           _isClosing = updatedDev.isMoving && updatedDev.movingDirection == 'down';
           _isStopped = !updatedDev.isMoving;
@@ -110,6 +110,11 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
+    // Nếu cửa đang chạy chiều ngược lại (Đóng), chốt ngay % hiện tại trước khi gửi lệnh Mở
+    if (_isClosing) {
+      _currentPercent = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
+    }
+
     setState(() {
       _isOpening = true;
       _isClosing = false;
@@ -154,6 +159,11 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
+    // Nếu cửa đang chạy chiều ngược lại (Mở), chốt ngay % hiện tại trước khi gửi lệnh Đóng
+    if (_isOpening) {
+      _currentPercent = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
+    }
+
     setState(() {
       _isClosing = true;
       _isOpening = false;
@@ -193,11 +203,13 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
+    final frozenPos = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
     setState(() {
       _isOpening = false;
       _isClosing = false;
       _isStopped = true;
-      _device.positionPercent = _currentPercent.round();
+      _currentPercent = frozenPos;
+      _device.exactPositionPercent = frozenPos;
     });
 
     final res = await _gateway.sendCommand(hardwareId: _device.hardwareId, action: "STOP_DOOR");
@@ -297,7 +309,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: DeviceDetailAppBarTitle(
@@ -309,7 +321,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           // Icon Xem lịch sử đặt bên trái Icon CSKH
           if (_device.canViewHistory)
             IconButton(
-              icon: const Icon(Icons.history_rounded, color: Colors.white, size: 22),
+              icon: Icon(Icons.history_rounded, color: textCol, size: 22),
               tooltip: "Lịch sử điều khiển",
               onPressed: () {
                 Navigator.of(context).push(
@@ -350,7 +362,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           // Icon Cài đặt tham số
           if (_device.canConfig)
             IconButton(
-              icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 22),
+              icon: Icon(Icons.settings_outlined, color: textCol, size: 22),
               tooltip: "Cài đặt thiết bị",
               onPressed: () async {
                 final deleted = await Navigator.of(context).push(
@@ -368,10 +380,10 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Background đặc trưng AUSTEC
+            // Background đặc trưng AUSTEC (Đồng bộ Dark / Light Mode)
             Positioned.fill(
               child: Image.asset(
-                'assets/austec_banner_new.png',
+                isDark ? 'assets/austec_banner_new.png' : 'assets/austec_banner_light.png',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
                 errorBuilder: (_, __, ___) => Container(color: bgCol),
@@ -379,7 +391,9 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             ),
             Positioned.fill(
               child: Container(
-                color: Colors.black.withValues(alpha: isDark ? 0.74 : 0.58),
+                color: isDark
+                    ? Colors.black.withValues(alpha: 0.74)
+                    : Colors.white.withValues(alpha: 0.56),
               ),
             ),
             SafeArea(
@@ -770,7 +784,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         posDesc,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white70, fontSize: 10),
+                        style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 10),
                       ),
                     ],
                   ),
@@ -804,12 +818,12 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      color: (isLocked ? lockColor : Colors.white24).withValues(alpha: 0.16),
+                      color: (isLocked ? lockColor : (isDark ? Colors.white24 : Colors.black12)).withValues(alpha: 0.16),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                      color: isLocked ? lockColor : Colors.white70,
+                      color: isLocked ? lockColor : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
                       size: 20,
                     ),
                   ),
@@ -834,7 +848,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         ),
                         Text(
                           isLocked ? "Bấm mở khóa" : "Bấm để khóa",
-                          style: const TextStyle(color: Colors.white60, fontSize: 10),
+                          style: TextStyle(color: isDark ? Colors.white60 : AppTheme.lightTextSecondary, fontSize: 10),
                         ),
                       ],
                     ),

@@ -28,6 +28,11 @@ class PairingProgressDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+    final innerBoxBg = isDark ? Colors.black.withValues(alpha: 0.45) : AppTheme.lightSurfaceRaised;
+    final innerBoxBorder = isDark ? Colors.white.withValues(alpha: 0.08) : AppTheme.lightBorder;
     final isCompleted = pairingResult != null && pairingResult!.success;
     final isError = pairingResult != null && !pairingResult!.success;
     final pctInt = (provisioningProgress * 100).toInt();
@@ -38,8 +43,10 @@ class PairingProgressDialog extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+          gradient: LinearGradient(
+            colors: isDark
+                ? const [Color(0xFF0F172A), Color(0xFF1E293B)]
+                : const [Colors.white, Color(0xFFF8FAFC)],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
           ),
@@ -59,7 +66,7 @@ class PairingProgressDialog extends StatelessWidget {
                       : isCompleted
                           ? AppTheme.emeraldSuccess
                           : AppTheme.cyanAccent)
-                  .withValues(alpha: 0.25),
+                  .withValues(alpha: isDark ? 0.25 : 0.14),
               blurRadius: 30,
               spreadRadius: 4,
             ),
@@ -102,20 +109,20 @@ class PairingProgressDialog extends StatelessWidget {
                     pairingResult!.isOnlineWifi
                         ? "Bo mạch đã kết nối Wi-Fi [$wifiSsid], đồng bộ MQTT trực tuyến và kích hoạt bảo hành."
                         : "Đã nạp thông số Wi-Fi sang bo mạch & kích hoạt bảo hành thành công (Sẵn sàng điều khiển qua BLE).",
-                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                    style: TextStyle(color: subCol, fontSize: 11),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.45),
+                      color: innerBoxBg,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                      border: Border.all(color: innerBoxBorder),
                     ),
                     child: Column(
                       children: [
-                        _buildInfoRow("Tên thiết bị:", pairingResult!.modelName, textColor: Colors.white, isBold: true),
+                        _buildInfoRow("Tên thiết bị:", pairingResult!.modelName, textColor: textCol, isBold: true),
                         const SizedBox(height: 8),
                         _buildInfoRow("Mã phần cứng (ID):", pairingResult!.hardwareId, textColor: AppTheme.cyanAccent, isMonospace: true),
                         const SizedBox(height: 8),
@@ -130,7 +137,7 @@ class PairingProgressDialog extends StatelessWidget {
                           isBold: true,
                         ),
                         const SizedBox(height: 8),
-                        _buildInfoRow("Chủ sở hữu:", pairingResult!.ownerName, textColor: Colors.white, isBold: true),
+                        _buildInfoRow("Chủ sở hữu:", pairingResult!.ownerName, textColor: textCol, isBold: true),
                         const SizedBox(height: 8),
                         _buildInfoRow("Hạn dịch vụ / BH:", "${pairingResult!.warrantyUntil} (24 tháng)", textColor: AppTheme.amberWarning, isBold: true),
                         const SizedBox(height: 8),
@@ -160,7 +167,7 @@ class PairingProgressDialog extends StatelessWidget {
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.emeraldSuccess,
-                            foregroundColor: Colors.black,
+                            foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
@@ -211,7 +218,7 @@ class PairingProgressDialog extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.45),
+                          color: innerBoxBg,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.3)),
                         ),
@@ -219,7 +226,7 @@ class PairingProgressDialog extends StatelessWidget {
                           pairingResult?.errorMessage.isNotEmpty == true
                               ? pairingResult!.errorMessage
                               : provisioningStep,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.4),
+                          style: TextStyle(color: textCol, fontSize: 12, height: 1.4),
                           textAlign: TextAlign.center,
                         ),
                       ),
@@ -255,78 +262,79 @@ class PairingProgressDialog extends StatelessWidget {
                               SizedBox(width: 8),
                               Text(
                                 "TIẾN TRÌNH GHÉP NỐI THỰC TẾ",
-                            style: TextStyle(
-                              color: AppTheme.cyanAccent,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.8,
-                            ),
+                                style: TextStyle(
+                                  color: AppTheme.cyanAccent,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                            ],
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.close_rounded, color: subCol, size: 20),
+                            onPressed: onCancel,
                           ),
                         ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                      const SizedBox(height: 22),
+                      SizedBox(
+                        width: 140,
+                        height: 140,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            SizedBox(
+                              width: 140,
+                              height: 140,
+                              child: CircularProgressIndicator(
+                                value: provisioningProgress,
+                                strokeWidth: 8,
+                                backgroundColor: isDark ? Colors.white10 : Colors.black12,
+                                valueColor: const AlwaysStoppedAnimation(AppTheme.cyanAccent),
+                              ),
+                            ),
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  "$pctInt%",
+                                  style: TextStyle(color: textCol, fontSize: 24, fontWeight: FontWeight.bold),
+                                ),
+                                const Text("Hoàn thành", style: TextStyle(color: AppTheme.textMuted, fontSize: 10)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        provisioningStep,
+                        style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.w600),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      TextButton(
                         onPressed: onCancel,
+                        child: const Text("Hủy tiến trình", style: TextStyle(color: AppTheme.roseDanger, fontSize: 11)),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 22),
-                  SizedBox(
-                    width: 140,
-                    height: 140,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        SizedBox(
-                          width: 140,
-                          height: 140,
-                          child: CircularProgressIndicator(
-                            value: provisioningProgress,
-                            strokeWidth: 8,
-                            backgroundColor: Colors.white10,
-                            valueColor: const AlwaysStoppedAnimation(AppTheme.cyanAccent),
-                          ),
-                        ),
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              "$pctInt%",
-                              style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-                            ),
-                            const Text("Hoàn thành", style: TextStyle(color: AppTheme.textMuted, fontSize: 10)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    provisioningStep,
-                    style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.w600),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 12),
-                  TextButton(
-                    onPressed: onCancel,
-                    child: const Text("Hủy tiến trình", style: TextStyle(color: AppTheme.roseDanger, fontSize: 11)),
-                  ),
-                ],
-              ),
       ),
     );
   }
 
   Widget _buildInfoRow(String label, String value, {Color? textColor, bool isBold = false, bool isMonospace = false}) {
+    final isDark = AppTheme.isDarkMode;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+        Text(label, style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 11)),
         Flexible(
           child: Text(
             value,
             style: TextStyle(
-              color: textColor ?? Colors.white,
+              color: textColor ?? AppTheme.dynamicTextPrimary,
               fontSize: 11,
               fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
               fontFamily: isMonospace ? 'monospace' : null,

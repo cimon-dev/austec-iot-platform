@@ -154,8 +154,20 @@ class DeviceItem {
   bool get isExpired => subscriptionStatus == 'EXPIRED';
 
   // Cửa cuốn (Roller Door)
-  int positionPercent; // 0 = Đóng kín, 100 = Mở hết
+  int _positionPercent; // 0 = Đóng kín, 100 = Mở hết
+  double _exactPositionPercent;
+  int get positionPercent => _positionPercent;
+  set positionPercent(int val) {
+    _positionPercent = val.clamp(0, 100);
+    _exactPositionPercent = _positionPercent.toDouble();
+  }
+  double get exactPositionPercent => _exactPositionPercent;
+  set exactPositionPercent(double val) {
+    _exactPositionPercent = val.clamp(0.0, 100.0);
+    _positionPercent = _exactPositionPercent.round().clamp(0, 100);
+  }
   bool isChildLockActive;
+  bool isReverseDirection;
   bool isMoving;
   String movingDirection; // 'up', 'down', 'stop'
   int openTimeoutSeconds; // Cài đặt timeout mở (giây) - default 23s
@@ -231,8 +243,9 @@ class DeviceItem {
     this.installationAddress = '',
     this.locationLat = 21.028511,
     this.locationLng = 105.854167,
-    this.positionPercent = 0,
+    int positionPercent = 0,
     this.isChildLockActive = false,
+    this.isReverseDirection = false,
     this.isMoving = false,
     this.movingDirection = 'stop',
     this.openTimeoutSeconds = 23,
@@ -264,7 +277,9 @@ class DeviceItem {
     this.isLocked = true,
     this.lastUnlockUser = "Vân tay chủ nhà",
     List<AuditLog>? auditLogs,
-  })  : currentProperties = currentProperties ?? {},
+  })  : _positionPercent = positionPercent.clamp(0, 100),
+        _exactPositionPercent = positionPercent.clamp(0, 100).toDouble(),
+        currentProperties = currentProperties ?? {},
         assignedProperties = assignedProperties ?? [],
         accessDays = accessDays ?? [true, true, true, true, true, false, false],
         subChannels = subChannels ?? [true, false, true, true],
@@ -341,6 +356,7 @@ class DeviceItem {
         ...currentProperties,
         'position_percent': positionPercent,
         'is_child_lock': isChildLockActive,
+        'is_reverse_direction': isReverseDirection,
         'is_locked': isLocked,
         'is_relay_on': isRelayOn,
         'open_timeout': openTimeoutSeconds,

@@ -218,6 +218,42 @@ class IoTGatewayClient {
       }
     });
 
+    if (device.category == DeviceCategory.rollerDoor) {
+      final act = (state['action'] ?? '').toString().trim();
+      final openSt = (state['open_state'] ?? state['door_state'] ?? '').toString().toUpperCase();
+      if (state['position_percent'] is num) {
+        _doorMotionTimers[device.hardwareId]?.cancel();
+        _doorMotionTimers.remove(device.hardwareId);
+        device.isMoving = false;
+        device.movingDirection = 'stop';
+        device.positionPercent = (state['position_percent'] as num).toInt().clamp(0, 100);
+        changed = true;
+      } else if (act == '4' || openSt == 'OPEN') {
+        _doorMotionTimers[device.hardwareId]?.cancel();
+        _doorMotionTimers.remove(device.hardwareId);
+        device.isMoving = false;
+        device.movingDirection = 'stop';
+        device.positionPercent = 100;
+        changed = true;
+      } else if (act == '5' || openSt == 'CLOSED') {
+        _doorMotionTimers[device.hardwareId]?.cancel();
+        _doorMotionTimers.remove(device.hardwareId);
+        device.isMoving = false;
+        device.movingDirection = 'stop';
+        device.positionPercent = 0;
+        changed = true;
+      } else if ((act == '1' || openSt == 'OPENING') && (!device.isMoving || device.movingDirection != 'up')) {
+        startDoorMotion(hardwareId: device.hardwareId, direction: "OPEN");
+        return;
+      } else if ((act == '2' || openSt == 'CLOSING') && (!device.isMoving || device.movingDirection != 'down')) {
+        startDoorMotion(hardwareId: device.hardwareId, direction: "CLOSE");
+        return;
+      } else if ((act == '3' || openSt == 'PAUSED' || openSt == 'STOPPED') && device.isMoving) {
+        startDoorMotion(hardwareId: device.hardwareId, direction: "STOP");
+        return;
+      }
+    }
+
     if (changed) {
       _deviceUpdateStream.add(device);
     }
@@ -229,82 +265,99 @@ class IoTGatewayClient {
     _deviceUpdateStream.add(device);
   }
 
-  /// Khởi chạy tiến trình di chuyển cửa cuốn chạy ngầm đồng bộ thời gian thực
-  void startDoorMotion({required String hardwareId, required String direction}) {
+  /// Tạm dừng ngay lập tức timer cửa cuốn tại đúng % hiện tại (trước khi gửi lệnh Dừng hoặc đảo chiều Mở <-> Đóng)
+  double freezeDoorMotionAtCurrentPosition(String hardwareId) {
+    _doorMotionTimers[hardwareId]?.cancel();
+    _doorMotionTimers.remove(hardwareId);
     final device = findByHardwareId(hardwareId);
-    if (device == null) return;
+    if (device == null) return 0.0;
+    device.isMoving = false;
+    device.movingDirection = 'stop';
+    _deviceUpdateStream.add(device);
+    return device.exactPositionPercent;
+  }
+
+  void _persistDoorPositionState(DeviceItem device) {
+    final pos = device.positionPercent.clamp(0, 100);
+    final doorState = pos >= 100 ? 'OPEN' : (pos <= 0 ? 'CLOSED' : 'STOPPED');
+    device.currentProperties['position_percent'] = pos;
+    device.currentProperties['door_state'] = doorState;
+    unawaited(saveDevicesToLocalCache());
+    unawaited(updateDeviceProperties(device.hardwareId, {
+      'position_percent': pos,
+      'door_state': doorState,
+    }));
+  }
+
+  /// Khởi chạy tiến trình di chuyển cửa cuốn chạy ngầm đồng bộ thời gian thực theo vận tốc vật lý chuẩn
+  void startDoorMotion({
+    required String hardwareId,
+    required String direction,
+    double? targetPercent,
+  }) {
+    final initialDevice = findByHardwareId(hardwareId);
+    if (initialDevice == null) return;
 
     _doorMotionTimers[hardwareId]?.cancel();
     _doorMotionTimers.remove(hardwareId);
 
     if (direction == "STOP") {
-      device.isMoving = false;
-      device.movingDirection = 'stop';
-      _deviceUpdateStream.add(device);
+      initialDevice.isMoving = false;
+      initialDevice.movingDirection = 'stop';
+      _persistDoorPositionState(initialDevice);
+      _deviceUpdateStream.add(initialDevice);
       return;
     }
 
-    if (direction == "OPEN") {
-      if (device.positionPercent >= 100) {
-        device.isMoving = false;
-        device.movingDirection = 'stop';
-        _deviceUpdateStream.add(device);
-        return;
-      }
-      device.isMoving = true;
-      device.movingDirection = 'up';
-      _deviceUpdateStream.add(device);
+    final double startPos = initialDevice.exactPositionPercent.clamp(0.0, 100.0);
+    final double goalPos = direction == "OPEN"
+        ? (targetPercent ?? 100.0).clamp(0.0, 100.0)
+        : (targetPercent ?? 0.0).clamp(0.0, 100.0);
 
-      const tickMs = 80;
-      final int timeoutSec = (device.openTimeoutSeconds > 0 ? device.openTimeoutSeconds : 20).clamp(6, 60);
-      final totalTicks = (timeoutSec * 1000 / tickMs).clamp(40, 250);
-      final double step = (100.0 - device.positionPercent) / totalTicks;
-      double currentPos = device.positionPercent.toDouble();
-
-      _doorMotionTimers[hardwareId] = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
-        currentPos += step;
-        if (currentPos >= 100.0) {
-          device.positionPercent = 100;
-          device.isMoving = false;
-          device.movingDirection = 'stop';
-          timer.cancel();
-          _doorMotionTimers.remove(hardwareId);
-        } else {
-          device.positionPercent = currentPos.round();
-        }
-        _deviceUpdateStream.add(device);
-      });
-    } else if (direction == "CLOSE") {
-      if (device.positionPercent <= 0) {
-        device.isMoving = false;
-        device.movingDirection = 'stop';
-        _deviceUpdateStream.add(device);
-        return;
-      }
-      device.isMoving = true;
-      device.movingDirection = 'down';
-      _deviceUpdateStream.add(device);
-
-      const tickMs = 80;
-      final int timeoutSec = (device.closeTimeoutSeconds > 0 ? device.closeTimeoutSeconds : 20).clamp(6, 60);
-      final totalTicks = (timeoutSec * 1000 / tickMs).clamp(40, 250);
-      final double step = (device.positionPercent > 0 ? device.positionPercent : 100) / totalTicks;
-      double currentPos = device.positionPercent.toDouble();
-
-      _doorMotionTimers[hardwareId] = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
-        currentPos -= step;
-        if (currentPos <= 0.0) {
-          device.positionPercent = 0;
-          device.isMoving = false;
-          device.movingDirection = 'stop';
-          timer.cancel();
-          _doorMotionTimers.remove(hardwareId);
-        } else {
-          device.positionPercent = currentPos.round();
-        }
-        _deviceUpdateStream.add(device);
-      });
+    if ((direction == "OPEN" && startPos >= goalPos) ||
+        (direction == "CLOSE" && startPos <= goalPos)) {
+      initialDevice.exactPositionPercent = goalPos;
+      initialDevice.isMoving = false;
+      initialDevice.movingDirection = 'stop';
+      _persistDoorPositionState(initialDevice);
+      _deviceUpdateStream.add(initialDevice);
+      return;
     }
+
+    final bool isUp = goalPos > startPos;
+    initialDevice.isMoving = true;
+    initialDevice.movingDirection = isUp ? 'up' : 'down';
+    _deviceUpdateStream.add(initialDevice);
+
+    final int fullTimeoutSec = isUp
+        ? (initialDevice.openTimeoutSeconds > 0 ? initialDevice.openTimeoutSeconds : 23).clamp(5, 120)
+        : (initialDevice.closeTimeoutSeconds > 0 ? initialDevice.closeTimeoutSeconds : 20).clamp(5, 120);
+
+    // Vận tốc vật lý thực tế: đi 100% hành trình hết fullTimeoutSec giây -> quãng đường lẻ sẽ tỷ lệ thuận chính xác
+    final double speedPercentPerMs = 100.0 / (fullTimeoutSec * 1000.0);
+    final int startTimeMs = DateTime.now().millisecondsSinceEpoch;
+    const int tickMs = 40; // 25 FPS mượt mà
+
+    _doorMotionTimers[hardwareId] = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
+      final liveDev = findByHardwareId(hardwareId) ?? initialDevice;
+      final int elapsedMs = DateTime.now().millisecondsSinceEpoch - startTimeMs;
+      final double delta = elapsedMs * speedPercentPerMs;
+      final double nextPos = isUp ? (startPos + delta) : (startPos - delta);
+
+      if ((isUp && nextPos >= goalPos) || (!isUp && nextPos <= goalPos)) {
+        liveDev.exactPositionPercent = goalPos;
+        liveDev.isMoving = false;
+        liveDev.movingDirection = 'stop';
+        timer.cancel();
+        _doorMotionTimers.remove(hardwareId);
+        _persistDoorPositionState(liveDev);
+      } else {
+        liveDev.exactPositionPercent = nextPos;
+        liveDev.isMoving = true;
+        liveDev.movingDirection = isUp ? 'up' : 'down';
+      }
+      _deviceUpdateStream.add(liveDev);
+    });
   }
 
   static final DeviceItem _mockSmartMetter = _createMockSmartMetter();
@@ -721,9 +774,27 @@ class IoTGatewayClient {
         if (data['success'] == true && data['devices'] is List) {
           final List list = data['devices'];
           if (list.isNotEmpty) {
+            final Map<String, DeviceItem> prevMap = {
+              for (final existing in _devices) existing.hardwareId.toLowerCase(): existing,
+            };
             _devices.clear();
             for (var d in list) {
-              _devices.add(_parseDeviceFromJson(d));
+              final parsed = _parseDeviceFromJson(d);
+              final prev = prevMap[parsed.hardwareId.toLowerCase()];
+              if (prev != null && parsed.category == DeviceCategory.rollerDoor) {
+                final bool hasActiveTimer = _doorMotionTimers.containsKey(parsed.hardwareId) || prev.isMoving;
+                final rawProps = d is Map && d['currentProperties'] is Map ? d['currentProperties'] as Map : const {};
+                final bool serverHasExplicitPos = rawProps['position_percent'] is num;
+                if (hasActiveTimer) {
+                  // Tuyệt đối không để gói đồng bộ 20s cắt ngang hoạt ảnh cửa cuốn đang chạy
+                  parsed.exactPositionPercent = prev.exactPositionPercent;
+                  parsed.isMoving = prev.isMoving;
+                  parsed.movingDirection = prev.movingDirection;
+                } else if (!serverHasExplicitPos) {
+                  parsed.exactPositionPercent = prev.exactPositionPercent;
+                }
+              }
+              _devices.add(parsed);
             }
             // Lưu đồng bộ ngay vào Local Cache
             await saveDevicesToLocalCache();
@@ -873,10 +944,10 @@ class IoTGatewayClient {
       }
     }
 
-    final doorState = (props['door_state'] ?? 'CLOSED').toString();
+    final doorState = (props['door_state'] ?? props['open_state'] ?? 'CLOSED').toString().toUpperCase();
     final int pos = props['position_percent'] is num
-        ? (props['position_percent'] as num).toInt()
-        : (doorState == 'CLOSED' ? 0 : doorState == 'OPEN' ? 100 : 50);
+        ? (props['position_percent'] as num).toInt().clamp(0, 100)
+        : ((doorState == 'CLOSED' || doorState == 'CLOSE') ? 0 : (doorState == 'OPEN' ? 100 : 50));
 
     final int openTimeout = (props['open_timeout'] ?? props['openTimeoutSeconds'] ?? 23) is num
         ? (props['open_timeout'] ?? props['openTimeoutSeconds'] ?? 23).toInt()
@@ -948,6 +1019,7 @@ class IoTGatewayClient {
       motorCurrentA: (props['motor_current'] as num?)?.toDouble() ?? 2.4,
       acVoltage: (props['ac_voltage'] as num?)?.toDouble() ?? 220.0,
       isChildLockActive: props['is_child_lock'] == true,
+      isReverseDirection: props['is_reverse_direction'] == true,
       isLocked: props['is_locked'] == true,
       isRelayOn: isRelayOn,
       openTimeoutSeconds: openTimeout,
@@ -1094,11 +1166,13 @@ class IoTGatewayClient {
                 ? "2"
                 : (action == "STOP_DOOR" || action == "STOP" || action == "3")
                     ? "3"
-                    : (action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11")
-                        ? "11"
-                        : (action == "RF_CLEAR" || action == "RF_CLEAR_ALL" || action == "12")
-                            ? "12"
-                            : null;
+                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6")
+                        ? "6"
+                        : (action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11")
+                            ? "11"
+                            : (action == "RF_CLEAR" || action == "RF_CLEAR_ALL" || action == "12")
+                                ? "12"
+                                : null;
         if (bleAction != null) {
           return BleDeviceControlService().sendDoorAction(
             hardwareId: hardwareId,
@@ -1133,9 +1207,17 @@ class IoTGatewayClient {
                 ? "CLOSE"
                 : action == "STOP_DOOR"
                     ? "STOP"
-                    : action == "TOGGLE_RELAY"
-                        ? resolvedSocketAction
-                        : action;
+                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6")
+                        ? "REVERSE_DIRECTION"
+                        : action == "TOGGLE_RELAY"
+                            ? resolvedSocketAction
+                            : action;
+
+        final Map<String, dynamic> enrichedParams = {
+          ...(parameters ?? {}),
+          if ((beAction == "STOP" || beAction == "OPEN" || beAction == "CLOSE") && device != null)
+            'position_percent': device.positionPercent,
+        };
 
         final httpTimeoutMs = DeviceProvisioningCatalog.resolveHttpTimeoutMs(hardwareId, beAction);
         final userToken = AuthService().token ?? '';
@@ -1149,7 +1231,7 @@ class IoTGatewayClient {
             'hardwareId': hardwareId,
             'command': beAction,
             'action': beAction,
-            'parameters': parameters ?? {},
+            'parameters': enrichedParams,
           }),
         ).timeout(Duration(milliseconds: httpTimeoutMs));
 
@@ -1313,9 +1395,35 @@ class IoTGatewayClient {
           cryptoSignature: cryptoSig,
         );
       } else if (action == "SET_POSITION") {
-        final target = parameters?["position"] as int? ?? 50;
-        device.positionPercent = target;
+        final target = (parameters?["position"] as num?)?.toInt().clamp(0, 100) ?? 50;
+        if (target > device.positionPercent) {
+          startDoorMotion(hardwareId: hardwareId, direction: "OPEN", targetPercent: target.toDouble());
+        } else if (target < device.positionPercent) {
+          startDoorMotion(hardwareId: hardwareId, direction: "CLOSE", targetPercent: target.toDouble());
+        } else {
+          device.positionPercent = target;
+          _persistDoorPositionState(device);
+          _deviceUpdateStream.add(device);
+        }
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đang di chuyển cửa cuốn tới vị trí $target%...",
+          cryptoSignature: cryptoSig,
+        );
+      } else if (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6") {
+        device.isReverseDirection = !device.isReverseDirection;
+        device.currentProperties['is_reverse_direction'] = device.isReverseDirection;
+        unawaited(saveDevicesToLocalCache());
         _deviceUpdateStream.add(device);
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: device.isReverseDirection
+              ? "Đã bật đảo chiều đóng/mở động cơ cửa cuốn (Mã 6)!"
+              : "Đã trả lại chiều đóng/mở mặc định (Mã 6)!",
+          cryptoSignature: cryptoSig,
+        );
       } else if (action == "TOGGLE_CHILD_LOCK") {
         device.isChildLockActive = !device.isChildLockActive;
         if (device.isChildLockActive) {

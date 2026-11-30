@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/models/device_model.dart';
@@ -21,6 +22,8 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
   late int _openTimeout;
   late int _closeTimeout;
+  late bool _isReverseDirection;
+  bool _isReversingMotor = false;
   late bool _isAutoSchedule;
   late bool _isAccessLimit;
   late String _accessStartTime;
@@ -56,6 +59,8 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     _nameController = TextEditingController(text: widget.device.name);
     _openTimeout = widget.device.openTimeoutSeconds;
     _closeTimeout = widget.device.closeTimeoutSeconds;
+    _isReverseDirection = widget.device.isReverseDirection ||
+        widget.device.currentProperties['is_reverse_direction'] == true;
     _isAutoSchedule = widget.device.isAutoScheduleActive;
     _isAccessLimit = widget.device.isAccessLimitActive;
     _accessStartTime = widget.device.accessStartTime;
@@ -98,6 +103,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     widget.device.name = newName;
     widget.device.openTimeoutSeconds = _openTimeout;
     widget.device.closeTimeoutSeconds = _closeTimeout;
+    widget.device.isReverseDirection = _isReverseDirection;
     widget.device.isAutoScheduleActive = _isAutoSchedule;
     widget.device.isAccessLimitActive = _isAccessLimit;
     widget.device.accessStartTime = _accessStartTime;
@@ -105,9 +111,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     widget.device.accessDays = _accessDays;
 
     widget.device.currentProperties['schedules'] = _schedules;
+    widget.device.currentProperties['is_reverse_direction'] = _isReverseDirection;
     final Map<String, dynamic> propsToSave = {
       'open_timeout': _openTimeout,
       'close_timeout': _closeTimeout,
+      'is_reverse_direction': _isReverseDirection,
       'is_auto_schedule': _isAutoSchedule,
       'access_limit': _isAccessLimit,
       'access_start': _accessStartTime,
@@ -200,6 +208,41 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     );
   }
 
+  Future<void> _handleToggleReverseDirection(bool nextVal) async {
+    if (_isReversingMotor) return;
+    setState(() => _isReversingMotor = true);
+
+    final res = await _gateway.sendCommand(
+      hardwareId: widget.device.hardwareId,
+      action: "REVERSE_DIRECTION",
+    );
+
+    if (!mounted) return;
+    setState(() => _isReversingMotor = false);
+
+    if (res.success) {
+      setState(() {
+        _isReverseDirection = nextVal;
+        widget.device.isReverseDirection = nextVal;
+        widget.device.currentProperties['is_reverse_direction'] = nextVal;
+      });
+      unawaited(_gateway.updateDeviceProperties(widget.device.hardwareId, {
+        'is_reverse_direction': nextVal,
+      }));
+      AppToast.showSuccess(
+        nextVal
+            ? "Đã bật đảo chiều đóng/mở cửa cuốn (Mã lệnh 6)!"
+            : "Đã chuyển về chiều đóng/mở cửa mặc định (Mã lệnh 6)!",
+      );
+    } else {
+      AppToast.showError(
+        res.message.isNotEmpty
+            ? res.message
+            : "Không thể gửi lệnh đảo chiều (Mã 6) tới bo mạch. Vui lòng kiểm tra kết nối.",
+      );
+    }
+  }
+
   Future<void> _pickTime({required bool isStart}) async {
     final currentStr = isStart ? _accessStartTime : _accessEndTime;
     final parts = currentStr.split(":");
@@ -215,11 +258,17 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
         final isDark = AppTheme.isDarkMode;
         return Theme(
           data: ThemeData(
-            colorScheme: ColorScheme.dark(
-              primary: isDark ? Colors.white : Colors.black,
-              surface: AppTheme.surface,
-              onSurface: Colors.white,
-            ),
+            colorScheme: isDark
+                ? const ColorScheme.dark(
+                    primary: AppTheme.brandBlue,
+                    surface: AppTheme.darkSurface,
+                    onSurface: Colors.white,
+                  )
+                : const ColorScheme.light(
+                    primary: AppTheme.brandBlue,
+                    surface: Colors.white,
+                    onSurface: AppTheme.lightTextPrimary,
+                  ),
           ),
           child: child!,
         );
@@ -704,14 +753,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.4)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.lock_clock_rounded, color: AppTheme.amberWarning, size: 20),
-                    SizedBox(width: 10),
+                    const Icon(Icons.lock_clock_rounded, color: AppTheme.amberWarning, size: 20),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         "Bạn đang xem ở chế độ thành viên (Chỉ đọc). Chỉ chủ sở hữu hoặc tài khoản được cấp quyền cấu hình mới có thể thay đổi tham số.",
-                        style: TextStyle(color: Colors.white, fontSize: 11.5, height: 1.3),
+                        style: TextStyle(color: textCol, fontSize: 11.5, height: 1.3),
                       ),
                     ),
                   ],
@@ -762,15 +811,78 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             ),
             const SizedBox(height: 20),
 
-            // CARD 2: CÀI ĐẶT THỜI GIAN TIMEOUT (CHỈ DÀNH CHO CỬA CUỐN)
+            // CARD 2: CÀI ĐẶT THỜI GIAN TIMEOUT & ĐẢO CHIỀU ĐỘNG CƠ (DÀNH CHO CẢ 2 LOẠI CỬA CUỐN)
             if (isRollerDoor) ...[
-              _buildSectionHeader("HIỆU CHUẨN THỜI GIAN HÀNH TRÌNH"),
+              _buildSectionHeader("CHIỀU ĐỘNG CƠ & HIỆU CHUẨN HÀNH TRÌNH"),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: _cardBox(isDark),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Mục Toggle Đảo chiều đóng/mở cửa (Mã lệnh 6) cho cả Cửa cuốn trung tâm & Cửa cuốn âm tường
+                    Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: AppTheme.brandBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.swap_vert_circle_outlined,
+                            color: AppTheme.brandBlue,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Đảo chiều đóng/mở cửa (Lên ↔ Xuống)",
+                                style: TextStyle(
+                                  color: textCol,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                "Bật khi lắp ngược chiều động cơ (bấm Mở nhưng cửa đi xuống hoặc ngược lại • Mã 6)",
+                                style: TextStyle(
+                                  color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                                  fontSize: 11,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _isReversingMotor
+                            ? const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: AppTheme.brandBlue,
+                                ),
+                              )
+                            : Switch(
+                                value: _isReverseDirection,
+                                activeThumbColor: Colors.white,
+                                activeTrackColor: AppTheme.brandBlue,
+                                onChanged: _handleToggleReverseDirection,
+                              ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
+                    const SizedBox(height: 16),
+
                     // Timeout Mở
                     _buildTimeoutStepper(
                       title: "Thời gian MỞ CỬA (Giây)",

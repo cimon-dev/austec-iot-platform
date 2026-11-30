@@ -243,8 +243,8 @@ class DeviceDetailAppBarTitle extends StatelessWidget {
           name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: AppTheme.dynamicTextPrimary,
             fontSize: 15,
             fontWeight: FontWeight.w600,
             height: 1.2,

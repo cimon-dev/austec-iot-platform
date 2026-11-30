@@ -229,7 +229,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: DeviceDetailAppBarTitle(
@@ -254,7 +254,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
           // 2. Icon Xem Lịch sử sự cố
           if (_device.canViewHistory)
             IconButton(
-              icon: const Icon(Icons.history_rounded, color: Colors.white, size: 22),
+              icon: Icon(Icons.history_rounded, color: textCol, size: 22),
               tooltip: "Lịch sử sự cố",
               onPressed: () {
                 Navigator.of(context).push(
@@ -267,7 +267,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
           // 3. Icon Cài đặt tham số
           if (_device.canConfig)
             IconButton(
-              icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 20),
+              icon: Icon(Icons.settings_outlined, color: textCol, size: 20),
               tooltip: "Cài đặt tham số",
               onPressed: () async {
                 final deleted = await Navigator.of(context).push(
@@ -319,7 +319,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
           children: [
             Positioned.fill(
               child: Image.asset(
-                'assets/austec_banner_new.png',
+                isDark ? 'assets/austec_banner_new.png' : 'assets/austec_banner_light.png',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
                 errorBuilder: (_, __, ___) => Container(color: bgCol),
@@ -327,7 +327,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
             ),
             Positioned.fill(
               child: Container(
-                color: Colors.black.withValues(alpha: isDark ? 0.74 : 0.58),
+                color: isDark
+                    ? Colors.black.withValues(alpha: 0.74)
+                    : Colors.white.withValues(alpha: 0.56),
               ),
             ),
             SafeArea(
@@ -397,15 +399,24 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
 
   // Giao diện khi công tơ đang TẮT
   Widget _buildMeterOffState() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
     return Center(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
         decoration: BoxDecoration(
-          color: const Color(0xFF0F1523),
+          color: isDark ? const Color(0xFF0F1523) : Colors.white,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0xFF1E2D4A), width: 2),
-          boxShadow: const [
-            BoxShadow(color: Colors.black54, blurRadius: 20, offset: Offset(0, 8)),
+          border: Border.all(
+            color: isDark ? const Color(0xFF1E2D4A) : AppTheme.lightBorder,
+            width: 2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.54 : 0.08),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
           ],
         ),
         child: Column(
@@ -421,15 +432,15 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
               child: const Icon(Icons.power_off_rounded, color: Color(0xFFEF4444), size: 52),
             ),
             const SizedBox(height: 20),
-            const Text(
+            Text(
               "CÔNG TƠ ĐANG NGẮT NGUỒN",
-              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+              style: TextStyle(color: textCol, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 0.5),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               "Rơ-le công tơ đã ngắt toàn bộ phụ tải điện an toàn.",
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: TextStyle(color: isDark ? AppTheme.textMuted : AppTheme.lightTextSecondary, fontSize: 12),
             ),
             const SizedBox(height: 26),
             SizedBox(

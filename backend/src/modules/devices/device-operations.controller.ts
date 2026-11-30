@@ -1089,14 +1089,52 @@ export class DeviceOperationsController {
              WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
             [hardwareId]
           );
-        } else {
+        } else if (canonicalCmd === 'REVERSE_DIRECTION' || command === 'REVERSE_DIRECTION' || command === 'REVERSE_DOOR' || command === '6') {
           await this.client.query(
             `UPDATE device_instances 
-             SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{door_state}', to_jsonb($1::text)),
+             SET current_properties = jsonb_set(
+                   COALESCE(current_properties, '{}'::jsonb),
+                   '{is_reverse_direction}',
+                   to_jsonb(NOT COALESCE((current_properties->>'is_reverse_direction')::boolean, false))
+                 ),
                  last_heartbeat = NOW()
-             WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
-            [canonicalCmd || command, hardwareId]
+             WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+            [hardwareId]
           );
+        } else {
+          const rawCmdUpper = (canonicalCmd || command || '').toUpperCase();
+          const normalizedDoorState =
+            rawCmdUpper === 'CLOSE' || rawCmdUpper === 'CLOSE_DOOR' || rawCmdUpper === '2'
+              ? 'CLOSED'
+              : rawCmdUpper === 'OPEN' || rawCmdUpper === 'OPEN_DOOR' || rawCmdUpper === '1'
+              ? 'OPEN'
+              : rawCmdUpper === 'STOP' || rawCmdUpper === 'STOP_DOOR' || rawCmdUpper === '3'
+              ? 'STOPPED'
+              : rawCmdUpper;
+          const explicitPos =
+            typeof params?.position_percent === 'number'
+              ? Math.max(0, Math.min(100, Math.round(params.position_percent)))
+              : typeof params?.position === 'number'
+              ? Math.max(0, Math.min(100, Math.round(params.position)))
+              : null;
+
+          if (explicitPos !== null) {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('door_state', $1::text, 'position_percent', $2::int),
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
+              [normalizedDoorState, explicitPos, hardwareId]
+            );
+          } else {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{door_state}', to_jsonb($1::text)),
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+              [normalizedDoorState, hardwareId]
+            );
+          }
         }
 
         // Ghi nhật ký vận hành thực tế đầy đủ gói tin động vào blackbox_logs

@@ -11,6 +11,7 @@ import '../../../core/services/ble_provisioning_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
 import '../../../core/models/device_model.dart';
 import '../widgets/wifi_picker_sheet.dart';
+import '../widgets/wifi_qr_scanner_sheet.dart';
 import '../widgets/pairing_progress_dialog.dart';
 import '../../devices/screens/roller_door_control_screen.dart';
 import '../../devices/screens/device_detail_screen.dart';
@@ -612,24 +613,27 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   }
 
   void _showLocationSettingsDialog(String message) {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: AppTheme.amberWarning, width: 1.5),
         ),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.location_off_rounded,
+            const Icon(Icons.location_off_rounded,
                 color: AppTheme.amberWarning, size: 24),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 "Yêu Cầu Bật Định Vị GPS",
                 style: TextStyle(
-                    color: Colors.white,
+                    color: textCol,
                     fontSize: 16,
                     fontWeight: FontWeight.bold),
               ),
@@ -638,8 +642,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         ),
         content: Text(
           message,
-          style: const TextStyle(
-              color: AppTheme.textSecondary, fontSize: 13, height: 1.4),
+          style: TextStyle(
+              color: subCol, fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
@@ -673,6 +677,26 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     );
   }
 
+  Future<void> _openWifiQrScanner() async {
+    final res = await WifiQrScannerSheet.show(context);
+    if (res == null || !mounted) return;
+    setState(() {
+      _ssidController.text = res.ssid;
+      if (res.password.isNotEmpty) {
+        _passwordController.text = res.password;
+      }
+      if (!_availableNetworks.contains(res.ssid)) {
+        _availableNetworks.insert(0, res.ssid);
+      }
+    });
+    final upper = res.ssid.toUpperCase();
+    if (upper.contains('5G') || upper.contains('5GHZ')) {
+      AppToast.showWarning("Đã quét Wi-Fi '${res.ssid}' — Lưu ý bo mạch ESP32 chỉ hỗ trợ băng tần 2.4GHz!");
+    } else {
+      AppToast.showSuccess("Đã điền thông tin Wi-Fi '${res.ssid}' từ mã QR!");
+    }
+  }
+
   void _openWifiPickerSheet() {
     showModalBottomSheet(
       context: context,
@@ -684,6 +708,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         selectedSsid: _ssidController.text,
         isScanning: _isScanningWifi,
         onRefresh: _detectCurrentWifi,
+        onScanQr: _openWifiQrScanner,
         onSelectNetwork: (ssid) {
           setState(() => _ssidController.text = ssid);
         },
@@ -1019,19 +1044,26 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final bgCol = AppTheme.dynamicBackground;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = isDark ? const Color(0xFF141924) : Colors.white;
+    final cardBorder = isDark ? const Color(0xFF26324A) : AppTheme.lightBorder;
+
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: bgCol,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new,
-              color: Colors.white, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new,
+              color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text("Ghép Nối Thiết Bị IoT",
+        title: Text("Ghép Nối Thiết Bị IoT",
             style: TextStyle(
-                color: Colors.white,
+                color: textCol,
                 fontSize: 16,
                 fontWeight: FontWeight.bold)),
         centerTitle: true,
@@ -1090,9 +1122,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF141924),
+                    color: cardBg,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF26324A)),
+                    border: Border.all(color: cardBorder),
                   ),
                   child: Row(
                     children: [
@@ -1108,7 +1140,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                           style: TextStyle(
                               color: _bleErrorMessage != null
                                   ? AppTheme.roseDanger
-                                  : Colors.white70,
+                                  : subCol,
                               fontSize: 11.5,
                               height: 1.3),
                         ),
@@ -1130,12 +1162,12 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                         decoration: BoxDecoration(
                           color: isSelected
                               ? accent.withValues(alpha: 0.15)
-                              : const Color(0xFF141924),
+                              : cardBg,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                               color: isSelected
                                   ? accent
-                                  : const Color(0xFF26324A)),
+                                  : cardBorder),
                         ),
                         child: ListTile(
                           dense: true,
@@ -1144,10 +1176,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                           leading:
                               Icon(dev.profile.icon, color: accent, size: 20),
                           title: Text(dev.modelName,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12.5,
-                                  color: Colors.white)),
+                                  color: textCol)),
                           subtitle: Text("ID: ${dev.hardwareId}",
                               style: const TextStyle(
                                   fontSize: 10,
@@ -1175,30 +1207,60 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                           color: AppTheme.cyanAccent,
                           fontSize: 12,
                           fontWeight: FontWeight.bold)),
-                  InkWell(
-                    onTap: _isScanningWifi
-                        ? null
-                        : () => _detectCurrentWifi(showFeedback: true),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _isScanningWifi
-                            ? const SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 1.5,
-                                    color: AppTheme.cyanAccent))
-                            : const Icon(Icons.wifi_find_rounded,
-                                color: AppTheme.cyanAccent, size: 14),
-                        const SizedBox(width: 4),
-                        const Text("Lấy Wi-Fi máy",
-                            style: TextStyle(
-                                color: AppTheme.cyanAccent,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold)),
-                      ],
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: _openWifiQrScanner,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppTheme.cyanAccent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.qr_code_scanner_rounded,
+                                  color: AppTheme.cyanAccent, size: 14),
+                              SizedBox(width: 4),
+                              Text("Quét QR Wi-Fi",
+                                  style: TextStyle(
+                                      color: AppTheme.cyanAccent,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      InkWell(
+                        onTap: _isScanningWifi
+                            ? null
+                            : () => _detectCurrentWifi(showFeedback: true),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _isScanningWifi
+                                ? const SizedBox(
+                                    width: 10,
+                                    height: 10,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 1.5,
+                                        color: AppTheme.cyanAccent))
+                                : const Icon(Icons.wifi_find_rounded,
+                                    color: AppTheme.cyanAccent, size: 14),
+                            const SizedBox(width: 4),
+                            const Text("Lấy Wi-Fi máy",
+                                style: TextStyle(
+                                    color: AppTheme.cyanAccent,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1207,15 +1269,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF141924),
+                  color: cardBg,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF26324A)),
+                  border: Border.all(color: cardBorder),
                 ),
                 child: Column(
                   children: [
                     TextField(
                       controller: _ssidController,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
                         labelText: "Tên mạng Wi-Fi (SSID)",
                         isDense: true,
@@ -1223,10 +1285,22 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                             horizontal: 12, vertical: 12),
                         prefixIcon: const Icon(Icons.wifi_rounded,
                             color: AppTheme.cyanAccent, size: 18),
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.arrow_drop_down,
-                              color: AppTheme.cyanAccent, size: 20),
-                          onPressed: _openWifiPickerSheet,
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: "Quét mã QR Wi-Fi",
+                              icon: const Icon(Icons.qr_code_scanner_rounded,
+                                  color: AppTheme.cyanAccent, size: 19),
+                              onPressed: _openWifiQrScanner,
+                            ),
+                            IconButton(
+                              tooltip: "Chọn mạng Wi-Fi",
+                              icon: const Icon(Icons.arrow_drop_down,
+                                  color: AppTheme.cyanAccent, size: 22),
+                              onPressed: _openWifiPickerSheet,
+                            ),
+                          ],
                         ),
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8)),
@@ -1236,7 +1310,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                     TextField(
                       controller: _passwordController,
                       obscureText: _obscurePassword,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
                         labelText: "Mật khẩu Wi-Fi",
                         isDense: true,
@@ -1306,15 +1380,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF141924),
+                  color: cardBg,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF26324A)),
+                  border: Border.all(color: cardBorder),
                 ),
                 child: Column(
                   children: [
                     TextField(
                       controller: _locationController,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
                         labelText:
                             "Khu vực lắp đặt (Tùy chọn - ví dụ: Cửa chính, Phòng khách)",
@@ -1331,8 +1405,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                     TextField(
                       controller: _addressController,
                       readOnly: true,
-                      style: const TextStyle(
-                          color: Colors.white70, fontSize: 11.5),
+                      style: TextStyle(
+                          color: subCol, fontSize: 11.5),
                       decoration: InputDecoration(
                         labelText: "Địa chỉ GPS tự động",
                         isDense: true,
@@ -1377,9 +1451,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.03),
+                  color: isDark ? Colors.white.withValues(alpha: 0.03) : AppTheme.lightSurfaceRaised,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.08) : cardBorder),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1391,7 +1465,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       child: Text(
                         "Đảm bảo thiết bị đã được cấp nguồn, điện thoại bật sẵn Bluetooth và ở gần thiết bị (< 5m). Mạng Wi-Fi cần hỗ trợ băng tần 2.4GHz.",
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.65),
+                          color: subCol,
                           fontSize: 11.5,
                           height: 1.4,
                         ),

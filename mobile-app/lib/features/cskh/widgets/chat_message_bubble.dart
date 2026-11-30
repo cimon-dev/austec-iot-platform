@@ -20,7 +20,12 @@ class ChatMessageBubble extends StatelessWidget {
       return _buildTelemetrySnapshotBubble(message.telemetryData!, message.time);
     }
 
+    final isDark = AppTheme.isDarkMode;
     final isMe = message.sender == "user";
+    final otherBg = isDark ? const Color(0xFF27272A) : Colors.white;
+    final otherBorder = isDark ? const Color(0xFF3F3F46) : AppTheme.lightBorder;
+    final msgTextCol = isMe ? Colors.white : AppTheme.dynamicTextPrimary;
+    final timeCol = isMe ? Colors.white60 : AppTheme.dynamicTextMuted;
 
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
@@ -31,7 +36,7 @@ class ChatMessageBubble extends StatelessWidget {
           maxWidth: MediaQuery.of(context).size.width * 0.76,
         ),
         decoration: BoxDecoration(
-          color: isMe ? const Color(0xFF2563EB) : const Color(0xFF27272A),
+          color: isMe ? const Color(0xFF2563EB) : otherBg,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(14),
             topRight: const Radius.circular(14),
@@ -39,7 +44,7 @@ class ChatMessageBubble extends StatelessWidget {
             bottomRight: Radius.circular(isMe ? 3 : 14),
           ),
           border: Border.all(
-            color: isMe ? const Color(0xFF3B82F6) : const Color(0xFF3F3F46),
+            color: isMe ? const Color(0xFF3B82F6) : otherBorder,
             width: 1.0,
           ),
         ),
@@ -117,7 +122,7 @@ class ChatMessageBubble extends StatelessWidget {
             Text(
               message.text,
               softWrap: true,
-              style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35),
+              style: TextStyle(color: msgTextCol, fontSize: 13, height: 1.35),
             ),
             const SizedBox(height: 3),
             Row(
@@ -127,7 +132,7 @@ class ChatMessageBubble extends StatelessWidget {
                 Text(
                   message.time,
                   style: TextStyle(
-                    color: isMe ? Colors.white60 : Colors.white54,
+                    color: timeCol,
                     fontSize: 9.5,
                   ),
                 ),
@@ -190,10 +195,10 @@ class ChatMessageBubble extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10.5)),
+          Text(label, style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 10.5)),
           Text(
             "$val",
-            style: const TextStyle(color: Colors.white, fontSize: 10.5, fontFamily: "monospace", fontWeight: FontWeight.bold),
+            style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 10.5, fontFamily: "monospace", fontWeight: FontWeight.bold),
           ),
         ],
       ),

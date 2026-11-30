@@ -243,11 +243,18 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder, width: 1.2)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: borderCol, width: 1.2)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Column(
@@ -257,18 +264,18 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.attachment_rounded, color: AppTheme.cyanAccent, size: 22),
-                  SizedBox(width: 8),
+                  const Icon(Icons.attachment_rounded, color: AppTheme.cyanAccent, size: 22),
+                  const SizedBox(width: 8),
                   Text(
                     "ĐÍNH KÈM TỆP & ĐA PHƯƠNG TIỆN",
-                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white60, size: 20),
+                icon: Icon(Icons.close, color: subCol, size: 20),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
@@ -280,7 +287,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
               margin: const EdgeInsets.symmetric(vertical: 12),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceGlass,
+                color: cardBg,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.5)),
               ),
@@ -301,7 +308,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                       children: [
                         Text(
                           _uploadStatusText,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -335,7 +342,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                   Expanded(
                     child: Text(
                       _uploadError!,
-                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                      style: TextStyle(color: textCol, fontSize: 11),
                     ),
                   ),
                 ],
@@ -366,26 +373,26 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.5)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.sensors_rounded, color: AppTheme.cyanAccent, size: 22),
-                    SizedBox(width: 10),
+                    const Icon(Icons.sensors_rounded, color: AppTheme.cyanAccent, size: 22),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             "Đính kèm thông số kỹ thuật thiết bị (Snapshot)",
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                           Text(
                             "Tự động kẹp trạng thái motor, mã lỗi và viễn thám cho kỹ thuật viên",
-                            style: TextStyle(color: AppTheme.textSecondary, fontSize: 10.5),
+                            style: TextStyle(color: subCol, fontSize: 10.5),
                           ),
                         ],
                       ),
                     ),
-                    Icon(Icons.add_circle, color: AppTheme.cyanAccent, size: 20),
+                    const Icon(Icons.add_circle, color: AppTheme.cyanAccent, size: 20),
                   ],
                 ),
               ),
@@ -502,7 +509,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
               const SizedBox(height: 6),
               Text(
                 label,
-                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 11, fontWeight: FontWeight.bold),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -520,9 +527,11 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
   }
 
   void _showVideoSourceDialog() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = AppTheme.dynamicTextPrimary;
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -530,24 +539,24 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 "CHỌN NGUỒN VIDEO ĐÍNH KÈM",
-                style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 14),
               ListTile(
                 leading: const Icon(Icons.video_library_rounded, color: AppTheme.cyanAccent),
-                title: const Text("Chọn từ Kho video (Thư viện)", style: TextStyle(color: Colors.white, fontSize: 13)),
+                title: Text("Chọn từ Kho video (Thư viện)", style: TextStyle(color: textCol, fontSize: 13)),
                 subtitle: const Text("Lấy video có sẵn trong bộ nhớ thiết bị", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   _pickVideoFromGallery();
                 },
               ),
-              const Divider(color: AppTheme.cardBorder, height: 1),
+              Divider(color: AppTheme.dynamicCardBorder, height: 1),
               ListTile(
                 leading: const Icon(Icons.videocam_rounded, color: AppTheme.purpleAccent),
-                title: const Text("Quay video mới bằng Camera", style: TextStyle(color: Colors.white, fontSize: 13)),
+                title: Text("Quay video mới bằng Camera", style: TextStyle(color: textCol, fontSize: 13)),
                 subtitle: const Text("Ghi lại hiện trường sự cố thực tế", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -563,6 +572,8 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
 
   Widget _buildTabButton(int index, IconData icon, String label) {
     final isSelected = _selectedTab == index;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
     return Expanded(
       child: InkWell(
         onTap: () => setState(() => _selectedTab = index),
@@ -570,22 +581,22 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.15) : AppTheme.surfaceGlass,
+            color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.15) : AppTheme.dynamicSurfaceRaised,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? AppTheme.cyanAccent : AppTheme.cardBorder,
+              color: isSelected ? AppTheme.cyanAccent : AppTheme.dynamicCardBorder,
               width: 1,
             ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 14, color: isSelected ? AppTheme.cyanAccent : Colors.white60),
+              Icon(icon, size: 14, color: isSelected ? AppTheme.cyanAccent : subCol),
               const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.white70,
+                  color: isSelected ? textCol : subCol,
                   fontSize: 10.5,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                 ),
@@ -598,6 +609,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
   }
 
   List<Widget> _buildImageItems() {
+    final textCol = AppTheme.dynamicTextPrimary;
     return _sampleImages.map((s) {
       return Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -616,9 +628,9 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
           child: Container(
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceGlass,
+              color: AppTheme.dynamicSurfaceRaised,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.cardBorder),
+              border: Border.all(color: AppTheme.dynamicCardBorder),
             ),
             child: Row(
               children: [
@@ -631,7 +643,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(s['title']!, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      Text(s['title']!, style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold)),
                       Text(s['desc']!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 9.5)),
                     ],
                   ),
@@ -646,6 +658,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
   }
 
   List<Widget> _buildVideoItems() {
+    final textCol = AppTheme.dynamicTextPrimary;
     return _sampleVideos.map((s) {
       return Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -664,9 +677,9 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
           child: Container(
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceGlass,
+              color: AppTheme.dynamicSurfaceRaised,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.cardBorder),
+              border: Border.all(color: AppTheme.dynamicCardBorder),
             ),
             child: Row(
               children: [
@@ -684,7 +697,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(s['title']!, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      Text(s['title']!, style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold)),
                       Text(s['desc']!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 9.5)),
                     ],
                   ),
@@ -699,6 +712,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
   }
 
   List<Widget> _buildFileItems() {
+    final textCol = AppTheme.dynamicTextPrimary;
     return _sampleFiles.map((s) {
       return Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -717,9 +731,9 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
           child: Container(
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceGlass,
+              color: AppTheme.dynamicSurfaceRaised,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.cardBorder),
+              border: Border.all(color: AppTheme.dynamicCardBorder),
             ),
             child: Row(
               children: [
@@ -737,7 +751,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(s['title']!, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      Text(s['title']!, style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold)),
                       Text(s['desc']!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 9.5)),
                     ],
                   ),

@@ -707,6 +707,14 @@ export class ProtocolRegistryService {
       } catch (_) {}
     }
 
+    let strippedLower = cleanLower;
+    if (strippedLower.endsWith('/ok') || strippedLower.endsWith('_ok')) {
+      strippedLower = strippedLower.slice(0, -3).trim();
+    }
+    if (strippedLower.includes('/')) {
+      strippedLower = strippedLower.split('/').filter(Boolean).pop() || strippedLower;
+    }
+
     const { device } = this.matchDevice(hardwareId);
     for (const cmd of device.control.commands || []) {
       const sendLower = (cmd.sendCode || '').trim().toLowerCase();
@@ -715,7 +723,9 @@ export class ProtocolRegistryService {
       );
       if (
         cleanLower === sendLower ||
+        strippedLower === sendLower ||
         ackList.includes(cleanLower) ||
+        ackList.includes(strippedLower) ||
         (extractedVal !== null && (extractedVal === sendLower || ackList.includes(extractedVal)))
       ) {
         return cmd.canonicalAction.trim().toUpperCase();

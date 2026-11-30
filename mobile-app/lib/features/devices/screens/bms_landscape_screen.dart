@@ -100,12 +100,19 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   }
 
   Widget _buildTopHeader() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = AppTheme.dynamicTextPrimary;
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: const BoxDecoration(
-        color: Color(0xFF10131A),
-        border: Border(bottom: BorderSide(color: Color(0xFF222734), width: 1)),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF10131A) : Colors.white,
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF222734) : AppTheme.lightBorder,
+            width: 1,
+          ),
+        ),
       ),
       child: Row(
         children: [
@@ -116,18 +123,20 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E2433),
+                color: isDark ? const Color(0xFF1E2433) : AppTheme.lightSurfaceRaised,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF2E384D)),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF2E384D) : AppTheme.lightBorder,
+                ),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 14),
-                  SizedBox(width: 4),
+                  Icon(Icons.arrow_back_ios_new, color: textCol, size: 14),
+                  const SizedBox(width: 4),
                   Text("Quay lại",
                       style: TextStyle(
-                          color: Colors.white,
+                          color: textCol,
                           fontSize: 11,
                           fontWeight: FontWeight.bold)),
                 ],
@@ -225,24 +234,26 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFF121620),
+                color: AppTheme.isDarkMode ? const Color(0xFF121620) : Colors.white,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF262D3D)),
+                border: Border.all(
+                  color: AppTheme.isDarkMode ? const Color(0xFF262D3D) : AppTheme.lightBorder,
+                ),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _buildCenterParamBox("ĐIỆN ÁP TỔNG", "52.8 V",
                       "16S | TB: 3.30V", AppTheme.cyanAccent),
-                  const Divider(color: Color(0xFF222734), height: 1),
+                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
                   _buildCenterParamBox("DÒNG ĐIỆN", "-68.5 A", "Giới hạn: 150A",
                       AppTheme.amberWarning),
-                  const Divider(color: Color(0xFF222734), height: 1),
+                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
                   _buildCenterParamBox("NHIỆT ĐỘ CELL TB", "33.0°C",
                       "Max: 34.5°C", AppTheme.emeraldSuccess),
-                  const Divider(color: Color(0xFF222734), height: 1),
+                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
                   _buildCenterParamBox(
-                      "LỆCH ÁP ΔV", "0.012 V", "Ngưỡng: 0.050V", Colors.white),
+                      "LỆCH ÁP ΔV", "0.012 V", "Ngưỡng: 0.050V", AppTheme.dynamicTextPrimary),
                 ],
               ),
             ),
@@ -300,13 +311,14 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
         final bool isWarn =
             data['status'] == 'WARN' || cellNum == 6 || cellNum == 12;
 
+        final isDark = AppTheme.isDarkMode;
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0xFF131822),
+            color: isDark ? const Color(0xFF131822) : Colors.white,
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: isWarn ? AppTheme.amberWarning : const Color(0xFF232B3B),
+              color: isWarn ? AppTheme.amberWarning : (isDark ? const Color(0xFF232B3B) : AppTheme.lightBorder),
               width: isWarn ? 1.2 : 0.9,
             ),
           ),
@@ -336,7 +348,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
               Text(
                 "${v.toStringAsFixed(3)} V",
                 style: TextStyle(
-                  color: isWarn ? AppTheme.amberWarning : Colors.white,
+                  color: isWarn ? AppTheme.amberWarning : AppTheme.dynamicTextPrimary,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w900,
                 ),
@@ -378,7 +390,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
               _buildChartStatBadge(
                   "CHÊNH LỆCH ΔV", "0.012 V (Chuẩn)", AppTheme.emeraldSuccess),
               _buildChartStatBadge(
-                  "ĐIỆN ÁP TRUNG BÌNH", "3.301 V", Colors.white),
+                  "ĐIỆN ÁP TRUNG BÌNH", "3.301 V", AppTheme.dynamicTextPrimary),
             ],
           ),
           const SizedBox(height: 8),
@@ -388,9 +400,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             child: Container(
               padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
               decoration: BoxDecoration(
-                color: const Color(0xFF10131A),
+                color: AppTheme.isDarkMode ? const Color(0xFF10131A) : Colors.white,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF222734)),
+                border: Border.all(color: AppTheme.dynamicCardBorder),
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -422,7 +434,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                             style: TextStyle(
                               color: isWarn
                                   ? AppTheme.amberWarning
-                                  : Colors.white70,
+                                  : AppTheme.dynamicTextSecondary,
                               fontSize: 8,
                               fontFamily: "monospace",
                               fontWeight: FontWeight.bold,
@@ -462,12 +474,13 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   }
 
   Widget _buildChartStatBadge(String label, String value, Color color) {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF131822),
+        color: isDark ? const Color(0xFF131822) : Colors.white,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF232B3B)),
+        border: Border.all(color: isDark ? const Color(0xFF232B3B) : AppTheme.lightBorder),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -489,6 +502,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   // TAB 2: CẢNH BÁO & SỰ CỐ HỆ THỐNG (Faults Table)
   // ---------------------------------------------------------------------------
   Widget _buildFaultsTab() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
     final props = widget.device.currentProperties;
     final List<dynamic> faults =
         props['faults'] is List ? props['faults'] as List : [];
@@ -523,9 +539,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xFF10131A),
+                color: isDark ? const Color(0xFF10131A) : Colors.white,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF222734)),
+                border: Border.all(color: AppTheme.dynamicCardBorder),
               ),
               child: Column(
                 children: [
@@ -533,10 +549,10 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                   Container(
                     height: 28,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF161B26),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF161B26) : AppTheme.lightSurfaceRaised,
                       borderRadius:
-                          BorderRadius.vertical(top: Radius.circular(8)),
+                          const BorderRadius.vertical(top: Radius.circular(8)),
                     ),
                     child: const Row(
                       children: [
@@ -577,7 +593,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                       ],
                     ),
                   ),
-                  const Divider(color: Color(0xFF222734), height: 1),
+                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
 
                   // Các hàng sự cố
                   Expanded(
@@ -585,7 +601,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                       padding: EdgeInsets.zero,
                       itemCount: faults.length,
                       separatorBuilder: (_, __) =>
-                          const Divider(color: Color(0xFF1C222E), height: 1),
+                          Divider(color: AppTheme.dynamicCardBorder, height: 1),
                       itemBuilder: (context, idx) {
                         final f = faults[idx] is Map ? faults[idx] as Map : {};
                         final time = f['time'] ?? '13:42:10';
@@ -603,8 +619,8 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                               SizedBox(
                                   width: 65,
                                   child: Text(time,
-                                      style: const TextStyle(
-                                          color: Colors.white70,
+                                      style: TextStyle(
+                                          color: subCol,
                                           fontSize: 9.5,
                                           fontFamily: "monospace"))),
                               SizedBox(
@@ -619,8 +635,8 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                                           fontFamily: "monospace"))),
                               Expanded(
                                   child: Text(desc,
-                                      style: const TextStyle(
-                                          color: Colors.white, fontSize: 10),
+                                      style: TextStyle(
+                                          color: textCol, fontSize: 10),
                                       overflow: TextOverflow.ellipsis)),
                               SizedBox(
                                 width: 85,
@@ -650,7 +666,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                                   child: Text(status,
                                       style: TextStyle(
                                           color: status == 'Đang lỗi'
-                                              ? Colors.white70
+                                              ? subCol
                                               : AppTheme.emeraldSuccess,
                                           fontSize: 9.5))),
                             ],
@@ -664,18 +680,18 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF141822),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF141822) : AppTheme.lightSurfaceRaised,
                       borderRadius:
-                          BorderRadius.vertical(bottom: Radius.circular(8)),
+                          const BorderRadius.vertical(bottom: Radius.circular(8)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white70,
-                            side: const BorderSide(color: Color(0xFF2E384D)),
+                            foregroundColor: subCol,
+                            side: BorderSide(color: AppTheme.dynamicCardBorder),
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 4),
                             visualDensity: VisualDensity.compact,
@@ -715,10 +731,11 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
 
   Widget _buildFaultKpiCard(
       String title, String val, Color color, IconData icon) {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF121620),
+        color: isDark ? const Color(0xFF121620) : Colors.white,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
@@ -778,9 +795,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF161B26),
+                    color: AppTheme.isDarkMode ? const Color(0xFF161B26) : AppTheme.lightSurfaceRaised,
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFF262D3D)),
+                    border: Border.all(color: AppTheme.dynamicCardBorder),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -872,8 +889,8 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             children: [
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white70,
-                  side: const BorderSide(color: Color(0xFF2E384D)),
+                  foregroundColor: AppTheme.dynamicTextSecondary,
+                  side: BorderSide(color: AppTheme.dynamicCardBorder),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 ),
@@ -978,13 +995,14 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
 
   Widget _buildStepperItem(String label, double val, String unit,
       Function(double) onChanged, double step) {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       width: 135,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF161B26),
+        color: isDark ? const Color(0xFF161B26) : AppTheme.lightSurfaceRaised,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF262D3D)),
+        border: Border.all(color: AppTheme.dynamicCardBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -997,8 +1015,8 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             children: [
               Text(
                 "${val.toStringAsFixed(step < 0.01 ? 3 : (step < 1 ? 2 : 1))} $unit",
-                style: const TextStyle(
-                    color: Colors.white,
+                style: TextStyle(
+                    color: AppTheme.dynamicTextPrimary,
                     fontSize: 11.5,
                     fontWeight: FontWeight.bold,
                     fontFamily: "monospace"),
@@ -1027,13 +1045,14 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   }
 
   Widget _buildValueDisplayItem(String label, String value) {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       width: 135,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF161B26),
+        color: isDark ? const Color(0xFF161B26) : AppTheme.lightSurfaceRaised,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF262D3D)),
+        border: Border.all(color: AppTheme.dynamicCardBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1057,12 +1076,13 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   // 3. BOTTOM TAB BAR (16 Cell, Biểu đồ, Sự cố, Cài đặt - Không icon phía trước)
   // ---------------------------------------------------------------------------
   Widget _buildBottomTabBar() {
+    final isDark = AppTheme.isDarkMode;
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: const BoxDecoration(
-        color: Color(0xFF10131A),
-        border: Border(top: BorderSide(color: Color(0xFF222734), width: 1.2)),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF10131A) : Colors.white,
+        border: Border(top: BorderSide(color: AppTheme.dynamicCardBorder, width: 1.2)),
       ),
       child: Row(
         children: [
@@ -1082,17 +1102,19 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
 
   Widget _buildNavTabButton(int idx, String label) {
     final bool isSelected = _activeTab == idx;
+    final bool isDark = AppTheme.isDarkMode;
     return Expanded(
       child: InkWell(
         onTap: () => setState(() => _activeTab = idx),
         borderRadius: BorderRadius.circular(10),
         child: Container(
           decoration: BoxDecoration(
-            color:
-                isSelected ? const Color(0xFF1E3A8A) : const Color(0xFF161C28),
+            color: isSelected
+                ? AppTheme.brandBlue
+                : (isDark ? const Color(0xFF161C28) : AppTheme.lightSurfaceRaised),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? AppTheme.cyanAccent : const Color(0xFF2A3447),
+              color: isSelected ? AppTheme.cyanAccent : AppTheme.dynamicCardBorder,
               width: isSelected ? 1.5 : 1.2,
             ),
             boxShadow: isSelected
@@ -1109,7 +1131,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
             child: Text(
               label,
               style: TextStyle(
-                color: isSelected ? Colors.white : const Color(0xFF94A3B8),
+                color: isSelected ? Colors.white : AppTheme.dynamicTextSecondary,
                 fontSize: 14,
                 fontWeight: FontWeight.bold,
                 letterSpacing: 0.3,

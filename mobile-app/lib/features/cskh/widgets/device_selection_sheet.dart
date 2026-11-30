@@ -37,12 +37,19 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+
     return Container(
       height: MediaQuery.of(context).size.height * 0.72,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: borderCol)),
       ),
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -51,25 +58,25 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.devices, color: AppTheme.cyanAccent, size: 20),
-                  SizedBox(width: 8),
+                  const Icon(Icons.devices, color: AppTheme.cyanAccent, size: 20),
+                  const SizedBox(width: 8),
                   Text(
                     "CHỌN THIẾT BỊ HỖ TRỢ (COMBOBOX)",
-                    style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 0.3),
+                    style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 0.3),
                   ),
                 ],
               ),
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white60, size: 20),
+                icon: Icon(Icons.close, color: subCol, size: 20),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
-          const Text(
+          Text(
             "Chọn thiết bị bạn đang cần giải đáp sự cố hoặc sản phẩm cần tư vấn mới (không bắt buộc).",
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11, height: 1.4),
+            style: TextStyle(color: subCol, fontSize: 11, height: 1.4),
           ),
           const SizedBox(height: 12),
 
@@ -83,10 +90,10 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: widget.currentlySelected == null ? AppTheme.cyanAccent.withValues(alpha: 0.12) : AppTheme.surface,
+                color: widget.currentlySelected == null ? AppTheme.cyanAccent.withValues(alpha: 0.12) : cardBg,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: widget.currentlySelected == null ? AppTheme.cyanAccent : AppTheme.cardBorder,
+                  color: widget.currentlySelected == null ? AppTheme.cyanAccent : borderCol,
                   width: widget.currentlySelected == null ? 1.5 : 1,
                 ),
               ),
@@ -105,7 +112,7 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
                         Text(
                           "Không chọn thiết bị nào (Mặc định)",
                           style: TextStyle(
-                            color: widget.currentlySelected == null ? Colors.white : AppTheme.textSecondary,
+                            color: widget.currentlySelected == null ? textCol : subCol,
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
@@ -129,7 +136,7 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
           Container(
             height: 38,
             decoration: BoxDecoration(
-              color: AppTheme.surface,
+              color: cardBg,
               borderRadius: BorderRadius.circular(10),
             ),
             child: TabBar(
@@ -164,6 +171,9 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
   }
 
   Widget _buildDeviceList(List<ChatDeviceItem> list, {required bool isOwnedTab}) {
+    final textCol = AppTheme.dynamicTextPrimary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
     if (list.isEmpty) {
       return Center(
         child: Text(
@@ -189,10 +199,10 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.12) : AppTheme.surface,
+              color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.12) : cardBg,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isSelected ? AppTheme.cyanAccent : AppTheme.cardBorder,
+                color: isSelected ? AppTheme.cyanAccent : borderCol,
               ),
             ),
             child: Row(
@@ -242,7 +252,7 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
                       const SizedBox(height: 3),
                       Text(
                         item.deviceName,
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                        style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

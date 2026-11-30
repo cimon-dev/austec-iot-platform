@@ -130,16 +130,23 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
   }
 
   void _showDeviceSelectionModal() {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         height: MediaQuery.of(context).size.height * 0.75,
-        decoration: const BoxDecoration(
-          color: Color(0xFF0F172A),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+        decoration: BoxDecoration(
+          color: sheetBg,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: borderCol)),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Column(
@@ -148,18 +155,18 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.precision_manufacturing_rounded, color: AppTheme.cyanAccent, size: 22),
-                    SizedBox(width: 8),
+                    const Icon(Icons.precision_manufacturing_rounded, color: AppTheme.cyanAccent, size: 22),
+                    const SizedBox(width: 8),
                     Text(
                       "Chọn thiết bị cần tư vấn / hỗ trợ",
-                      style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70),
+                  icon: Icon(Icons.close, color: subCol),
                   onPressed: () => Navigator.of(ctx).pop(),
                 ),
               ],
@@ -181,12 +188,12 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppTheme.surfaceGlass,
+                        color: cardBg,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: dev.isOwned
                               ? AppTheme.cyanAccent.withValues(alpha: 0.5)
-                              : AppTheme.cardBorder,
+                              : borderCol,
                         ),
                       ),
                       child: Row(
@@ -195,7 +202,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                             width: 44,
                             height: 44,
                             decoration: BoxDecoration(
-                              color: Colors.black38,
+                              color: isDark ? Colors.black38 : Colors.black.withValues(alpha: 0.05),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Icon(
@@ -240,7 +247,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                                 const SizedBox(height: 4),
                                 Text(
                                   dev.deviceName,
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                  style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -248,7 +255,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                                   const SizedBox(height: 2),
                                   Text(
                                     dev.specs!.entries.map((e) => "${e.key}: ${e.value}").join(" • "),
-                                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10),
+                                    style: TextStyle(color: subCol, fontSize: 10),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -256,7 +263,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                               ],
                             ),
                           ),
-                          const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white38, size: 14),
+                          Icon(Icons.arrow_forward_ios_rounded, color: subCol, size: 14),
                         ],
                       ),
                     ),
@@ -272,11 +279,18 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final cardBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: borderCol)),
       ),
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
       child: Column(
@@ -288,15 +302,15 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.white24,
+                color: isDark ? Colors.white24 : Colors.black12,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             "TÙY CHỌN ĐÍNH KÈM",
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+            style: TextStyle(color: subCol, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
           ),
           const SizedBox(height: 14),
 
@@ -304,7 +318,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceGlass,
+                color: cardBg,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -315,7 +329,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
                   ),
                   const SizedBox(width: 12),
-                  Text(_uploadStatus ?? "Đang tải lên...", style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  Text(_uploadStatus ?? "Đang tải lên...", style: TextStyle(color: textCol, fontSize: 12)),
                 ],
               ),
             ),
@@ -329,33 +343,33 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceGlass,
+                color: cardBg,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.cardBorder),
+                border: Border.all(color: borderCol),
               ),
               child: Row(
                 children: [
                   Container(
                     width: 44,
                     height: 44,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Color(0xFF1E293B),
+                      color: AppTheme.cyanAccent.withValues(alpha: 0.14),
                     ),
                     child: const Icon(Icons.insert_drive_file_rounded, color: AppTheme.cyanAccent, size: 24),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Tài liệu / Tệp tin", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                        SizedBox(height: 2),
-                        Text("PDF, Word, Excel, ZIP...", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                        Text("Tài liệu / Tệp tin", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 2),
+                        const Text("PDF, Word, Excel, ZIP...", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                       ],
                     ),
                   ),
-                  const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white38, size: 14),
+                  Icon(Icons.arrow_forward_ios_rounded, color: subCol, size: 14),
                 ],
               ),
             ),
@@ -369,7 +383,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceGlass,
+                color: cardBg,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AppTheme.purpleAccent.withValues(alpha: 0.4)),
               ),
@@ -378,24 +392,24 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                   Container(
                     width: 44,
                     height: 44,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Color(0xFF2E1065),
+                      color: AppTheme.purpleAccent.withValues(alpha: 0.14),
                     ),
                     child: const Icon(Icons.precision_manufacturing_rounded, color: AppTheme.purpleAccent, size: 24),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Thông tin thiết bị tư vấn", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                        SizedBox(height: 2),
-                        Text("Chia sẻ thông số kỹ thuật thiết bị", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                        Text("Thông tin thiết bị tư vấn", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 2),
+                        const Text("Chia sẻ thông số kỹ thuật thiết bị", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                       ],
                     ),
                   ),
-                  const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white38, size: 14),
+                  Icon(Icons.arrow_forward_ios_rounded, color: subCol, size: 14),
                 ],
               ),
             ),

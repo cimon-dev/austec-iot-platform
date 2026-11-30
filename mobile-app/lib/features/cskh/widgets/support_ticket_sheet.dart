@@ -83,11 +83,18 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final fieldBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: borderCol)),
       ),
       padding: EdgeInsets.only(
         left: 20,
@@ -103,18 +110,18 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.assignment, color: AppTheme.brandBlue, size: 20),
-                    SizedBox(width: 8),
+                    const Icon(Icons.assignment, color: AppTheme.brandBlue, size: 20),
+                    const SizedBox(width: 8),
                     Text(
                       "GỬI PHIẾU YÊU CẦU HỖ TRỢ",
-                      style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                      style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                     ),
                   ],
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white60),
+                  icon: Icon(Icons.close, color: subCol),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
@@ -127,16 +134,16 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                color: AppTheme.surface,
+                color: fieldBg,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.cardBorder),
+                border: Border.all(color: borderCol),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
                   value: _selectedType,
-                  dropdownColor: const Color(0xFF1E293B),
+                  dropdownColor: isDark ? const Color(0xFF1E293B) : Colors.white,
                   isExpanded: true,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  style: TextStyle(color: textCol, fontSize: 12),
                   items: _typeLabels.entries.map((e) {
                     return DropdownMenuItem(value: e.key, child: Text(e.value));
                   }).toList(),
@@ -154,12 +161,12 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
             TextField(
               controller: _descController,
               maxLines: 3,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
+              style: TextStyle(color: textCol, fontSize: 12),
               decoration: InputDecoration(
                 hintText: "Mô tả hiện tượng, mã lỗi hoặc nhu cầu của bạn...",
                 hintStyle: const TextStyle(color: AppTheme.textMuted),
                 filled: true,
-                fillColor: AppTheme.surface,
+                fillColor: fieldBg,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 contentPadding: const EdgeInsets.all(12),
               ),
@@ -210,9 +217,9 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.brandBlue.withValues(alpha: 0.15) : AppTheme.surface,
+            color: isSelected ? AppTheme.brandBlue.withValues(alpha: 0.15) : AppTheme.dynamicSurfaceRaised,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: isSelected ? AppTheme.brandBlue : AppTheme.cardBorder),
+            border: Border.all(color: isSelected ? AppTheme.brandBlue : AppTheme.dynamicCardBorder),
           ),
           child: Column(
             children: [
@@ -221,7 +228,7 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
               Text(
                 title,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : AppTheme.textSecondary,
+                  color: isSelected ? AppTheme.dynamicTextPrimary : AppTheme.dynamicTextSecondary,
                   fontSize: 10,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                 ),

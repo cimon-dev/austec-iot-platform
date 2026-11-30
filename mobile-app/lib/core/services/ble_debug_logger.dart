@@ -107,3 +107,4 @@ class BleDebugLogger {
         status: 'ERROR',
       );
 }
+

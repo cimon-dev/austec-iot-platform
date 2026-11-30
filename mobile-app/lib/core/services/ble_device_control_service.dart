@@ -12,12 +12,35 @@ class BleDeviceControlService {
   BleDeviceControlService._internal();
 
   BluetoothDevice? _connectedDevice;
-  BluetoothCharacteristic? _rxCharacteristic;
   String? _lastHardwareId;
 
   // UUIDs chuẩn phần cứng ESP32-C3 CodeCuaCuonBLE
   static const String serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
   static const String rxCharUuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
+  static const String txCharUuid = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
+
+  /// Kiểm tra gói BLE TX mạch trả về có khớp chuẩn xác nhận 2 chiều `/OK` hay không
+  bool _matchesTwoWayBleTxOk(
+    String rawReply, {
+    required String code,
+    String expectedReply = '',
+  }) {
+    final clean = rawReply.trim();
+    if (clean.isEmpty) return false;
+    final low = clean.toLowerCase();
+    final lowCode = code.trim().toLowerCase();
+    final lowExp = expectedReply.trim().toLowerCase();
+
+    if (lowExp.isNotEmpty && low == lowExp) return true;
+    if (low.endsWith('/action/$lowCode/ok') ||
+        low == '$lowCode/ok' ||
+        low.endsWith('/$lowCode/ok') ||
+        low.endsWith('/ok') ||
+        low == 'ok') {
+      return true;
+    }
+    return false;
+  }
 
   String _renderOfflineTemplate(
     String template, {
@@ -172,9 +195,27 @@ class BleDeviceControlService {
         return false;
       }
 
-      // Lắng nghe chiều trả về 2 chiều (Mạch → App qua BLE TX) nếu thiết bị hỗ trợ notify
+      // Fallback tìm TX Characteristic (Notify) nếu chưa khớp trong service chính
+      if (txChar == null) {
+        for (final s in services) {
+          for (final c in s.characteristics) {
+            final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
+            if ((normTargetTx.isNotEmpty && cUuid.contains(normTargetTx.substring(0, normTargetTx.length >= 8 ? 8 : normTargetTx.length))) ||
+                cUuid.contains("6E400003") ||
+                c.properties.notify ||
+                c.properties.indicate) {
+              txChar = c;
+              break;
+            }
+          }
+          if (txChar != null) break;
+        }
+      }
+
+      // Lắng nghe chiều trả về 2 chiều (Mạch → App qua BLE TX bắt buộc trả thêm /OK ở cuối)
+      final Completer<bool> ackCompleter = Completer<bool>();
       StreamSubscription<List<int>>? txSub;
-      if (txChar != null && txChar.properties.notify) {
+      if (txChar != null && (txChar.properties.notify || txChar.properties.indicate)) {
         try {
           await txChar.setNotifyValue(true);
           txSub = txChar.onValueReceived.listen((bytes) {
@@ -187,6 +228,10 @@ class BleDeviceControlService {
               charUuid: txChar?.uuid.toString(),
               payload: reply,
             );
+            if (!ackCompleter.isCompleted &&
+                _matchesTwoWayBleTxOk(reply, code: code, expectedReply: expectedReply)) {
+              ackCompleter.complete(true);
+            }
           });
         } catch (_) {}
       }
@@ -201,26 +246,43 @@ class BleDeviceControlService {
         payload: primaryPayload,
       );
 
-      // Giữ tương thích EEPROM cũ (USR-330967 / austec) khi mẫu gửi có chứa {user}
-      if (usesUserVar && uid != 'USR-330967') {
-        await Future.delayed(const Duration(milliseconds: 30));
-        final eepromFallback = _renderOfflineTemplate(tpl, userId: 'USR-330967', hardwareId: hardwareId, code: code);
-        await rxChar.write(utf8.encode(eepromFallback), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-        BleDebugLogger.logOutgoing(
+      // Giữ tương thích EEPROM cũ (USR-330967 / austec) khi mẫu gửi có chứa {user} và mạch chưa trả /OK ngay
+      if (usesUserVar && uid != 'USR-330967' && !ackCompleter.isCompleted) {
+        await Future.delayed(const Duration(milliseconds: 60));
+        if (!ackCompleter.isCompleted) {
+          final eepromFallback = _renderOfflineTemplate(tpl, userId: 'USR-330967', hardwareId: hardwareId, code: code);
+          await rxChar.write(utf8.encode(eepromFallback), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+          BleDebugLogger.logOutgoing(
+            hardwareId: hardwareId,
+            deviceName: targetDevice.platformName,
+            phase: 'CONTROL',
+            charUuid: rxChar.uuid.toString(),
+            payload: eepromFallback,
+          );
+        }
+      }
+
+      final int waitMs = (code == '11' || code == '12') ? 8500 : 2200;
+      final bool gotTwoWayOk = await ackCompleter.future.timeout(
+        Duration(milliseconds: waitMs),
+        onTimeout: () => false,
+      );
+      await txSub?.cancel();
+
+      if (!gotTwoWayOk) {
+        BleDebugLogger.logError(
           hardwareId: hardwareId,
           deviceName: targetDevice.platformName,
           phase: 'CONTROL',
-          charUuid: rxChar.uuid.toString(),
-          payload: eepromFallback,
+          charUuid: txChar?.uuid.toString(),
+          payload: 'TIMEOUT: Không nhận được phản hồi 2 chiều /OK từ BLE TX (kỳ vọng: ${expectedReply.isNotEmpty ? expectedReply : "$primaryPayload/OK"})',
         );
+        debugPrint("[BLE Dynamic Control] ❌ Mạch [$hardwareId] không phản hồi /OK qua BLE TX sau ${waitMs}ms.");
+        return false;
       }
 
-      await Future.delayed(const Duration(milliseconds: 120));
-      await txSub?.cancel();
-
-      debugPrint("[BLE Dynamic Control] ⚡ Đã gửi lệnh Offline BLE động tới [$hardwareId]: $primaryPayload");
+      debugPrint("[BLE Dynamic Control] ✅ Xác nhận 2 chiều BLE TX (/OK) thành công từ [$hardwareId]: $primaryPayload");
       _connectedDevice = targetDevice;
-      _rxCharacteristic = rxChar;
       _lastHardwareId = hardwareId;
       return true;
     } catch (e) {
@@ -250,50 +312,27 @@ class BleDeviceControlService {
     final payloadPrimary = "$currentUserId/$hardwareId/action/$actionNumber";
 
     try {
-      // 1. Tận dụng kết nối BLE sẵn có nếu thiết bị vẫn đang kết nối
+      BluetoothDevice? targetDevice;
       if (_connectedDevice != null &&
           _lastHardwareId?.toLowerCase() == hardwareId.toLowerCase() &&
-          _connectedDevice!.isConnected &&
-          _rxCharacteristic != null) {
-        final bool withoutResponse =
-            _rxCharacteristic!.properties.writeWithoutResponse && !_rxCharacteristic!.properties.write;
-        await _rxCharacteristic!.write(utf8.encode(payloadPrimary), withoutResponse: withoutResponse).timeout(const Duration(seconds: 2));
-        BleDebugLogger.logOutgoing(
-          hardwareId: hardwareId,
-          deviceName: _connectedDevice?.platformName,
-          phase: 'CONTROL',
-          charUuid: _rxCharacteristic!.uuid.toString(),
-          payload: payloadPrimary,
-        );
-        await Future.delayed(const Duration(milliseconds: 30));
-        await _rxCharacteristic!.write(utf8.encode("austec/$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
-        await Future.delayed(const Duration(milliseconds: 30));
-        await _rxCharacteristic!.write(utf8.encode("$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
-        await Future.delayed(const Duration(milliseconds: 30));
-        await _rxCharacteristic!.write(utf8.encode(actionNumber), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
-        debugPrint("[BLE Door Control] ⚡ Gửi lệnh trực tiếp BLE siêu tốc thành công: $payloadPrimary");
-        return true;
+          _connectedDevice!.isConnected) {
+        targetDevice = _connectedDevice;
       }
 
-      // 2. Tìm thiết bị BLE ở cự ly gần
-      BluetoothDevice? targetDevice;
-
-      // Kiểm tra danh sách thiết bị đã kết nối của hệ điều hành
-      try {
-        final connectedList = FlutterBluePlus.connectedDevices;
-        for (final dev in connectedList) {
-          final n = dev.platformName.toLowerCase();
-          if (n == hardwareId.toLowerCase() || n.contains(hardwareId.toLowerCase())) {
-            targetDevice = dev;
-            break;
-          }
-        }
-      } catch (_) {}
-
-      // Kiểm tra kết quả quét gần nhất
       if (targetDevice == null) {
-        final scanResults = FlutterBluePlus.lastScanResults;
-        for (final r in scanResults) {
+        try {
+          for (final dev in FlutterBluePlus.connectedDevices) {
+            final n = dev.platformName.toLowerCase();
+            if (n == hardwareId.toLowerCase() || n.contains(hardwareId.toLowerCase())) {
+              targetDevice = dev;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (targetDevice == null) {
+        for (final r in FlutterBluePlus.lastScanResults) {
           final n = (r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName).toLowerCase();
           if (n == hardwareId.toLowerCase() || n.contains(hardwareId.toLowerCase())) {
             targetDevice = r.device;
@@ -302,15 +341,10 @@ class BleDeviceControlService {
         }
       }
 
-      // Nếu chưa có, quét nhanh 1.5s để bắt sóng BLE
       if (targetDevice == null) {
         try {
-          if (FlutterBluePlus.isScanningNow) {
-            await FlutterBluePlus.stopScan();
-          }
-          await FlutterBluePlus.startScan(
-            timeout: const Duration(milliseconds: 1500),
-          );
+          if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
+          await FlutterBluePlus.startScan(timeout: const Duration(milliseconds: 1500));
           final freshResults = await FlutterBluePlus.scanResults.first.timeout(
             const Duration(milliseconds: 1600),
             onTimeout: () => FlutterBluePlus.lastScanResults,
@@ -330,53 +364,78 @@ class BleDeviceControlService {
         return false;
       }
 
-      // 3. Kết nối với thiết bị BLE
       if (!targetDevice.isConnected) {
         try {
-          if (FlutterBluePlus.isScanningNow) {
-            await FlutterBluePlus.stopScan();
-          }
+          if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
         } catch (_) {}
-
         await targetDevice.connect(
           license: License.nonprofit,
           timeout: const Duration(seconds: 3),
         ).timeout(const Duration(seconds: 4));
       }
 
-      // 4. Khám phá GATT Services & Characteristic RX
+      // 4. Khám phá GATT Services & Characteristic RX / TX
       final services = await targetDevice.discoverServices().timeout(const Duration(seconds: 3));
       BluetoothCharacteristic? rxChar;
+      BluetoothCharacteristic? txChar;
 
       for (final s in services) {
         final sUuid = s.uuid.toString().replaceAll('-', '').toUpperCase();
         if (sUuid.contains("6E400001")) {
           for (final c in s.characteristics) {
             final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
-            if (cUuid.contains("6E400002")) {
+            if (rxChar == null && cUuid.contains("6E400002")) {
               rxChar = c;
-              break;
+            }
+            if (txChar == null && (cUuid.contains("6E400003") || c.properties.notify)) {
+              txChar = c;
             }
           }
         }
-        if (rxChar != null) break;
       }
 
       // Fallback tìm trên tất cả các dịch vụ
-      if (rxChar == null) {
+      if (rxChar == null || txChar == null) {
         for (final s in services) {
           for (final c in s.characteristics) {
             final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
-            if (cUuid.contains("6E400002")) {
+            if (rxChar == null && cUuid.contains("6E400002")) {
               rxChar = c;
-              break;
+            }
+            if (txChar == null && (cUuid.contains("6E400003") || c.properties.notify)) {
+              txChar = c;
             }
           }
-          if (rxChar != null) break;
         }
       }
 
       if (rxChar != null) {
+        final Completer<bool> ackCompleter = Completer<bool>();
+        StreamSubscription<List<int>>? txSub;
+        if (txChar != null && (txChar.properties.notify || txChar.properties.indicate)) {
+          try {
+            await txChar.setNotifyValue(true);
+            txSub = txChar.onValueReceived.listen((bytes) {
+              final reply = utf8.decode(bytes, allowMalformed: true).trim();
+              BleDebugLogger.logIncoming(
+                hardwareId: hardwareId,
+                deviceName: targetDevice?.platformName,
+                phase: 'CONTROL',
+                charUuid: txChar?.uuid.toString(),
+                payload: reply,
+              );
+              if (!ackCompleter.isCompleted &&
+                  _matchesTwoWayBleTxOk(
+                    reply,
+                    code: actionNumber,
+                    expectedReply: "$payloadPrimary/OK",
+                  )) {
+                ackCompleter.complete(true);
+              }
+            });
+          } catch (_) {}
+        }
+
         final bool withoutResponse = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
         await rxChar.write(utf8.encode(payloadPrimary), withoutResponse: withoutResponse).timeout(const Duration(seconds: 2));
         BleDebugLogger.logOutgoing(
@@ -386,16 +445,33 @@ class BleDeviceControlService {
           charUuid: rxChar.uuid.toString(),
           payload: payloadPrimary,
         );
-        await Future.delayed(const Duration(milliseconds: 30));
-        await rxChar.write(utf8.encode("austec/$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
-        await Future.delayed(const Duration(milliseconds: 30));
-        await rxChar.write(utf8.encode("$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
-        await Future.delayed(const Duration(milliseconds: 30));
-        await rxChar.write(utf8.encode(actionNumber), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
+        if (!ackCompleter.isCompleted) {
+          await Future.delayed(const Duration(milliseconds: 40));
+          if (!ackCompleter.isCompleted) {
+            await rxChar.write(utf8.encode("USR-330967/$hardwareId/action/$actionNumber"), withoutResponse: withoutResponse).timeout(const Duration(seconds: 1));
+          }
+        }
 
-        debugPrint("[BLE Door Control] ✅ Đã truyền lệnh BLE trực tiếp tới rơ-le bo mạch ESP32: $payloadPrimary");
+        final int waitMs = (actionNumber == '11' || actionNumber == '12') ? 8500 : 2200;
+        final bool gotOk = await ackCompleter.future.timeout(
+          Duration(milliseconds: waitMs),
+          onTimeout: () => false,
+        );
+        await txSub?.cancel();
+
+        if (!gotOk) {
+          BleDebugLogger.logError(
+            hardwareId: hardwareId,
+            deviceName: targetDevice.platformName,
+            phase: 'CONTROL',
+            charUuid: txChar?.uuid.toString(),
+            payload: 'TIMEOUT: Không nhận được phản hồi $payloadPrimary/OK từ BLE TX',
+          );
+          return false;
+        }
+
+        debugPrint("[BLE Door Control] ✅ Xác nhận 2 chiều BLE TX (/OK) thành công: $payloadPrimary/OK");
         _connectedDevice = targetDevice;
-        _rxCharacteristic = rxChar;
         _lastHardwareId = hardwareId;
         return true;
       }
@@ -487,49 +563,68 @@ class BleDeviceControlService {
         }
         final services = await targetDevice.discoverServices();
         BluetoothCharacteristic? rxChar;
+        BluetoothCharacteristic? txChar;
 
-        // 1. Tìm Nordic UART RX Characteristic 6E400002 (chuẩn ocammoi)
+        // 1. Tìm Nordic UART RX (6E400002) & TX (6E400003) Characteristic
         for (final s in services) {
           final sUuid = s.uuid.toString().replaceAll('-', '').toUpperCase();
           if (sUuid.contains("6E400001")) {
             for (final c in s.characteristics) {
               final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
-              if (cUuid.contains("6E400002")) {
+              if (rxChar == null && cUuid.contains("6E400002")) {
                 rxChar = c;
-                break;
+              }
+              if (txChar == null && (cUuid.contains("6E400003") || c.properties.notify)) {
+                txChar = c;
               }
             }
           }
-          if (rxChar != null) break;
         }
 
-        // 2. Fallback tìm trên tất cả các dịch vụ (hỗ trợ cả UUID BEA5 hoặc characteristic có cờ write)
-        if (rxChar == null) {
+        // 2. Fallback tìm trên tất cả các dịch vụ
+        if (rxChar == null || txChar == null) {
           for (final s in services) {
             for (final c in s.characteristics) {
               final cUuid = c.uuid.toString().replaceAll('-', '').toUpperCase();
-              if (cUuid.contains("6E400002") || cUuid.contains("BEA5A000") || cUuid.contains("BEA5")) {
+              if (rxChar == null && (cUuid.contains("6E400002") || cUuid.contains("BEA5A000") || cUuid.contains("BEA5"))) {
                 rxChar = c;
-                break;
+              }
+              if (txChar == null && (cUuid.contains("6E400003") || c.properties.notify)) {
+                txChar = c;
               }
             }
-            if (rxChar != null) break;
           }
         }
 
         if (rxChar != null) {
+          final Completer<bool> ackCompleter = Completer<bool>();
+          StreamSubscription<List<int>>? txSub;
+          if (txChar != null && (txChar.properties.notify || txChar.properties.indicate)) {
+            try {
+              await txChar.setNotifyValue(true);
+              txSub = txChar.onValueReceived.listen((bytes) {
+                final reply = utf8.decode(bytes, allowMalformed: true).trim();
+                BleDebugLogger.logIncoming(
+                  hardwareId: hardwareId,
+                  deviceName: targetDevice?.platformName,
+                  phase: 'CONTROL',
+                  charUuid: txChar?.uuid.toString(),
+                  payload: reply,
+                );
+                if (!ackCompleter.isCompleted &&
+                    _matchesTwoWayBleTxOk(
+                      reply,
+                      code: socketCode,
+                      expectedReply: "$primaryPayload/OK",
+                    )) {
+                  ackCompleter.complete(true);
+                }
+              });
+            } catch (_) {}
+          }
+
           final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
-          // Gửi theo định dạng chuẩn ocammoi với user EEPROM phần cứng (USR-330967)
-          await rxChar.write(utf8.encode(eepromPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
-          BleDebugLogger.logOutgoing(
-            hardwareId: hardwareId,
-            deviceName: targetDevice.platformName,
-            phase: 'CONTROL',
-            charUuid: rxChar.uuid.toString(),
-            payload: eepromPayload,
-          );
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode(primaryPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+          await rxChar.write(utf8.encode(primaryPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
           BleDebugLogger.logOutgoing(
             hardwareId: hardwareId,
             deviceName: targetDevice.platformName,
@@ -537,23 +632,39 @@ class BleDeviceControlService {
             charUuid: rxChar.uuid.toString(),
             payload: primaryPayload,
           );
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode("austec/$hardwareId/action/$socketCode"), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode("$hardwareId/action/$socketCode"), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode(socketCode), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 30));
+          if (!ackCompleter.isCompleted) {
+            await Future.delayed(const Duration(milliseconds: 40));
+            if (!ackCompleter.isCompleted) {
+              await rxChar.write(utf8.encode(eepromPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+              BleDebugLogger.logOutgoing(
+                hardwareId: hardwareId,
+                deviceName: targetDevice.platformName,
+                phase: 'CONTROL',
+                charUuid: rxChar.uuid.toString(),
+                payload: eepromPayload,
+              );
+            }
+          }
 
-          // Kích hoạt đồng thời cả GPIO 3/4 (mã 3: ON, mã 4: OFF) với USR-330967
-          final altCode = (socketCode == "13" || socketCode == "1") ? "3" : "4";
-          await rxChar.write(utf8.encode("USR-330967/$hardwareId/action/$altCode"), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode("$uid/$hardwareId/action/$altCode"), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 30));
-          await rxChar.write(utf8.encode(altCode), withoutResponse: withoutResp).timeout(const Duration(seconds: 1));
+          final int waitMs = (socketCode == '11' || socketCode == '12') ? 8500 : 2200;
+          final bool gotOk = await ackCompleter.future.timeout(
+            Duration(milliseconds: waitMs),
+            onTimeout: () => false,
+          );
+          await txSub?.cancel();
 
-          debugPrint("[BLE Socket Control] ⚡ Đã truyền lệnh rơ-le ổ cắm $hardwareId: $primaryPayload");
+          if (!gotOk) {
+            BleDebugLogger.logError(
+              hardwareId: hardwareId,
+              deviceName: targetDevice.platformName,
+              phase: 'CONTROL',
+              charUuid: txChar?.uuid.toString(),
+              payload: 'TIMEOUT: Không nhận được phản hồi $primaryPayload/OK từ BLE TX',
+            );
+            return false;
+          }
+
+          debugPrint("[BLE Socket Control] ✅ Xác nhận 2 chiều BLE TX (/OK) thành công: $primaryPayload/OK");
           return true;
         }
       }
@@ -624,20 +735,48 @@ class BleDeviceControlService {
 
         final services = await targetDevice.discoverServices();
         BluetoothCharacteristic? rxChar;
+        BluetoothCharacteristic? txChar;
 
         for (final s in services) {
           for (final c in s.characteristics) {
             final cUuid = c.uuid.toString().toLowerCase().replaceAll('-', '');
             // BMS CHAR_COMMAND_UUID: 8258380b... hoặc BEA5
-            if (cUuid.contains("8258380b") || cUuid.contains("bea5") || (c.properties.write || c.properties.writeWithoutResponse)) {
+            if (rxChar == null && (cUuid.contains("8258380b") || cUuid.contains("bea5") || (c.properties.write || c.properties.writeWithoutResponse))) {
               rxChar = c;
-              break;
+            }
+            if (txChar == null && (cUuid.contains("beb5483e") || c.properties.notify)) {
+              txChar = c;
             }
           }
-          if (rxChar != null) break;
         }
 
         if (rxChar != null) {
+          final Completer<bool> ackCompleter = Completer<bool>();
+          StreamSubscription<List<int>>? txSub;
+          if (txChar != null && (txChar.properties.notify || txChar.properties.indicate)) {
+            try {
+              await txChar.setNotifyValue(true);
+              txSub = txChar.onValueReceived.listen((bytes) {
+                final reply = utf8.decode(bytes, allowMalformed: true).trim();
+                BleDebugLogger.logIncoming(
+                  hardwareId: hardwareId,
+                  deviceName: targetDevice?.platformName,
+                  phase: 'CONTROL',
+                  charUuid: txChar?.uuid.toString(),
+                  payload: reply,
+                );
+                if (!ackCompleter.isCompleted &&
+                    _matchesTwoWayBleTxOk(
+                      reply,
+                      code: command,
+                      expectedReply: "$command/OK",
+                    )) {
+                  ackCompleter.complete(true);
+                }
+              });
+            } catch (_) {}
+          }
+
           final bool withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
           await rxChar.write(utf8.encode(command), withoutResponse: withoutResp).timeout(const Duration(seconds: 3));
           BleDebugLogger.logOutgoing(
@@ -647,7 +786,24 @@ class BleDeviceControlService {
             charUuid: rxChar.uuid.toString(),
             payload: command,
           );
-          debugPrint("[BLE BMS Control] ⚡ Đã truyền lệnh xuống BMS qua BLE: $command");
+
+          final bool gotOk = await ackCompleter.future.timeout(
+            const Duration(milliseconds: 2200),
+            onTimeout: () => false,
+          );
+          await txSub?.cancel();
+          if (!gotOk) {
+            BleDebugLogger.logError(
+              hardwareId: hardwareId,
+              deviceName: targetDevice.platformName,
+              phase: 'CONTROL',
+              charUuid: txChar?.uuid.toString(),
+              payload: 'TIMEOUT: Không nhận được phản hồi $command/OK từ BLE TX',
+            );
+            return false;
+          }
+
+          debugPrint("[BLE BMS Control] ✅ Xác nhận 2 chiều BLE TX (/OK) thành công: $command/OK");
           return true;
         }
       }

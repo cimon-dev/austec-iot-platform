@@ -773,6 +773,7 @@ class DeviceProvisioningCatalog {
     'OPEN': ['OPEN', 'OPEN_DOOR', 'UP'],
     'CLOSE': ['CLOSE', 'CLOSE_DOOR', 'DOWN'],
     'STOP': ['STOP', 'STOP_DOOR', 'DUNG'],
+    'REVERSE_DIRECTION': ['REVERSE_DIRECTION', 'REVERSE_DOOR', '6'],
     'RF_SETUP': ['RF_SETUP', 'RF_PAIR_NEW'],
     'RF_CLEAR': ['RF_CLEAR', 'RF_CLEAR_ALL'],
     'TURN_ON': ['TURN_ON', 'ON', 'METER_POWER_ON', 'METER_ON'],

@@ -8,6 +8,7 @@ class WifiPickerSheet extends StatefulWidget {
   final bool isScanning;
   final Future<void> Function() onRefresh;
   final Function(String ssid) onSelectNetwork;
+  final VoidCallback? onScanQr;
 
   const WifiPickerSheet({
     super.key,
@@ -17,6 +18,7 @@ class WifiPickerSheet extends StatefulWidget {
     required this.isScanning,
     required this.onRefresh,
     required this.onSelectNetwork,
+    this.onScanQr,
   });
 
   @override
@@ -41,41 +43,45 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
   }
 
   void _showManualInputDialog() {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+    final fillCol = isDark ? AppTheme.surfaceDark : AppTheme.lightSurfaceRaised;
     _manualController.text = _searchFilter.trim();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: AppTheme.cyanAccent, width: 1.5),
         ),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.wifi, color: AppTheme.cyanAccent, size: 22),
-            SizedBox(width: 8),
-            Text("Nhập Tên Mạng Wi-Fi", style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            const Icon(Icons.wifi, color: AppTheme.cyanAccent, size: 22),
+            const SizedBox(width: 8),
+            Text("Nhập Tên Mạng Wi-Fi", style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold)),
           ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               "Nhập chính xác tên SSID của mạng Wi-Fi 2.4GHz gia đình bạn:",
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+              style: TextStyle(color: subCol, fontSize: 12),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _manualController,
               autofocus: true,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: TextStyle(color: textCol, fontSize: 14),
               decoration: InputDecoration(
                 labelText: "Tên Wi-Fi (SSID)",
                 hintText: "ví dụ: Manh Duc",
                 hintStyle: const TextStyle(color: AppTheme.textMuted),
                 filled: true,
-                fillColor: AppTheme.surfaceDark,
+                fillColor: fillCol,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
             ),
@@ -109,6 +115,12 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final subCol = isDark ? Colors.white70 : AppTheme.lightTextSecondary;
+    final fillCol = isDark ? AppTheme.surfaceDark : AppTheme.lightSurfaceRaised;
+
     final cleanFilter = _searchFilter.trim();
     final filtered = widget.availableNetworks
         .where((n) => n.toLowerCase().contains(cleanFilter.toLowerCase()))
@@ -119,10 +131,10 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.75,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: AppTheme.cyanAccent, width: 1.5)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: const Border(top: BorderSide(color: AppTheme.cyanAccent, width: 1.5)),
       ),
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -133,7 +145,7 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.white24,
+                color: isDark ? Colors.white24 : Colors.black12,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -148,33 +160,56 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                   const SizedBox(width: 8),
                   Text(
                     "Chọn Mạng Wi-Fi 2.4GHz (${widget.availableNetworks.length})",
-                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
-              InkWell(
-                onTap: () async {
-                  setState(() => _scanning = true);
-                  await widget.onRefresh();
-                  if (mounted) setState(() => _scanning = false);
-                },
-                child: Row(
-                  children: [
-                    const Icon(Icons.refresh_rounded, size: 16, color: AppTheme.cyanAccent),
-                    const SizedBox(width: 4),
-                    Text(
-                      _scanning ? "Đang quét..." : "Quét lại",
-                      style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  if (widget.onScanQr != null) ...[
+                    InkWell(
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        widget.onScanQr!();
+                      },
+                      child: const Row(
+                        children: [
+                          Icon(Icons.qr_code_scanner_rounded, size: 16, color: AppTheme.cyanAccent),
+                          SizedBox(width: 4),
+                          Text(
+                            "Quét QR",
+                            style: TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 12),
                   ],
-                ),
+                  InkWell(
+                    onTap: () async {
+                      setState(() => _scanning = true);
+                      await widget.onRefresh();
+                      if (mounted) setState(() => _scanning = false);
+                    },
+                    child: Row(
+                      children: [
+                        const Icon(Icons.refresh_rounded, size: 16, color: AppTheme.cyanAccent),
+                        const SizedBox(width: 4),
+                        Text(
+                          _scanning ? "Đang quét..." : "Quét lại",
+                          style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
           const SizedBox(height: 12),
           TextField(
             onChanged: (val) => setState(() => _searchFilter = val),
-            style: const TextStyle(color: Colors.white, fontSize: 13),
+            style: TextStyle(color: textCol, fontSize: 13),
             decoration: InputDecoration(
               hintText: "Tìm kiếm hoặc nhập tên Wi-Fi...",
               hintStyle: const TextStyle(color: AppTheme.textMuted),
@@ -186,7 +221,7 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                     )
                   : null,
               filled: true,
-              fillColor: AppTheme.surfaceDark,
+              fillColor: fillCol,
               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
@@ -207,7 +242,7 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                 leading: const Icon(Icons.add_circle_outline, color: AppTheme.cyanAccent, size: 20),
                 title: Text(
                   "Sử dụng tên: \"$cleanFilter\"",
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                  style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 subtitle: const Text("Chọn tên mạng này cho bo mạch", style: TextStyle(color: AppTheme.cyanAccent, fontSize: 11)),
                 trailing: const Icon(Icons.check_rounded, color: AppTheme.cyanAccent, size: 20),
@@ -226,9 +261,9 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                       children: [
                         const Icon(Icons.wifi_off_rounded, size: 40, color: AppTheme.textMuted),
                         const SizedBox(height: 12),
-                        const Text(
+                        Text(
                           "Chưa phát hiện mạng Wi-Fi tự động nào.",
-                          style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                          style: TextStyle(color: subCol, fontSize: 13),
                         ),
                         const SizedBox(height: 6),
                         const Text(
@@ -252,7 +287,7 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                   )
                 : ListView.separated(
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
+                    separatorBuilder: (_, __) => Divider(color: isDark ? Colors.white.withValues(alpha: 0.06) : AppTheme.lightBorder, height: 1),
                     itemBuilder: (context, idx) {
                       final net = filtered[idx];
                       final isCurrent = net == widget.currentWifiSsid;
@@ -265,13 +300,13 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                           Icons.wifi_rounded,
                           color: isCurrent
                               ? AppTheme.emeraldSuccess
-                              : (isSelected ? AppTheme.cyanAccent : Colors.white70),
+                              : (isSelected ? AppTheme.cyanAccent : subCol),
                           size: 20,
                         ),
                         title: Text(
                           net,
                           style: TextStyle(
-                            color: isCurrent || isSelected ? Colors.white : Colors.white70,
+                            color: isCurrent || isSelected ? textCol : subCol,
                             fontWeight: isCurrent || isSelected ? FontWeight.bold : FontWeight.normal,
                             fontSize: 13,
                           ),
@@ -284,7 +319,7 @@ class _WifiPickerSheetState extends State<WifiPickerSheet> {
                             : null,
                         trailing: isSelected
                             ? const Icon(Icons.check_circle_rounded, color: AppTheme.cyanAccent, size: 18)
-                            : const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 16),
+                            : Icon(Icons.chevron_right_rounded, color: isDark ? Colors.white38 : Colors.black38, size: 16),
                         onTap: () {
                           widget.onSelectNetwork(net);
                           Navigator.of(context).pop();
