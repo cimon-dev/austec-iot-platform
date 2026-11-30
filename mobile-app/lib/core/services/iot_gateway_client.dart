@@ -15,12 +15,18 @@ class CommandResult {
   final int latencyMs;
   final String message;
   final String cryptoSignature;
+  final String? learnedRfId;
+  final dynamic deletedRfId;
+  final List<Map<String, dynamic>>? rfRemotes;
 
   CommandResult({
     required this.success,
     required this.latencyMs,
     required this.message,
     required this.cryptoSignature,
+    this.learnedRfId,
+    this.deletedRfId,
+    this.rfRemotes,
   });
 }
 
@@ -217,6 +223,13 @@ class IoTGatewayClient {
         changed = true;
       }
     });
+    if (state['rf_remotes'] is List) {
+      device.rfRemoteCount = (state['rf_remotes'] as List).length;
+      changed = true;
+    } else if (state['rf_remote_count'] is num) {
+      device.rfRemoteCount = (state['rf_remote_count'] as num).toInt();
+      changed = true;
+    }
 
     if (device.category == DeviceCategory.rollerDoor) {
       final act = (state['action'] ?? '').toString().trim();
@@ -744,7 +757,8 @@ class IoTGatewayClient {
   }
 
   /// Nạp danh sách thiết bị thật từ Backend theo quyền sở hữu của người dùng hiện tại
-  Future<void> fetchDevicesFromBackend({String? token}) async {
+  /// [forceProbe]: Khi người dùng mới truy cập vào app hoặc mở danh sách thiết bị, ép Backend ping 2 chiều tất cả thiết bị ngay lập tức để lấy trạng thái mới nhất.
+  Future<void> fetchDevicesFromBackend({String? token, bool forceProbe = true}) async {
     final currentUserId = AuthService().currentUser?.id ?? "guest";
     if (_lastLoadedUserId != null && _lastLoadedUserId != currentUserId) {
       _devices.clear();
@@ -764,10 +778,11 @@ class IoTGatewayClient {
       // Đồng bộ danh mục giao thức động (tiền tố mới, chuỗi BLE) từ Backend trong nền
       DeviceProvisioningCatalog.syncFromBackend();
 
+      final probeQuery = forceProbe ? '?forceProbe=1' : '?forceProbe=0';
       final res = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/api/devices/my'),
+        Uri.parse('${ApiConfig.baseUrl}/api/devices/my$probeQuery'),
         headers: {'Authorization': 'Bearer $authToken'},
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(Duration(seconds: forceProbe ? 6 : 4));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -980,6 +995,10 @@ class IoTGatewayClient {
     final bool canChildLock = d['canChildLock'] == true || d['can_child_lock'] == true || uRole == FamilyRole.owner;
     final bool canConfig = d['canConfig'] == true || d['can_config'] == true || uRole == FamilyRole.owner;
 
+    final int rfCount = props['rf_remotes'] is List
+        ? (props['rf_remotes'] as List).length
+        : ((props['rf_remote_count'] as num?)?.toInt() ?? 0);
+
     return DeviceItem(
       id: d['id']?.toString() ?? hwId,
       hardwareId: hwId,
@@ -1015,6 +1034,7 @@ class IoTGatewayClient {
       canChildLock: canChildLock,
       canConfig: canConfig,
       positionPercent: pos,
+      rfRemoteCount: rfCount,
       batteryPercent: (props['battery_pct'] as num?)?.toInt() ?? 92,
       motorCurrentA: (props['motor_current'] as num?)?.toDouble() ?? 2.4,
       acVoltage: (props['ac_voltage'] as num?)?.toDouble() ?? 220.0,
@@ -1063,6 +1083,9 @@ class IoTGatewayClient {
     final startTime = DateTime.now();
     String cryptoSig = "SIG-${DateTime.now().millisecondsSinceEpoch}";
     int netLatency = 120;
+    String? learnedRfIdFromServer;
+    dynamic deletedRfIdFromServer;
+    List<Map<String, dynamic>>? rfRemotesFromServer;
 
     final device = findByHardwareId(hardwareId);
     if (device != null) {
@@ -1247,6 +1270,18 @@ class IoTGatewayClient {
             netLatency = (data['latencyMs'] as num).toInt();
           } else if (innerResult?['latencyMs'] != null) {
             netLatency = (innerResult!['latencyMs'] as num).toInt();
+          }
+          if (innerResult?['learnedRfId'] != null) {
+            learnedRfIdFromServer = innerResult!['learnedRfId'].toString();
+          }
+          if (innerResult?['deletedRfId'] != null) {
+            deletedRfIdFromServer = innerResult!['deletedRfId'];
+          }
+          if (innerResult?['rfRemotes'] is List) {
+            rfRemotesFromServer = (innerResult!['rfRemotes'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
           }
           final bool outerOk = data['success'] == true;
           final bool innerOk = innerResult == null || innerResult['success'] != false;
@@ -1520,14 +1555,64 @@ class IoTGatewayClient {
           message: "Đã dừng thiết bị",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "RF_SETUP" || action == "RF_CLEAR" || action == "RF_PAIR_NEW" || action == "RF_CLEAR_ALL") {
+      } else if (action == "RF_SETUP" || action == "RF_CLEAR" || action == "RF_PAIR_NEW" || action == "RF_CLEAR_ALL" || action == "RF_DELETE_ONE") {
         final isSetup = action == "RF_SETUP" || action == "RF_PAIR_NEW";
         final currentActor = AuthService().currentUser?.fullName ?? "Chủ nhà";
+
+        List<Map<String, dynamic>> currentRemotes = [];
+        final rawList = device.currentProperties['rf_remotes'];
+        if (rawList is List) {
+          for (int i = 0; i < rawList.length; i++) {
+            final item = rawList[i];
+            if (item is Map) {
+              currentRemotes.add({
+                'rfId': (item['rfId'] ?? item['id'] ?? 'RF-${i + 1}').toString().trim(),
+                'name': (item['name'] ?? 'Tay cầm ${i + 1}').toString().trim(),
+                if (item['createdAt'] != null) 'createdAt': item['createdAt'].toString(),
+              });
+            }
+          }
+        }
+
+        if (rfRemotesFromServer != null) {
+          currentRemotes = rfRemotesFromServer;
+        } else if (isSetup) {
+          final newRfId = (learnedRfIdFromServer != null && learnedRfIdFromServer.trim().isNotEmpty)
+              ? learnedRfIdFromServer.trim()
+              : "RF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}";
+          learnedRfIdFromServer = newRfId;
+          if (!currentRemotes.any((r) => r['rfId']?.toString() == newRfId)) {
+            int nextNum = currentRemotes.length + 1;
+            final usedNames = currentRemotes.map((r) => (r['name'] ?? '').toString().toLowerCase()).toSet();
+            while (usedNames.contains('tay cầm $nextNum')) {
+              nextNum++;
+            }
+            currentRemotes.add({
+              'rfId': newRfId,
+              'name': 'Tay cầm $nextNum',
+              'createdAt': DateTime.now().toIso8601String(),
+            });
+          }
+        } else {
+          final reqRfId = deletedRfIdFromServer ?? parameters?['rfId'];
+          final reqRfIdStr = reqRfId?.toString().trim() ?? '12';
+          if (reqRfId == 12 || reqRfIdStr == '12' || action == "RF_CLEAR_ALL") {
+            currentRemotes = [];
+          } else {
+            currentRemotes.removeWhere((r) => r['rfId']?.toString().trim() == reqRfIdStr);
+          }
+        }
+
+        device.currentProperties['rf_remotes'] = currentRemotes;
+        device.currentProperties['rf_remote_count'] = currentRemotes.length;
+        device.rfRemoteCount = currentRemotes.length;
+        unawaited(saveDevicesToLocalCache());
+
         device.auditLogs.insert(
           0,
           AuditLog(
             time: nowStr,
-            action: isSetup ? "Ghép tay cầm mới" : "Xóa tay cầm",
+            action: isSetup ? "Học tay cầm RF mới" : "Xóa tay cầm RF",
             actionCode: isSetup ? 11 : 12,
             triggeredBy: currentActor,
             deviceCode: device.hardwareId,
@@ -1537,8 +1622,13 @@ class IoTGatewayClient {
         return CommandResult(
           success: true,
           latencyMs: netLatency,
-          message: isSetup ? "Đã bật chế độ ghép tay cầm mới" : "Đã xóa toàn bộ tay cầm",
+          message: isSetup
+              ? "Đã học tay cầm RF mới thành công${learnedRfIdFromServer != null ? ' (rfId: $learnedRfIdFromServer)' : ''}!"
+              : "Đã xóa tay cầm RF thành công!",
           cryptoSignature: cryptoSig,
+          learnedRfId: learnedRfIdFromServer,
+          deletedRfId: deletedRfIdFromServer ?? parameters?['rfId'],
+          rfRemotes: currentRemotes,
         );
       } else if (action == "STREAM_START" || action == "TAKE_SNAPSHOT" || action == "STREAM_STOP") {
         final currentActor = AuthService().currentUser?.fullName ?? "Chủ nhà";

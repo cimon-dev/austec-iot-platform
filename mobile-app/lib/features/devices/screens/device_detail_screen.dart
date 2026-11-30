@@ -190,10 +190,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Background đặc trưng AUSTEC (Đồng bộ Dark / Light Mode)
+            // Background đặc trưng AUSTEC
             Positioned.fill(
               child: Image.asset(
-                isDark ? 'assets/austec_banner_new.png' : 'assets/austec_banner_light.png',
+                'assets/austec_banner_new.png',
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
                 errorBuilder: (_, __, ___) => Container(color: bg),
@@ -201,9 +201,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
             Positioned.fill(
               child: Container(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.74)
-                    : Colors.white.withValues(alpha: 0.56),
+                color: Colors.black.withValues(alpha: isDark ? 0.74 : 0.58),
               ),
             ),
             SafeArea(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -119,18 +120,141 @@ class WifiQrScannerSheet extends StatefulWidget {
   State<WifiQrScannerSheet> createState() => _WifiQrScannerSheetState();
 }
 
-class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
-  final MobileScannerController _scannerController = MobileScannerController(
-    detectionSpeed: DetectionSpeed.noDuplicates,
-    formats: const [BarcodeFormat.qrCode],
-  );
+class _WifiQrScannerSheetState extends State<WifiQrScannerSheet>
+    with WidgetsBindingObserver {
+  late MobileScannerController _scannerController;
+  StreamSubscription<Object?>? _barcodeSub;
   bool _handled = false;
   bool _torchOn = false;
+  bool _isStarting = true;
+  String? _startError;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _createAndStartController();
+  }
+
+  void _createAndStartController() {
+    _scannerController = MobileScannerController(
+      autoStart: false,
+      detectionSpeed: DetectionSpeed.normal,
+      facing: CameraFacing.back,
+      torchEnabled: false,
+      formats: const [BarcodeFormat.qrCode],
+    );
+    _barcodeSub?.cancel();
+    _barcodeSub = _scannerController.barcodes.listen(_handleCapture);
+
+    // Đợi hoạt ảnh mở BottomSheet ổn định rồi mới khởi động Camera để tránh CameraX Surface冲突 ("An unexpected error occurred")
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 220), () {
+        if (mounted) {
+          _startCameraSafe();
+        }
+      });
+    });
+  }
+
+  Future<void> _startCameraSafe() async {
+    if (!mounted) return;
+    setState(() {
+      _isStarting = true;
+      _startError = null;
+    });
+    try {
+      await _scannerController.start();
+      if (mounted) {
+        setState(() {
+          _isStarting = false;
+          _startError = null;
+        });
+      }
+    } on MobileScannerException catch (e) {
+      if (!mounted) return;
+      // Nếu lỗi khởi tạo lần đầu do surface chưa kịp attach -> tự động thử lại sau 350ms
+      if (e.errorCode == MobileScannerErrorCode.controllerAlreadyInitialized) {
+        setState(() => _isStarting = false);
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!mounted) return;
+      try {
+        await _scannerController.start();
+        if (mounted) {
+          setState(() {
+            _isStarting = false;
+            _startError = null;
+          });
+        }
+        return;
+      } catch (_) {}
+
+      if (mounted) {
+        setState(() {
+          _isStarting = false;
+          _startError = _friendlyScannerError(e);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isStarting = false;
+          _startError = "Không thể khởi động camera: $e";
+        });
+      }
+    }
+  }
+
+  String _friendlyScannerError(MobileScannerException error) {
+    switch (error.errorCode) {
+      case MobileScannerErrorCode.permissionDenied:
+        return "Ứng dụng chưa được cấp quyền truy cập Camera. Vui lòng cấp quyền Camera hoặc bấm nút 'Chụp ảnh mã QR bằng Camera' bên dưới.";
+      case MobileScannerErrorCode.unsupported:
+        return "Thiết bị này không hỗ trợ quét trực tiếp. Bạn có thể bấm nút chụp ảnh hoặc chọn ảnh mã QR từ thư viện bên dưới.";
+      default:
+        return error.errorDetails?.message ??
+            "Camera đang bận hoặc chưa sẵn sàng. Hãy bấm 'Thử mở lại Camera' hoặc chụp ảnh mã QR bên dưới.";
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_scannerController.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _barcodeSub ??= _scannerController.barcodes.listen(_handleCapture);
+        unawaited(_scannerController.start());
+        break;
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        unawaited(_barcodeSub?.cancel());
+        _barcodeSub = null;
+        unawaited(_scannerController.stop());
+        break;
+    }
+  }
 
   @override
   void dispose() {
-    _scannerController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_barcodeSub?.cancel());
+    _barcodeSub = null;
+    unawaited(_scannerController.dispose());
     super.dispose();
+  }
+
+  void _handleCapture(BarcodeCapture capture) {
+    for (final barcode in capture.barcodes) {
+      final raw = barcode.rawValue;
+      if (raw != null && raw.trim().isNotEmpty) {
+        _handleRawValue(raw);
+        break;
+      }
+    }
   }
 
   void _handleRawValue(String? rawValue) {
@@ -144,11 +268,24 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
     Navigator.of(context).pop(parsed);
   }
 
-  Future<void> _pickQrFromGallery() async {
+  Future<void> _pickOrCaptureQrImage(ImageSource source) async {
     try {
+      // Tạm dừng luồng live preview trước khi mở Camera hệ thống / Thư viện để tránh xung đột phần cứng Camera
+      try {
+        await _scannerController.stop();
+      } catch (_) {}
+
       final picker = ImagePicker();
-      final XFile? file = await picker.pickImage(source: ImageSource.gallery);
-      if (file == null) return;
+      final XFile? file = await picker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 92,
+      );
+      if (file == null) {
+        if (mounted) unawaited(_startCameraSafe());
+        return;
+      }
       final BarcodeCapture? capture = await _scannerController.analyzeImage(file.path);
       if (!mounted) return;
       if (capture != null && capture.barcodes.isNotEmpty) {
@@ -159,10 +296,21 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
           }
         }
       }
-      AppToast.showWarning("Không tìm thấy mã QR Wi-Fi trong ảnh đã chọn.");
+      AppToast.showWarning("Không tìm thấy mã QR Wi-Fi trong ảnh. Hãy đưa mã QR rõ nét hơn.");
+      if (mounted) unawaited(_startCameraSafe());
     } catch (e) {
       AppToast.showError("Không thể đọc mã QR từ ảnh: $e");
+      if (mounted) unawaited(_startCameraSafe());
     }
+  }
+
+  Future<void> _retryCamera() async {
+    try {
+      await _barcodeSub?.cancel();
+      await _scannerController.dispose();
+    } catch (_) {}
+    if (!mounted) return;
+    _createAndStartController();
   }
 
   @override
@@ -174,7 +322,7 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
     final borderCol = isDark ? const Color(0xFF26324A) : AppTheme.lightBorder;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.78,
+      height: MediaQuery.of(context).size.height * 0.80,
       decoration: BoxDecoration(
         color: sheetBg,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -231,29 +379,110 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                   children: [
                     MobileScanner(
                       controller: _scannerController,
-                      onDetect: (capture) {
-                        for (final barcode in capture.barcodes) {
-                          if (barcode.rawValue != null && barcode.rawValue!.isNotEmpty) {
-                            _handleRawValue(barcode.rawValue);
-                            break;
-                          }
-                        }
+                      onDetect: _handleCapture,
+                      errorBuilder: (context, error, child) {
+                        final msg = _startError ?? _friendlyScannerError(error);
+                        return Container(
+                          color: const Color(0xFF0B1120),
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.camera_enhance_rounded,
+                                color: AppTheme.cyanAccent,
+                                size: 42,
+                              ),
+                              const SizedBox(height: 12),
+                              const Text(
+                                "Chưa mở được khung quét trực tiếp",
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                msg,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppTheme.brandBlue,
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: _retryCamera,
+                                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                                    label: const Text("Thử mở lại Camera"),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.cyanAccent,
+                                      side: const BorderSide(color: AppTheme.cyanAccent),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: () => _pickOrCaptureQrImage(ImageSource.camera),
+                                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                                    label: const Text("Chụp ảnh QR"),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
                       },
                     ),
+                    if (_isStarting)
+                      Container(
+                        color: Colors.black54,
+                        child: const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(color: AppTheme.cyanAccent),
+                              SizedBox(height: 12),
+                              Text(
+                                "Đang khởi động Camera quét QR...",
+                                style: TextStyle(color: Colors.white, fontSize: 12.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     // Khung ngắm QR
-                    Center(
-                      child: Container(
-                        width: 220,
-                        height: 220,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: AppTheme.cyanAccent, width: 2.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.cyanAccent.withValues(alpha: 0.2),
-                              blurRadius: 16,
-                            ),
-                          ],
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          width: 220,
+                          height: 220,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppTheme.cyanAccent, width: 2.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.cyanAccent.withValues(alpha: 0.2),
+                                blurRadius: 16,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -261,17 +490,38 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                       Positioned(
                         top: 12,
                         right: 12,
-                        child: IconButton(
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.black54,
-                            foregroundColor: _torchOn ? AppTheme.amberWarning : Colors.white,
-                          ),
-                          icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded),
-                          tooltip: "Đèn Flash",
-                          onPressed: () async {
-                            await _scannerController.toggleTorch();
-                            if (mounted) setState(() => _torchOn = !_torchOn);
-                          },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black54,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.cameraswitch_rounded, size: 20),
+                              tooltip: "Đổi Camera",
+                              onPressed: () async {
+                                try {
+                                  await _scannerController.switchCamera();
+                                } catch (_) {}
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black54,
+                                foregroundColor: _torchOn ? AppTheme.amberWarning : Colors.white,
+                              ),
+                              icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded, size: 20),
+                              tooltip: "Đèn Flash",
+                              onPressed: () async {
+                                try {
+                                  await _scannerController.toggleTorch();
+                                  if (mounted) setState(() => _torchOn = !_torchOn);
+                                } catch (_) {}
+                              },
+                            ),
+                          ],
                         ),
                       ),
                   ],
@@ -279,28 +529,51 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           if (!kIsWeb)
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppTheme.cyanAccent,
-                  side: const BorderSide(color: AppTheme.cyanAccent, width: 1.2),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.brandBlue,
+                        side: const BorderSide(color: AppTheme.brandBlue, width: 1.2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () => _pickOrCaptureQrImage(ImageSource.camera),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 17),
+                      label: const Text(
+                        "Chụp ảnh QR",
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                    ),
+                  ),
                 ),
-                onPressed: _pickQrFromGallery,
-                icon: const Icon(Icons.photo_library_outlined, size: 18),
-                label: const Text(
-                  "Chọn ảnh mã QR từ thư viện máy",
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.cyanAccent,
+                        side: const BorderSide(color: AppTheme.cyanAccent, width: 1.2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () => _pickOrCaptureQrImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined, size: 17),
+                      label: const Text(
+                        "Chọn ảnh từ máy",
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
         ],
       ),
     );
   }
 }
-

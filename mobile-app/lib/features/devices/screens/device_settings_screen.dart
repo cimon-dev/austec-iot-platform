@@ -289,111 +289,391 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
   }
 
   void _openRfRemoteSheet() {
-    final isDark = AppTheme.isDarkMode;
-    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
-
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    "Quản Lý Tay Cầm RF",
-                    style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        bool isLearning = false;
+        String? deletingRfId;
+
+        List<Map<String, dynamic>> readRemotes() {
+          final raw = widget.device.currentProperties['rf_remotes'];
+          if (raw is List) {
+            final out = <Map<String, dynamic>>[];
+            for (int i = 0; i < raw.length; i++) {
+              final item = raw[i];
+              if (item is Map) {
+                out.add({
+                  'rfId': (item['rfId'] ?? item['id'] ?? 'RF-${i + 1}').toString().trim(),
+                  'name': (item['name'] ?? 'Tay cầm ${i + 1}').toString().trim(),
+                  if (item['createdAt'] != null) 'createdAt': item['createdAt'].toString(),
+                });
+              }
+            }
+            return out;
+          }
+          return [];
+        }
+
+        Future<void> saveRemotesList(
+          List<Map<String, dynamic>> nextList,
+          StateSetter setSheetState,
+        ) async {
+          widget.device.currentProperties['rf_remotes'] = nextList;
+          widget.device.currentProperties['rf_remote_count'] = nextList.length;
+          widget.device.rfRemoteCount = nextList.length;
+          if (mounted) setState(() {});
+          setSheetState(() {});
+          await _gateway.updateDeviceProperties(widget.device.hardwareId, {
+            'rf_remotes': nextList,
+            'rf_remote_count': nextList.length,
+          });
+        }
+
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final isDark = AppTheme.isDarkMode;
+            final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+            final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+            final remotes = readRemotes();
+
+            Future<void> handleLearnNewRemote() async {
+              if (isLearning || deletingRfId != null) return;
+              setSheetState(() => isLearning = true);
+
+              final res = await _gateway.sendCommand(
+                hardwareId: widget.device.hardwareId,
+                action: "RF_SETUP",
+              );
+
+              if (!ctx.mounted) return;
+              setSheetState(() => isLearning = false);
+
+              if (res.success) {
+                if (mounted) setState(() {});
+                setSheetState(() {});
+                final latest = readRemotes();
+                final lastRemote = latest.isNotEmpty ? latest.last : null;
+                AppToast.showSuccess(
+                  lastRemote != null
+                      ? "Đã học thành công ${lastRemote['name']} (rfId: ${lastRemote['rfId']})!"
+                      : res.message,
+                );
+              } else {
+                AppToast.showError(
+                  res.message.isNotEmpty
+                      ? res.message
+                      : "Không nhận được mã tay cầm RF từ mạch (timeout). Hãy thử lại.",
+                );
+              }
+            }
+
+            Future<void> handleDeleteRemote({String? rfId}) async {
+              if (isLearning || deletingRfId != null) return;
+              final bool isDeleteAll = rfId == null || rfId == '12';
+              setSheetState(() => deletingRfId = isDeleteAll ? 'ALL' : rfId);
+
+              final res = await _gateway.sendCommand(
+                hardwareId: widget.device.hardwareId,
+                action: isDeleteAll ? "RF_CLEAR_ALL" : "RF_CLEAR",
+                parameters: {'rfId': isDeleteAll ? 12 : rfId},
+              );
+
+              if (!ctx.mounted) return;
+              setSheetState(() => deletingRfId = null);
+
+              if (res.success) {
+                final current = readRemotes();
+                final updated = isDeleteAll
+                    ? <Map<String, dynamic>>[]
+                    : current.where((r) => r['rfId']?.toString() != rfId).toList();
+                await saveRemotesList(updated, setSheetState);
+                AppToast.showSuccess(
+                  isDeleteAll
+                      ? "Đã xóa toàn bộ tay cầm RF trên mạch (rfId: 12)!"
+                      : "Đã xóa tay cầm RF (rfId: $rfId)!",
+                );
+              } else {
+                AppToast.showError(
+                  res.message.isNotEmpty
+                      ? res.message
+                      : "Không thể xóa tay cầm RF. Vui lòng kiểm tra kết nối thiết bị.",
+                );
+              }
+            }
+
+            Future<void> showRenameRemoteDialog(Map<String, dynamic> remote) async {
+              final targetRfId = (remote['rfId'] ?? '').toString();
+              final currentName = (remote['name'] ?? 'Tay cầm').toString();
+              final ctrl = TextEditingController(text: currentName);
+
+              final newName = await showDialog<String>(
+                context: ctx,
+                builder: (dlgCtx) => AlertDialog(
+                  backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  title: Text(
+                    "Đổi tên tay cầm RF",
+                    style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close, color: textCol),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _buildRemoteItem("Tay cầm 1 (Chính)", "Mã: RF-433-A834", true),
-              const SizedBox(height: 8),
-              _buildRemoteItem("Tay cầm 2 (Phụ gara)", "Mã: RF-433-B912", true),
-              const SizedBox(height: 8),
-              _buildRemoteItem("Tay cầm 3 (Dự phòng)", "Mã: RF-433-C001", false),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop(true);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text("Đang ở chế độ ghép nối... Nhấn nút bất kỳ trên Remote mới."),
-                        backgroundColor: AppTheme.blueAccent,
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Mã định danh phần cứng: rfId = $targetRfId",
+                        style: const TextStyle(
+                          color: AppTheme.brandBlue,
+                          fontSize: 11.5,
+                          fontFamily: "monospace",
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                    );
-                  },
-                  icon: Icon(Icons.add, color: textCol),
-                  label: Text("Học lệnh Remote mới", style: TextStyle(color: textCol)),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        style: TextStyle(color: textCol, fontSize: 14),
+                        decoration: InputDecoration(
+                          labelText: "Tên tay cầm hiển thị",
+                          labelStyle: TextStyle(color: subCol, fontSize: 12.5),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dlgCtx).pop(),
+                      child: const Text("Hủy"),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.brandBlue,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
+                      child: const Text("Lưu tên"),
+                    ),
+                  ],
+                ),
+              );
+
+              if (newName != null && newName.isNotEmpty) {
+                final list = readRemotes();
+                for (final r in list) {
+                  if (r['rfId']?.toString() == targetRfId) {
+                    r['name'] = newName;
+                  }
+                }
+                await saveRemotesList(list, setSheetState);
+                AppToast.showSuccess("Đã đổi tên thành '$newName' (rfId: $targetRfId)");
+              }
+            }
+
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.82,
+              ),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border(
+                  top: BorderSide(
+                    color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder,
+                    width: 1.5,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-            ],
-          ),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                16,
+                20,
+                20 + MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.settings_remote_rounded, color: AppTheme.brandBlue, size: 22),
+                          const SizedBox(width: 8),
+                          Text(
+                            "Quản Lý Tay Cầm RF (${remotes.length})",
+                            style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close, color: textCol),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    "Khi bấm Học tay cầm mới (cmd: 11), hãy nhấn nút trên tay cầm RF thực tế để mạch gửi rfId về hệ thống.",
+                    style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
+                  ),
+                  const SizedBox(height: 14),
+                  if (remotes.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(Icons.sensors_off_rounded, color: subCol, size: 32),
+                          const SizedBox(height: 8),
+                          Text(
+                            "Chưa có tay cầm RF nào được học",
+                            style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            "Nhấn nút 'Học lệnh tay cầm RF mới' bên dưới để thêm Tay cầm 1, Tay cầm 2...",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: subCol, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: remotes.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final item = remotes[idx];
+                          final rfId = (item['rfId'] ?? '').toString();
+                          final rName = (item['name'] ?? 'Tay cầm ${idx + 1}').toString();
+                          final isDeletingThis = deletingRfId == rfId;
+
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.brandBlue.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(Icons.radio_button_checked, color: AppTheme.brandBlue, size: 19),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        rName,
+                                        style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 13.5),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        "rfId: $rfId",
+                                        style: TextStyle(color: subCol, fontSize: 11, fontFamily: "monospace"),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: "Đổi tên tay cầm",
+                                  icon: Icon(Icons.edit_outlined, size: 18, color: textCol),
+                                  onPressed: () => showRenameRemoteDialog(item),
+                                ),
+                                isDeletingThis
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.roseDanger),
+                                      )
+                                    : IconButton(
+                                        tooltip: "Xóa tay cầm này (cmd: 12, rfId: $rfId)",
+                                        icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppTheme.roseDanger),
+                                        onPressed: () => handleDeleteRemote(rfId: rfId),
+                                      ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: isLearning ? null : handleLearnNewRemote,
+                      icon: isLearning
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 20),
+                      label: Text(
+                        isLearning
+                            ? "ĐANG CHỜ NHẤN NÚT TRÊN TAY CẦM RF..."
+                            : "Học lệnh tay cầm RF mới (cmd: 11)",
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.brandBlue,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                  if (remotes.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 42,
+                      child: OutlinedButton.icon(
+                        onPressed: (isLearning || deletingRfId != null)
+                            ? null
+                            : () => handleDeleteRemote(rfId: '12'),
+                        icon: deletingRfId == 'ALL'
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.crimsonDanger),
+                              )
+                            : const Icon(Icons.delete_sweep_outlined, color: AppTheme.crimsonDanger, size: 19),
+                        label: const Text(
+                          "Xóa tất cả tay cầm RF (cmd: 12, rfId: 12)",
+                          style: TextStyle(color: AppTheme.crimsonDanger, fontWeight: FontWeight.bold, fontSize: 12.5),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: AppTheme.crimsonDanger, width: 1.2),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
         );
       },
-    );
-  }
-
-  Widget _buildRemoteItem(String name, String code, bool isActive) {
-    final isDark = AppTheme.isDarkMode;
-    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.radio_button_checked, color: isActive ? (isDark ? Colors.white : Colors.black) : AppTheme.textMuted, size: 20),
-          const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 13)),
-              Text(code, style: TextStyle(color: AppTheme.textMuted, fontSize: 11, fontFamily: "monospace")),
-            ],
-          ),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: isActive ? AppTheme.emeraldSuccess.withValues(alpha: 0.15) : (isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              isActive ? "Đang bật" : "Đã khóa",
-              style: TextStyle(
-                color: isActive ? AppTheme.emeraldSuccess : AppTheme.textMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -691,12 +971,23 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     final iconCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     final isRollerDoor = widget.device.category == DeviceCategory.rollerDoor;
+    final hwLower = widget.device.hardwareId.toLowerCase();
+    final modelLower = widget.device.modelCode.toLowerCase();
     final isWallDoor = isRollerDoor && (
-      widget.device.hardwareId.toLowerCase().contains('amtuong') ||
-      widget.device.hardwareId.toLowerCase().contains('eco') ||
-      widget.device.modelCode.toLowerCase().contains('eco')
+      hwLower.contains('amtuong') ||
+      hwLower.contains('eco') ||
+      modelLower.contains('eco') ||
+      modelLower.contains('inwall')
     );
-    final hasRfRemote = isRollerDoor && !isWallDoor;
+    final isCentralDoor = isRollerDoor && !isWallDoor && (
+      modelLower.contains('door_hub_wifrftt') ||
+      hwLower.startsWith('wifirf') ||
+      hwLower.startsWith('wifrf') ||
+      hwLower.startsWith('cuacuon') ||
+      hwLower.startsWith('vvcucuon') ||
+      hwLower.startsWith('at-door')
+    );
+    final hasRfRemote = isCentralDoor;
     final isSmartMetter = widget.device.category == DeviceCategory.energyManage ||
       widget.device.modelCode.contains('SmartMetter') ||
       widget.device.hardwareId.contains('SmartMetter');
@@ -1198,56 +1489,59 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             ),
             const SizedBox(height: 20),
 
-            // CARD 5: TAY CẦM RF VÀ CHIA SẺ
-            _buildSectionHeader("KẾT NỐI VÀ CHIA SẺ"),
-            Container(
-              decoration: _cardBox(isDark),
-              child: Column(
-                children: [
-                  if (hasRfRemote) ...[
-                    ListTile(
-                      leading: Icon(Icons.radio_button_checked, color: iconCol, size: 22),
-                      title: Text("Tay cầm điều khiển RF", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppTheme.brandBlue.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
+            // CARD 5: TAY CẦM RF (CHỈ CỬA CUỐN TRUNG TÂM) VÀ CHIA SẺ
+            if (hasRfRemote || widget.device.userRole == FamilyRole.owner) ...[
+              _buildSectionHeader("KẾT NỐI VÀ CHIA SẺ"),
+              Container(
+                decoration: _cardBox(isDark),
+                child: Column(
+                  children: [
+                    if (hasRfRemote) ...[
+                      ListTile(
+                        leading: Icon(Icons.radio_button_checked, color: iconCol, size: 22),
+                        title: Text("Tay cầm điều khiển RF", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: AppTheme.brandBlue.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                "${(widget.device.currentProperties['rf_remotes'] is List ? (widget.device.currentProperties['rf_remotes'] as List).length : widget.device.rfRemoteCount)} tay cầm",
+                                style: const TextStyle(color: AppTheme.brandBlue, fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
                             ),
-                            child: Text(
-                              "${widget.device.rfRemoteCount} remote",
-                              style: const TextStyle(color: AppTheme.brandBlue, fontSize: 11, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Icon(Icons.arrow_forward_ios, size: 14, color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
-                        ],
+                            const SizedBox(width: 6),
+                            Icon(Icons.arrow_forward_ios, size: 14, color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
+                          ],
+                        ),
+                        onTap: _openRfRemoteSheet,
                       ),
-                      onTap: _openRfRemoteSheet,
-                    ),
-                    Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
+                      if (widget.device.userRole == FamilyRole.owner)
+                        Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
+                    ],
+                    if (widget.device.userRole == FamilyRole.owner)
+                      ListTile(
+                        leading: Icon(Icons.group_outlined, color: iconCol, size: 22),
+                        title: Text("Phân quyền thành viên", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
+                        trailing: Icon(Icons.arrow_forward_ios, size: 14, color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
+                        onTap: () {
+                          Navigator.of(context).push(MaterialPageRoute(
+                            builder: (context) => FamilySharingScreen(
+                              initialDevice: widget.device,
+                              initialHardwareId: widget.device.hardwareId,
+                            ),
+                          ));
+                        },
+                      ),
                   ],
-                  if (widget.device.userRole == FamilyRole.owner)
-                    ListTile(
-                      leading: Icon(Icons.group_outlined, color: iconCol, size: 22),
-                      title: Text("Phân quyền thành viên", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
-                      trailing: Icon(Icons.arrow_forward_ios, size: 14, color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
-                      onTap: () {
-                        Navigator.of(context).push(MaterialPageRoute(
-                          builder: (context) => FamilySharingScreen(
-                            initialDevice: widget.device,
-                            initialHardwareId: widget.device.hardwareId,
-                          ),
-                        ));
-                      },
-                    ),
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
+            ],
 
             // CARD 6: THUỘC TÍNH MẪU THƯƠNG PHẨM (DYNAMIC SCHEMA TỪ WEB ADMIN)
             _buildDynamicPropertiesCard(isDark, textCol),

@@ -18,6 +18,10 @@ export interface CommandResponse {
   ackStatus: AckStatus;
   latencyMs: number;
   message: string;
+  ackPayload?: string;
+  learnedRfId?: string;
+  deletedRfId?: string | number;
+  rfRemotes?: Array<{ rfId: string; name: string; createdAt?: string }>;
   deviceState?: Record<string, any>;
   resolvedActionCode?: string;
   resolvedCanonicalAction?: string;
@@ -177,10 +181,21 @@ export class CommandService {
           REVERSE_DIRECTION: '6',
           REVERSE_DOOR: '6',
           '6': '6',
-          RF_SETUP: '11',
-          RF_PAIR_NEW: '11',
-          RF_CLEAR: '12',
-          RF_CLEAR_ALL: '12',
+          RF_SETUP: JSON.stringify({ cmd: 11 }),
+          RF_PAIR_NEW: JSON.stringify({ cmd: 11 }),
+          RF_CLEAR: JSON.stringify({
+            cmd: 12,
+            rfId: (req.params?.rfId !== undefined && req.params?.rfId !== null && String(req.params.rfId).trim() !== '' && String(req.params.rfId).trim() !== '12')
+              ? String(req.params.rfId).trim()
+              : 12,
+          }),
+          RF_CLEAR_ALL: JSON.stringify({ cmd: 12, rfId: 12 }),
+          RF_DELETE_ONE: JSON.stringify({
+            cmd: 12,
+            rfId: (req.params?.rfId !== undefined && req.params?.rfId !== null && String(req.params.rfId).trim() !== '')
+              ? String(req.params.rfId).trim()
+              : 12,
+          }),
         };
         actionCode = actionMap[req.command] || req.command || '3';
       }
@@ -220,6 +235,7 @@ export class CommandService {
     const skipStrictAck = ackMode !== 'STRICT_2WAY_ACK';
     const canonicalAction = (resolvedSpec?.canonicalAction || req.command || '').trim().toUpperCase();
 
+    let rawAckPayload: string | undefined;
     if (this.mqttGateway) {
       const configuredMediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
       const configuredRtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
@@ -245,6 +261,7 @@ export class CommandService {
       );
 
       const ack = await ackPromise;
+      rawAckPayload = ack.payload;
       if (!ack.success) {
         await this.mqttGateway.markDeviceOffline(req.hardwareId);
         const latencyMs = Math.round(performance.now() - startTime);
@@ -340,11 +357,29 @@ export class CommandService {
       latencyMs,
     });
 
+    let learnedRfId: string | undefined;
+    let deletedRfId: string | number | undefined;
+    if (rawAckPayload && rawAckPayload.trim().startsWith('{') && rawAckPayload.trim().endsWith('}')) {
+      try {
+        const parsedAck = JSON.parse(rawAckPayload.trim());
+        const ackCmd = Number(parsedAck.cmd ?? parsedAck.action);
+        const ackRfId = parsedAck.rfId ?? parsedAck.rf_id;
+        if (ackCmd === 11 && ackRfId !== undefined && ackRfId !== null && String(ackRfId).trim() !== '') {
+          learnedRfId = String(ackRfId).trim();
+        } else if (ackCmd === 12 && ackRfId !== undefined && ackRfId !== null) {
+          deletedRfId = (String(ackRfId).trim() === '12' || ackRfId === 12) ? 12 : String(ackRfId).trim();
+        }
+      } catch (_) {}
+    }
+
     return {
       success: true,
       ackStatus: 'SUCCESS',
       latencyMs,
       message: 'Thực hiện thành công',
+      ackPayload: rawAckPayload,
+      learnedRfId,
+      deletedRfId,
       deviceState: updatedProperties,
       resolvedActionCode: actionCode,
       resolvedCanonicalAction: canonicalAction,

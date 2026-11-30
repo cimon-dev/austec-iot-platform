@@ -255,7 +255,7 @@ class DeviceItem {
     this.accessStartTime = "08:00",
     this.accessEndTime = "17:00",
     List<bool>? accessDays,
-    this.rfRemoteCount = 3,
+    this.rfRemoteCount = 0,
     this.motorCurrentA = 2.45,
     this.acVoltage = 221.4,
     this.deviceIp = "192.168.1.135",

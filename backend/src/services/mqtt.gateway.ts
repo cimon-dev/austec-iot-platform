@@ -140,12 +140,25 @@ export class MqttGateway {
           return true;
         }
 
-        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"action":"1"} / {"code":"13"} / {"ack":"1/OK"})
+        // 2. Hỗ trợ phản hồi JSON của firmware gốc (ví dụ WIFIRF_TT: {"cmd":1} / {"cmd":11,"rfId":"..."} / {"cmd":12,"rfId":12})
         if (parsedJson) {
+          let expJsonCmd: string | null = null;
+          if (exp.startsWith('{') && exp.endsWith('}')) {
+            try {
+              const ep = JSON.parse(exp);
+              if (ep.cmd !== undefined) expJsonCmd = stripOkSuffix(String(ep.cmd));
+            } catch (_) {}
+          }
           const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd, parsedJson.status]
             .filter((v) => v !== undefined && v !== null)
             .map((v) => stripOkSuffix(String(v)));
-          if (candidates.includes(normalizedExpCode) || candidates.includes(expLower)) return true;
+          if (
+            candidates.includes(normalizedExpCode) ||
+            candidates.includes(expLower) ||
+            (expJsonCmd && candidates.includes(expJsonCmd))
+          ) {
+            return true;
+          }
         }
       }
       return false;
@@ -887,11 +900,13 @@ export class MqttGateway {
           return;
         }
 
-        // Hỗ trợ cả plain text ("1","2","3","4","5","6"), hậu tố "/OK" ("1/OK", "{user}/{hwId}/action/1/OK") lẫn JSON ({"cmd":1})
+        // Hỗ trợ cả plain text ("1","2","3","4","5","6"), hậu tố "/OK" ("1/OK", "{user}/{hwId}/action/1/OK") lẫn JSON ({"cmd":1}, {"cmd":11,"rfId":"..."}, {"cmd":12,"rfId":"..."})
         let actionVal = cleanPayload.trim();
+        let parsedActionJson: Record<string, any> | null = null;
         if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
           try {
             const parsed = JSON.parse(cleanPayload);
+            parsedActionJson = parsed;
             if (parsed.cmd !== undefined && parsed.cmd !== null) {
               actionVal = String(parsed.cmd).trim();
             } else if (parsed.action !== undefined && parsed.action !== null) {
@@ -907,6 +922,90 @@ export class MqttGateway {
         }
 
         console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi rơ-le/cảm biến: Action = ${actionVal} (${canonAction || 'raw'})`);
+
+        // Xử lý phản hồi Học tay RF (cmd: 11, rfId) & Xóa tay RF (cmd: 12, rfId || 12) từ Cửa cuốn trung tâm
+        if (actionVal === '11' || actionVal === '12' || canonAction === 'RF_SETUP' || canonAction === 'RF_CLEAR') {
+          const rawRfId = parsedActionJson?.rfId ?? parsedActionJson?.rf_id;
+          let updatedRemotes: Array<{ rfId: string; name: string; createdAt?: string }> | null = null;
+          try {
+            const curRes = await this.postgresService.query(
+              `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
+              [hwId]
+            );
+            const curProps = curRes?.rows?.[0]?.current_properties || {};
+            const remotes: Array<{ rfId: string; name: string; createdAt?: string }> = Array.isArray(curProps.rf_remotes)
+              ? curProps.rf_remotes.map((r: any, idx: number) => ({
+                  rfId: String(r?.rfId ?? r?.id ?? `RF-${idx + 1}`).trim(),
+                  name: String(r?.name ?? `Tay cầm ${idx + 1}`).trim(),
+                  createdAt: r?.createdAt || new Date().toISOString(),
+                }))
+              : [];
+
+            if ((actionVal === '11' || canonAction === 'RF_SETUP') && rawRfId !== undefined && rawRfId !== null && String(rawRfId).trim() !== '') {
+              const newRfId = String(rawRfId).trim();
+              const existingIdx = remotes.findIndex((r) => r.rfId === newRfId);
+              if (existingIdx < 0) {
+                // Tự động đặt tên lần lượt: Tay cầm 1, Tay cầm 2...
+                let nextNum = remotes.length + 1;
+                const usedNames = new Set(remotes.map((r) => r.name.toLowerCase()));
+                while (usedNames.has(`tay cầm ${nextNum}`)) {
+                  nextNum++;
+                }
+                remotes.push({
+                  rfId: newRfId,
+                  name: `Tay cầm ${nextNum}`,
+                  createdAt: new Date().toISOString(),
+                });
+              }
+              updatedRemotes = remotes;
+            } else if (actionVal === '12' || canonAction === 'RF_CLEAR') {
+              const rfIdStr = rawRfId !== undefined && rawRfId !== null ? String(rawRfId).trim() : '12';
+              if (rfIdStr === '12' || rawRfId === 12) {
+                // Xóa tất cả tay cầm
+                updatedRemotes = [];
+              } else {
+                // Xóa 1 tay cầm theo đúng rfId
+                updatedRemotes = remotes.filter((r) => r.rfId !== rfIdStr);
+              }
+            }
+
+            if (updatedRemotes !== null) {
+              await this.postgresService.query(
+                `UPDATE device_instances
+                 SET is_online = true,
+                     last_heartbeat = NOW()::text,
+                     current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('rf_remotes', $2::jsonb, 'rf_remote_count', $3::int)
+                 WHERE LOWER(hardware_id) = LOWER($1)`,
+                [hwId, JSON.stringify(updatedRemotes), updatedRemotes.length]
+              );
+              const cached = await this.hotCache.getDeviceState(hwId);
+              const nextProps = {
+                ...(cached?.currentProperties || {}),
+                rf_remotes: updatedRemotes,
+                rf_remote_count: updatedRemotes.length,
+              };
+              await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: nextProps, lastHeartbeat: new Date().toISOString() });
+            } else {
+              await this.postgresService.query(
+                `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
+                [hwId]
+              );
+            }
+          } catch (_) { }
+
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, {
+              isOnline: true,
+              action: actionVal,
+              rfId: rawRfId !== undefined && rawRfId !== null ? String(rawRfId).trim() : undefined,
+              ...(updatedRemotes !== null ? { rf_remotes: updatedRemotes, rf_remote_count: updatedRemotes.length } : {}),
+              lastHeartbeat: new Date().toISOString(),
+            });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
+        }
+
         if (canonAction === 'REVERSE_DIRECTION' || actionVal === '6') {
           try {
             await this.postgresService.query(
@@ -1361,7 +1460,7 @@ export class MqttGateway {
     } catch (_) { }
 
     // 2. Kiểm tra gói tin INCOMING thực sự GẦN ĐÂY
-    const hasRecentMsg = this.messageHistory.some((m) => {
+    const hasRecentMsg = !forceProbe && this.messageHistory.some((m) => {
       if (m.direction !== 'INCOMING') return false;
       const msgTime = m.timestampMs ?? new Date(m.timestamp).getTime();
       if (isNaN(msgTime) || (nowMs - msgTime) > FRESH_WINDOW_MS) return false;

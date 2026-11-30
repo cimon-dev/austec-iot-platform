@@ -652,6 +652,50 @@ export class ProtocolRegistryService {
       };
     }
 
+    // Xử lý lệnh Học RF (cmd 11) và Xóa RF (cmd 12) của Cửa cuốn trung tâm theo chuẩn JSON:
+    // - Học RF: {"cmd":11} -> phản hồi {"cmd":11,"rfId":"..."}
+    // - Xóa RF: {"cmd":12,"rfId":"<rfId>"} (xóa 1) hoặc {"cmd":12,"rfId":12} (xóa tất cả)
+    const isCentralDoor = d.modelCode === 'DOOR_HUB_WIFRFTT' || d.id === 'door-hub-wifirf-tt';
+    if (isCentralDoor && (effectiveCmd === 'RF_SETUP' || effectiveCmd === 'RF_PAIR_NEW' || matchedRule?.canonicalAction?.toUpperCase() === 'RF_SETUP')) {
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'RF_SETUP',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: JSON.stringify({ cmd: 11 }),
+        expectedAckCodes: ['11', '11/OK', '{"cmd":11}'],
+        timeoutMs: matchedRule?.timeoutMs || 12000,
+        ackMode: d.control.ackMode,
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
+    }
+
+    if (isCentralDoor && (effectiveCmd === 'RF_CLEAR' || effectiveCmd === 'RF_CLEAR_ALL' || effectiveCmd === 'RF_DELETE_ONE' || matchedRule?.canonicalAction?.toUpperCase() === 'RF_CLEAR')) {
+      const rawRfId = params?.rfId ?? params?.rf_id;
+      const rfIdPayload = (rawRfId === undefined || rawRfId === null || String(rawRfId).trim() === '' || String(rawRfId).trim() === '12' || effectiveCmd === 'RF_CLEAR_ALL')
+        ? 12
+        : String(rawRfId).trim();
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'RF_CLEAR',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: JSON.stringify({ cmd: 12, rfId: rfIdPayload }),
+        expectedAckCodes: ['12', '12/OK', '{"cmd":12}'],
+        timeoutMs: matchedRule?.timeoutMs || 10000,
+        ackMode: d.control.ackMode,
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
+    }
+
     // Xử lý lệnh Công tơ bổ sung theo mã cũ trong PDF (3 → DAILY_CLOSING)
     if (isMeter && cmdUpper === '3') {
       matchedRule = commands.find((c) => c.canonicalAction.toUpperCase() === 'DAILY_CLOSING') || matchedRule;

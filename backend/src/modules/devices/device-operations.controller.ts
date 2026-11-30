@@ -175,6 +175,8 @@ export class DeviceOperationsController {
 
         const limit = req.query.limit ? parseInt(req.query.limit as string) : undefined;
         const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
+        const forceProbeParam = String(req.query.forceProbe ?? req.query.probe ?? '1').toLowerCase();
+        const shouldForceLiveProbe = forceProbeParam !== '0' && forceProbeParam !== 'false';
 
         if (result.rows.length > 0) {
           const devices = await Promise.all(result.rows.map(async r => {
@@ -221,16 +223,22 @@ export class DeviceOperationsController {
                     this.client.query('UPDATE device_instances SET is_online = $1 WHERE hardware_id = $2', [isOnline, r.hardware_id]).catch(() => {});
                   }
                 } else {
-                  // Cửa cuốn & Ổ cắm: nếu đang offline HOẶC last_heartbeat cũ hơn ngưỡng động -> xác thực lại 2 chiều
+                  // Mỗi khi người dùng truy cập (shouldForceLiveProbe = true), quét trực tiếp trạng thái thực tế của tất cả thiết bị sở hữu mà không cần đợi BE quét định kỳ
                   const staleThresholdMs =
                     regInfo?.device.pairing.offlineTimeoutSec && regInfo.device.pairing.offlineTimeoutSec > 0
                       ? Math.max(15000, regInfo.device.pairing.offlineTimeoutSec * 1500)
                       : 45000;
                   const hbMs = r.last_heartbeat ? new Date(r.last_heartbeat).getTime() : 0;
-                  const isStale = !hbMs || isNaN(hbMs) || (Date.now() - hbMs) > staleThresholdMs;
-                  if (!isOnline || isStale) {
-                    const realOnline = Boolean(await this.mqttGateway.isHardwareOnline(r.hardware_id, r.owner_id || targetUser.id, isStale));
-                    if (realOnline !== isOnline) {
+                  const isStale = shouldForceLiveProbe || !hbMs || isNaN(hbMs) || (Date.now() - hbMs) > staleThresholdMs;
+                  if (shouldForceLiveProbe || !isOnline || isStale) {
+                    const realOnline = Boolean(
+                      await this.mqttGateway.isHardwareOnline(
+                        r.hardware_id,
+                        r.owner_id || targetUser.id,
+                        shouldForceLiveProbe || isStale
+                      )
+                    );
+                    if (realOnline !== isOnline || (realOnline && shouldForceLiveProbe)) {
                       isOnline = realOnline;
                       this.client.query(
                         `UPDATE device_instances SET is_online = $1${isOnline ? ', last_heartbeat = NOW()::text' : ''} WHERE hardware_id = $2`,
@@ -1101,6 +1109,65 @@ export class DeviceOperationsController {
              WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
             [hardwareId]
           );
+        } else if (
+          canonicalCmd === 'RF_SETUP' ||
+          canonicalCmd === 'RF_CLEAR' ||
+          command === 'RF_SETUP' ||
+          command === 'RF_PAIR_NEW' ||
+          command === 'RF_CLEAR' ||
+          command === 'RF_CLEAR_ALL' ||
+          command === 'RF_DELETE_ONE' ||
+          command === '11' ||
+          command === '12'
+        ) {
+          // Lấy danh sách rf_remotes mới nhất đã được MqttGateway cập nhật khi nhận pub/action {"cmd":11,"rfId":"..."} hoặc {"cmd":12,"rfId":...}
+          const rfRowRes = await this.client.query(
+            `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+            [hardwareId]
+          );
+          const curProps = rfRowRes.rows[0]?.current_properties || {};
+          let remotes: Array<{ rfId: string; name: string; createdAt?: string }> = Array.isArray(curProps.rf_remotes)
+            ? curProps.rf_remotes
+            : [];
+
+          // Phòng trường hợp MqttGateway resolvePendingAck chạy trước khi UPDATE DB xong, đảm bảo đồng bộ lại tại đây
+          if ((canonicalCmd === 'RF_SETUP' || command === 'RF_SETUP' || command === 'RF_PAIR_NEW' || command === '11') && result.learnedRfId) {
+            const newRfId = String(result.learnedRfId).trim();
+            if (newRfId && !remotes.some((r: any) => String(r?.rfId).trim() === newRfId)) {
+              let nextNum = remotes.length + 1;
+              const usedNames = new Set(remotes.map((r: any) => String(r?.name || '').toLowerCase()));
+              while (usedNames.has(`tay cầm ${nextNum}`)) {
+                nextNum++;
+              }
+              remotes = [
+                ...remotes,
+                { rfId: newRfId, name: `Tay cầm ${nextNum}`, createdAt: new Date().toISOString() },
+              ];
+              await this.client.query(
+                `UPDATE device_instances
+                 SET current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('rf_remotes', $2::jsonb, 'rf_remote_count', $3::int),
+                     last_heartbeat = NOW()
+                 WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+                [hardwareId, JSON.stringify(remotes), remotes.length]
+              );
+            }
+          } else if (canonicalCmd === 'RF_CLEAR' || command === 'RF_CLEAR' || command === 'RF_CLEAR_ALL' || command === 'RF_DELETE_ONE' || command === '12') {
+            const targetDel = result.deletedRfId ?? params?.rfId ?? 12;
+            const targetDelStr = String(targetDel).trim();
+            if (targetDel === 12 || targetDelStr === '12' || command === 'RF_CLEAR_ALL') {
+              remotes = [];
+            } else {
+              remotes = remotes.filter((r: any) => String(r?.rfId).trim() !== targetDelStr);
+            }
+            await this.client.query(
+              `UPDATE device_instances
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('rf_remotes', $2::jsonb, 'rf_remote_count', $3::int),
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId, JSON.stringify(remotes), remotes.length]
+            );
+          }
+          result.rfRemotes = remotes;
         } else {
           const rawCmdUpper = (canonicalCmd || command || '').toUpperCase();
           const normalizedDoorState =

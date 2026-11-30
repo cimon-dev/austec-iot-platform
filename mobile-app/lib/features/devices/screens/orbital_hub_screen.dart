@@ -25,7 +25,7 @@ class OrbitalHubScreen extends StatefulWidget {
 }
 
 class _OrbitalHubScreenState extends State<OrbitalHubScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late AnimationController _pulseController;
   final IoTGatewayClient _gateway = IoTGatewayClient();
   int _selectedBottomNavIndex = 0;
@@ -87,6 +87,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
       duration: AppMotion.normal,
@@ -142,7 +143,18 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && AuthService().isLoggedIn) {
+      // Mỗi khi người dùng mở lại ứng dụng -> quét trực tiếp trạng thái thực tế của tất cả thiết bị sở hữu ngay lập tức
+      _gateway.fetchDevicesFromBackend(token: AuthService().token, forceProbe: true).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pulseController.dispose();
     _clockTimer.cancel();
     _notiTimer?.cancel();
@@ -933,7 +945,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
       children: [
         Positioned.fill(
           child: Image.asset(
-            isDark ? "assets/austec_banner_new.png" : "assets/austec_banner_light.png",
+            "assets/austec_banner_new.png",
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) {
               return Container(color: AppTheme.dynamicBackground);
@@ -942,9 +954,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
         ),
         Positioned.fill(
           child: Container(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.65)
-                : Colors.white.withValues(alpha: 0.52),
+            color: Colors.black.withValues(alpha: isDark ? 0.65 : 0.45),
           ),
         ),
         Column(
