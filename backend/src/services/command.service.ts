@@ -263,7 +263,10 @@ export class CommandService {
       const ack = await ackPromise;
       rawAckPayload = ack.payload;
       if (!ack.success) {
-        await this.mqttGateway.markDeviceOffline(req.hardwareId);
+        const isRfLearn = canonicalAction === 'RF_SETUP' || req.command === 'RF_SETUP' || req.command === 'RF_PAIR_NEW' || req.command === '11';
+        if (!isRfLearn) {
+          await this.mqttGateway.markDeviceOffline(req.hardwareId);
+        }
         const latencyMs = Math.round(performance.now() - startTime);
         this.blackboxService.logCommand({
           hardwareId: req.hardwareId,
@@ -280,7 +283,9 @@ export class CommandService {
           success: false,
           ackStatus: 'TIMEOUT',
           latencyMs,
-          message: 'Không thể điều khiển thiết bị. Thiết bị đã chuyển sang ngoại tuyến.',
+          message: isRfLearn
+            ? 'Thêm mới thất bại, vui lòng thử lại (không nhận được phản hồi từ mạch sau 10 giây).'
+            : 'Không thể điều khiển thiết bị. Thiết bị đã chuyển sang ngoại tuyến.',
         };
       }
     } else {

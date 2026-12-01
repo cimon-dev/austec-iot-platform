@@ -1309,7 +1309,17 @@ class IoTGatewayClient {
         }
 
         // Cloud không nhận được ACK từ thiết bị (VD: thiết bị mất Wi-Fi đã tự bật BLE) -> tự động chuyển sang BLE!
+        // Riêng học tay cầm RF (RF_SETUP / cmd 11) đang Online mà timeout 10s -> KHÔNG đánh dấu thiết bị offline và không kéo dài thêm BLE fallback
+        final bool isRfSetupCmd = action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11";
         if (!isSuccess) {
+          if (isRfSetupCmd) {
+            return CommandResult(
+              success: false,
+              latencyMs: netLatency,
+              message: errorMessage ?? 'Thêm mới thất bại, vui lòng thử lại.',
+              cryptoSignature: cryptoSig,
+            );
+          }
           if (supportsBleControl && !triedBle) {
             triedBle = true;
             bleSuccess = await trySendBleFallback();

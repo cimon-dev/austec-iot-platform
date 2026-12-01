@@ -6,6 +6,7 @@ import '../../../core/services/iot_gateway_client.dart';
 import '../../../core/utils/app_toast.dart';
 import '../../auth/auth.dart';
 import '../../family_sharing/screens/family_sharing_screen.dart';
+import '../widgets/rf_learning_dialog.dart';
 
 class DeviceSettingsScreen extends StatefulWidget {
   final DeviceItem device;
@@ -342,15 +343,17 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               if (isLearning || deletingRfId != null) return;
               setSheetState(() => isLearning = true);
 
-              final res = await _gateway.sendCommand(
+              final res = await RfLearningDialog.show(
+                ctx,
                 hardwareId: widget.device.hardwareId,
-                action: "RF_SETUP",
+                gateway: _gateway,
+                timeoutSeconds: 10,
               );
 
               if (!ctx.mounted) return;
               setSheetState(() => isLearning = false);
 
-              if (res.success) {
+              if (res != null && res.success) {
                 if (mounted) setState(() {});
                 setSheetState(() {});
                 final latest = readRemotes();
@@ -359,12 +362,6 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                   lastRemote != null
                       ? "Đã học thành công ${lastRemote['name']} (rfId: ${lastRemote['rfId']})!"
                       : res.message,
-                );
-              } else {
-                AppToast.showError(
-                  res.message.isNotEmpty
-                      ? res.message
-                      : "Không nhận được mã tay cầm RF từ mạch (timeout). Hãy thử lại.",
                 );
               }
             }

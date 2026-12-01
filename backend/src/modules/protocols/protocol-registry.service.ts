@@ -665,7 +665,7 @@ export class ProtocolRegistryService {
         uplinkTopic: d.control.uplinkTopic,
         actionCode: JSON.stringify({ cmd: 11 }),
         expectedAckCodes: ['11', '11/OK', '{"cmd":11}'],
-        timeoutMs: matchedRule?.timeoutMs || 12000,
+        timeoutMs: 10000,
         ackMode: d.control.ackMode,
         isSocket,
         isCamera,

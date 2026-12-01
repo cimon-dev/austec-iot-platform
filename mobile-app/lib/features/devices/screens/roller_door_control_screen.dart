@@ -12,6 +12,7 @@ import 'device_history_screen.dart';
 import 'device_settings_screen.dart';
 import 'camera_landscape_fullscreen_viewer.dart';
 import '../widgets/camera_webrtc_player.dart';
+import '../widgets/rf_learning_dialog.dart';
 import '../../cskh/domain/entities/chat_device_item.dart';
 import '../../../core/utils/app_toast.dart';
 
@@ -855,15 +856,17 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
               if (isLearning || deletingRfId != null) return;
               setSheetState(() => isLearning = true);
 
-              final res = await _gateway.sendCommand(
+              final res = await RfLearningDialog.show(
+                ctx,
                 hardwareId: _device.hardwareId,
-                action: "RF_SETUP",
+                gateway: _gateway,
+                timeoutSeconds: 10,
               );
 
               if (!ctx.mounted) return;
               setSheetState(() => isLearning = false);
 
-              if (res.success) {
+              if (res != null && res.success) {
                 if (mounted) setState(() {});
                 setSheetState(() {});
                 final latest = _readRfRemotes();
@@ -872,12 +875,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                   lastRemote != null
                       ? "Đã học thành công ${lastRemote['name']} (rfId: ${lastRemote['rfId']})!"
                       : res.message,
-                );
-              } else {
-                AppToast.showError(
-                  res.message.isNotEmpty
-                      ? res.message
-                      : "Không nhận được mã tay cầm RF từ mạch (timeout). Hãy thử lại.",
                 );
               }
             }
