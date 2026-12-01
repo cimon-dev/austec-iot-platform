@@ -64,6 +64,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   bool _isChatButtonDismissed = false;
 
   StreamSubscription? _deviceUpdateSub;
+  StreamSubscription? _devicesRefreshedSub;
   List<dynamic> _realNotifications = [];
   Timer? _notiTimer;
 
@@ -111,9 +112,12 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
     _deviceUpdateSub = _gateway.onDeviceUpdated.listen((_) {
       if (mounted) setState(() {});
     });
+    _devicesRefreshedSub = _gateway.onDevicesRefreshed.listen((_) {
+      if (mounted) setState(() {});
+    });
 
-    // Nạp danh sách thiết bị thật của người dùng từ Backend API (kèm offline fallback)
-    _gateway.fetchDevicesFromBackend(token: AuthService().token).then((_) {
+    // Mỗi khi vào màn hình chính (sau đăng nhập hoặc mở lại app) -> reload toàn bộ hồ sơ + danh sách thiết bị (bắt thiết bị mới được chia sẻ)
+    _gateway.reloadAllDevicesForCurrentUser(token: AuthService().token, forceProbe: true).then((_) {
       if (mounted) setState(() {});
     });
 
@@ -145,8 +149,9 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && AuthService().isLoggedIn) {
-      // Mỗi khi người dùng mở lại ứng dụng -> quét trực tiếp trạng thái thực tế của tất cả thiết bị sở hữu ngay lập tức
-      _gateway.fetchDevicesFromBackend(token: AuthService().token, forceProbe: true).then((_) {
+      // Mỗi khi người dùng quay lại ứng dụng -> reload toàn bộ hồ sơ, danh sách thiết bị (kể cả thiết bị mới chia sẻ) và quét trạng thái trực tiếp
+      _fetchNotifications();
+      _gateway.reloadAllDevicesForCurrentUser(token: AuthService().token, forceProbe: true).then((_) {
         if (mounted) setState(() {});
       });
     }
@@ -159,6 +164,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
     _clockTimer.cancel();
     _notiTimer?.cancel();
     _deviceUpdateSub?.cancel();
+    _devicesRefreshedSub?.cancel();
     _gateway.stopRealtimeStatusSync();
     super.dispose();
   }

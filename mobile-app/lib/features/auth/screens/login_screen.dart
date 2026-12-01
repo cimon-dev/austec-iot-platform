@@ -93,7 +93,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (res.success) {
       // Xóa sạch bộ nhớ thiết bị cũ và nạp thiết bị mới của đúng tài khoản vừa đăng nhập
       IoTGatewayClient().clearAllDevices();
-      await IoTGatewayClient().fetchDevicesFromBackend(token: res.user?.token);
+      await IoTGatewayClient().reloadAllDevicesForCurrentUser(token: res.user?.token, forceProbe: true);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -124,7 +124,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (res.success) {
       IoTGatewayClient().clearAllDevices();
-      await IoTGatewayClient().fetchDevicesFromBackend(token: res.user?.token);
+      await IoTGatewayClient().reloadAllDevicesForCurrentUser(token: res.user?.token, forceProbe: true);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -155,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (res.success) {
       IoTGatewayClient().clearAllDevices();
-      await IoTGatewayClient().fetchDevicesFromBackend(token: res.user?.token);
+      await IoTGatewayClient().reloadAllDevicesForCurrentUser(token: res.user?.token, forceProbe: true);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(

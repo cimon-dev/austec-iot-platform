@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:austec_iot_mobile/core/constants/api_config.dart';
 import 'package:austec_iot_mobile/core/constants/app_theme.dart';
@@ -37,6 +38,10 @@ class _AustecIoTAppState extends State<AustecIoTApp> {
         AuthService().init(),
         IoTGatewayClient().loadDevicesFromLocalCache(),
       ]);
+      // Mỗi lần mở lại app khi đã đăng nhập -> nạp mới hồ sơ & toàn bộ danh sách thiết bị (bắt luôn thiết bị vừa được chia sẻ)
+      if (AuthService().isLoggedIn) {
+        unawaited(IoTGatewayClient().reloadAllDevicesForCurrentUser(forceProbe: true));
+      }
     } catch (_) {}
 
     final elapsed = DateTime.now().difference(startTime);

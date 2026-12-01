@@ -38,6 +38,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
   int _cameraOffset = 0;
   static const int _batchSize = 5; // 4-6 camera mỗi lần
   StreamSubscription<DeviceItem>? _deviceUpdateSub;
+  StreamSubscription<void>? _devicesRefreshedSub;
 
   @override
   void initState() {
@@ -45,6 +46,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     WidgetsBinding.instance.addObserver(this);
 
     _deviceUpdateSub = _gateway.onDeviceUpdated.listen((_) {
+      if (mounted) {
+        _pagedCameras.removeWhere(
+            (c) => _gateway.findByHardwareId(c.hardwareId) == null);
+        setState(() {});
+      }
+    });
+    _devicesRefreshedSub = _gateway.onDevicesRefreshed.listen((_) {
       if (mounted) {
         _pagedCameras.removeWhere(
             (c) => _gateway.findByHardwareId(c.hardwareId) == null);
@@ -72,6 +80,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _deviceUpdateSub?.cancel();
+    _devicesRefreshedSub?.cancel();
     _scrollController.dispose();
 
     // Dừng toàn bộ luồng camera khi thoát danh sách (Gửi mã 14)
@@ -165,6 +174,16 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
 
   Future<void> _executePreviewAction(DeviceItem device, String action,
       [Map<String, dynamic>? params]) async {
+    if (device.category == DeviceCategory.rollerDoor) {
+      if (action == "STOP_DOOR") {
+        _gateway.freezeDoorMotionAtCurrentPosition(device.hardwareId);
+        _gateway.triggerStopHighlight(device.hardwareId);
+      } else if (action == "OPEN_DOOR" && device.isMoving && device.movingDirection == 'down') {
+        _gateway.freezeDoorMotionAtCurrentPosition(device.hardwareId);
+      } else if (action == "CLOSE_DOOR" && device.isMoving && device.movingDirection == 'up') {
+        _gateway.freezeDoorMotionAtCurrentPosition(device.hardwareId);
+      }
+    }
     setState(() => _isProcessing = true);
     final res = await _gateway.sendCommand(
       hardwareId: device.hardwareId,
@@ -1222,31 +1241,39 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
   }
 
   // 1. Cửa cuốn 4 preview buttons: KHÓA (Đỏ), MỞ (Xanh lá), DỪNG (Vàng), ĐÓNG (Xanh lam) - ONLY ICON TRÁNH DẤU 3 CHẤM
+  // Chỉ duy nhất nút đang thao tác sáng đậm; hoàn tất mờ về ban đầu; nút Dừng sáng 1s rồi tự tắt
   Widget _buildRollerDoorPreviewButtons(DeviceItem device) {
     final isChildLock = device.isChildLockActive;
+    final bool isOpening = !isChildLock && device.isMoving && device.movingDirection == 'up';
+    final bool isClosing = !isChildLock && device.isMoving && device.movingDirection == 'down';
+    final bool isStopActive = !isChildLock && device.isStopHighlighted && !isOpening && !isClosing;
 
     return Row(
       children: [
         // 1. Khóa an toàn trẻ em - MÀU ĐỎ (ONLY ICON)
-        Expanded(
-          child: _buildIndustrialDoorIconButton(
-            tooltip: isChildLock ? "Đã khóa an toàn" : "Khóa an toàn",
-            icon: isChildLock ? Icons.lock_rounded : Icons.lock_outline_rounded,
-            isActive: isChildLock,
-            baseColor: const Color(0xFFEF4444),
-            activeColor: const Color(0xFFEF4444),
-            onTap: () => _executePreviewAction(device, "TOGGLE_CHILD_LOCK"),
+        if (device.isOwner) ...[
+          Expanded(
+            child: _buildIndustrialDoorIconButton(
+              tooltip: isChildLock ? "Đã khóa thiết bị" : "Khóa thiết bị",
+              icon: isChildLock ? Icons.lock_rounded : Icons.lock_open_rounded,
+              isActive: isChildLock,
+              baseColor: const Color(0xFFDC2626),
+              activeColor: const Color(0xFFDC2626),
+              onTap: () => _executePreviewAction(device, "TOGGLE_CHILD_LOCK"),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
+          const SizedBox(width: 8),
+        ],
         // 2. Mở cửa - MÀU XANH LÁ (ONLY ICON)
         Expanded(
           child: Opacity(
-            opacity: isChildLock ? 0.35 : 1.0,
+            opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
               tooltip: "Mở cửa",
               icon: Icons.arrow_upward_rounded,
+              isActive: isOpening,
               baseColor: const Color(0xFF10B981),
+              activeColor: const Color(0xFF10B981),
               isDisabled: isChildLock,
               onTap: isChildLock
                   ? _showLockedNotice
@@ -1255,14 +1282,16 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
           ),
         ),
         const SizedBox(width: 8),
-        // 3. Dừng - MÀU VÀNG (ONLY ICON)
+        // 3. Dừng - MÀU VÀNG (ONLY ICON) - sáng 1 giây sau khi dừng rồi mờ về ban đầu
         Expanded(
           child: Opacity(
-            opacity: isChildLock ? 0.35 : 1.0,
+            opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
               tooltip: "Dừng",
-              icon: Icons.pause_rounded,
+              icon: Icons.stop_rounded,
+              isActive: isStopActive,
               baseColor: const Color(0xFFF59E0B),
+              activeColor: const Color(0xFFF59E0B),
               isDisabled: isChildLock,
               onTap: isChildLock
                   ? _showLockedNotice
@@ -1274,11 +1303,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         // 4. Đóng cửa - MÀU XANH LAM (ONLY ICON)
         Expanded(
           child: Opacity(
-            opacity: isChildLock ? 0.35 : 1.0,
+            opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
               tooltip: "Đóng cửa",
               icon: Icons.arrow_downward_rounded,
-              baseColor: const Color(0xFF3B82F6),
+              isActive: isClosing,
+              baseColor: const Color(0xFF2563EB),
+              activeColor: const Color(0xFF2563EB),
               isDisabled: isChildLock,
               onTap: isChildLock
                   ? _showLockedNotice
@@ -1305,10 +1336,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         : (baseColor ?? AppTheme.brandBlue);
     final borderColor = isActive
         ? primaryColor
-        : primaryColor.withValues(alpha: isDark ? 0.5 : 0.35);
+        : primaryColor.withValues(alpha: isDark ? 0.55 : 0.38);
     final bgColor = isActive
-        ? primaryColor.withValues(alpha: 0.22)
-        : primaryColor.withValues(alpha: isDark ? 0.12 : 0.08);
+        ? primaryColor
+        : primaryColor.withValues(alpha: isDark ? 0.14 : 0.09);
 
     return Tooltip(
       message: tooltip,
@@ -1316,15 +1347,29 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         onTap:
             (_isProcessing || isDisabled) ? (isDisabled ? onTap : null) : onTap,
         borderRadius: BorderRadius.circular(10),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
           height: 42,
           decoration: BoxDecoration(
             color: bgColor,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: borderColor, width: 1.2),
+            border: Border.all(color: borderColor, width: isActive ? 2.0 : 1.2),
+            boxShadow: isActive
+                ? [
+                    BoxShadow(
+                      color: primaryColor.withValues(alpha: 0.38),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
           child: Center(
-            child: Icon(icon, color: primaryColor, size: 22),
+            child: Icon(
+              icon,
+              color: isActive ? Colors.white : primaryColor,
+              size: 22,
+            ),
           ),
         ),
       ),

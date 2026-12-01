@@ -113,7 +113,10 @@ class IoTGatewayClient {
   final List<DeviceItem> _devices = [];
   final StreamController<DeviceItem> _deviceUpdateStream = StreamController<DeviceItem>.broadcast();
   Stream<DeviceItem> get onDeviceUpdated => _deviceUpdateStream.stream;
+  final _devicesRefreshedStream = StreamController<void>.broadcast();
+  Stream<void> get onDevicesRefreshed => _devicesRefreshedStream.stream;
   final Map<String, Timer> _doorMotionTimers = {};
+  final Map<String, Timer> _stopHighlightTimers = {};
 
   // Đồng bộ trạng thái thiết bị thời gian thực (WebSocket + Polling dự phòng 20s)
   WebSocketChannel? _statusWsChannel;
@@ -187,6 +190,15 @@ class IoTGatewayClient {
                   }
                   _deviceUpdateStream.add(dev);
                 }
+              }
+            } else if (msg is Map &&
+                (msg['type'] == 'MEMBER_ADDED' ||
+                    msg['type'] == 'MEMBER_REVOKED' ||
+                    msg['type'] == 'DEVICE_UPDATED' ||
+                    msg['type'] == 'DEVICE_DELETED')) {
+              // Tự động tải lại danh sách thiết bị ngay lập tức khi được chia sẻ thiết bị mới hoặc thu hồi quyền
+              if (AuthService().isLoggedIn) {
+                unawaited(reloadAllDevicesForCurrentUser(forceProbe: false));
               }
             }
           } catch (_) {}
@@ -320,8 +332,41 @@ class IoTGatewayClient {
     if (device == null) return 0.0;
     device.isMoving = false;
     device.movingDirection = 'stop';
+    device.activeIncrementalOpenPercent = null;
     _deviceUpdateStream.add(device);
     return device.exactPositionPercent;
+  }
+
+  /// Làm sáng nút Dừng trong đúng 1 giây sau khi dừng cửa cuốn, sau đó tự tắt về trạng thái mờ ban đầu
+  void triggerStopHighlight(String hardwareId) {
+    final key = hardwareId.toLowerCase();
+    _stopHighlightTimers[key]?.cancel();
+    final device = findByHardwareId(hardwareId);
+    if (device == null) return;
+    device.isStopHighlighted = true;
+    device.isMoving = false;
+    device.movingDirection = 'stop';
+    device.activeIncrementalOpenPercent = null;
+    _deviceUpdateStream.add(device);
+
+    _stopHighlightTimers[key] = Timer(const Duration(seconds: 1), () {
+      _stopHighlightTimers.remove(key);
+      final liveDev = findByHardwareId(hardwareId);
+      if (liveDev != null && liveDev.isStopHighlighted) {
+        liveDev.isStopHighlighted = false;
+        _deviceUpdateStream.add(liveDev);
+      }
+    });
+  }
+
+  void _clearStopHighlight(String hardwareId) {
+    final key = hardwareId.toLowerCase();
+    _stopHighlightTimers[key]?.cancel();
+    _stopHighlightTimers.remove(key);
+    final device = findByHardwareId(hardwareId);
+    if (device != null && device.isStopHighlighted) {
+      device.isStopHighlighted = false;
+    }
   }
 
   void _persistDoorPositionState(DeviceItem device) {
@@ -341,12 +386,15 @@ class IoTGatewayClient {
     required String hardwareId,
     required String direction,
     double? targetPercent,
+    bool autoSendStopOnTarget = false,
+    int? incrementalPresetPercent,
   }) {
     final initialDevice = findByHardwareId(hardwareId);
     if (initialDevice == null) return;
 
     // Nếu cửa đang chạy đúng cùng chiều (VD: WebSocket vừa khởi động trước HTTP ACK vài chục ms) thì giữ nguyên timer mượt, không reset lại
     if (targetPercent == null &&
+        incrementalPresetPercent == null &&
         _doorMotionTimers.containsKey(hardwareId) &&
         initialDevice.isMoving &&
         ((direction == "OPEN" && initialDevice.movingDirection == 'up') ||
@@ -360,10 +408,13 @@ class IoTGatewayClient {
     if (direction == "STOP") {
       initialDevice.isMoving = false;
       initialDevice.movingDirection = 'stop';
+      initialDevice.activeIncrementalOpenPercent = null;
       _persistDoorPositionState(initialDevice);
-      _deviceUpdateStream.add(initialDevice);
+      triggerStopHighlight(hardwareId);
       return;
     }
+
+    _clearStopHighlight(hardwareId);
 
     final double startPos = initialDevice.exactPositionPercent.clamp(0.0, 100.0);
     final double goalPos = direction == "OPEN"
@@ -375,6 +426,7 @@ class IoTGatewayClient {
       initialDevice.exactPositionPercent = goalPos;
       initialDevice.isMoving = false;
       initialDevice.movingDirection = 'stop';
+      initialDevice.activeIncrementalOpenPercent = null;
       _persistDoorPositionState(initialDevice);
       _deviceUpdateStream.add(initialDevice);
       return;
@@ -383,6 +435,7 @@ class IoTGatewayClient {
     final bool isUp = goalPos > startPos;
     initialDevice.isMoving = true;
     initialDevice.movingDirection = isUp ? 'up' : 'down';
+    initialDevice.activeIncrementalOpenPercent = incrementalPresetPercent;
     _deviceUpdateStream.add(initialDevice);
 
     // Thời gian toàn trình (0% <-> 100%) theo đúng cài đặt Lên / Xuống của người dùng
@@ -405,16 +458,87 @@ class IoTGatewayClient {
         liveDev.exactPositionPercent = goalPos;
         liveDev.isMoving = false;
         liveDev.movingDirection = 'stop';
+        liveDev.activeIncrementalOpenPercent = null;
         timer.cancel();
         _doorMotionTimers.remove(hardwareId);
         _persistDoorPositionState(liveDev);
+        _deviceUpdateStream.add(liveDev);
+
+        // Nếu đang mở thêm +25%/+50%/+75% và chưa chạm 100% -> tự động gửi lệnh DỪNG (mã 3) xuống mạch ngay khi đủ thời gian
+        if (autoSendStopOnTarget && goalPos < 99.5) {
+          unawaited(sendCommand(hardwareId: hardwareId, action: "STOP_DOOR"));
+        }
       } else {
         liveDev.exactPositionPercent = nextPos;
         liveDev.isMoving = true;
         liveDev.movingDirection = isUp ? 'up' : 'down';
+        liveDev.activeIncrementalOpenPercent = incrementalPresetPercent;
+        _deviceUpdateStream.add(liveDev);
       }
-      _deviceUpdateStream.add(liveDev);
     });
+  }
+
+  /// Mở cửa cuốn LÊN THÊM một khoảng deltaPercent (+25%, +50% hoặc +75%) so với vị trí hiện tại,
+  /// tính thời gian chạy chính xác theo openTimeoutSeconds và tự động gửi lệnh DỪNG khi đạt mức mục tiêu.
+  Future<CommandResult> openDoorIncrementally({
+    required String hardwareId,
+    required int deltaPercent,
+  }) async {
+    final device = findByHardwareId(hardwareId);
+    if (device == null) {
+      return CommandResult(
+        success: false,
+        latencyMs: 0,
+        message: "Không tìm thấy thiết bị cửa cuốn.",
+        cryptoSignature: "",
+      );
+    }
+    if (device.isChildLockActive) {
+      return CommandResult(
+        success: false,
+        latencyMs: 10,
+        message: "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
+        cryptoSignature: "",
+      );
+    }
+
+    // Nếu cửa đang chạy, chốt ngay % thực tế hiện tại trước khi cộng thêm deltaPercent
+    final double curPos = device.isMoving
+        ? freezeDoorMotionAtCurrentPosition(hardwareId)
+        : device.exactPositionPercent.clamp(0.0, 100.0);
+
+    if (curPos >= 99.5) {
+      return CommandResult(
+        success: false,
+        latencyMs: 0,
+        message: "Cửa cuốn hiện đã mở hoàn toàn 100%.",
+        cryptoSignature: "",
+      );
+    }
+
+    final double targetPos = (curPos + deltaPercent).clamp(0.0, 100.0);
+    final res = await sendCommand(hardwareId: hardwareId, action: "OPEN_DOOR");
+    if (!res.success) {
+      return res;
+    }
+
+    // Khởi chạy hành trình lên đúng tới targetPos và tự động gửi lệnh STOP khi đạt mục tiêu (nếu < 100%)
+    startDoorMotion(
+      hardwareId: hardwareId,
+      direction: "OPEN",
+      targetPercent: targetPos,
+      autoSendStopOnTarget: targetPos < 99.5,
+      incrementalPresetPercent: deltaPercent,
+    );
+
+    final int openSec = (device.openTimeoutSeconds > 0 ? device.openTimeoutSeconds : 23).clamp(1, 300);
+    final double runSec = ((targetPos - curPos) / 100.0) * openSec;
+    return CommandResult(
+      success: true,
+      latencyMs: res.latencyMs,
+      message: "Đang mở lên thêm +$deltaPercent% (tới ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
+      cryptoSignature: res.cryptoSignature,
+    );
   }
 
   static final DeviceItem _mockSmartMetter = _createMockSmartMetter();
@@ -807,6 +931,22 @@ class IoTGatewayClient {
     return false;
   }
 
+  /// Làm mới toàn bộ hồ sơ tài khoản & danh sách thiết bị (kể cả thiết bị mới được chia sẻ) mỗi khi đăng nhập hoặc vào lại app.
+  /// Thực hiện 2 bước: nạp danh sách nhanh ngay lập tức (forceProbe=0 để hiện thiết bị mới chia sẻ trong < 1s),
+  /// sau đó nếu [forceProbe] = true thì quét trực tiếp trạng thái thực tế của toàn bộ thiết bị.
+  Future<void> reloadAllDevicesForCurrentUser({String? token, bool forceProbe = true}) async {
+    try {
+      await AuthService().refreshProfile();
+    } catch (_) {}
+    final effectiveToken = token ?? AuthService().token;
+    if (effectiveToken == null || effectiveToken.isEmpty) return;
+
+    await fetchDevicesFromBackend(token: effectiveToken, forceProbe: false);
+    if (forceProbe) {
+      await fetchDevicesFromBackend(token: effectiveToken, forceProbe: true);
+    }
+  }
+
   /// Nạp danh sách thiết bị thật từ Backend theo quyền sở hữu của người dùng hiện tại
   /// [forceProbe]: Khi người dùng mới truy cập vào app hoặc mở danh sách thiết bị, ép Backend ping 2 chiều tất cả thiết bị ngay lập tức để lấy trạng thái mới nhất.
   Future<void> fetchDevicesFromBackend({String? token, bool forceProbe = true}) async {
@@ -833,7 +973,7 @@ class IoTGatewayClient {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/my$probeQuery'),
         headers: {'Authorization': 'Bearer $authToken'},
-      ).timeout(Duration(seconds: forceProbe ? 6 : 4));
+      ).timeout(Duration(seconds: forceProbe ? 15 : 10));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -851,11 +991,13 @@ class IoTGatewayClient {
                 final bool hasActiveTimer = _doorMotionTimers.containsKey(parsed.hardwareId) || prev.isMoving;
                 final rawProps = d is Map && d['currentProperties'] is Map ? d['currentProperties'] as Map : const {};
                 final bool serverHasExplicitPos = rawProps['position_percent'] is num;
+                parsed.isStopHighlighted = prev.isStopHighlighted;
                 if (hasActiveTimer) {
                   // Tuyệt đối không để gói đồng bộ 20s cắt ngang hoạt ảnh cửa cuốn đang chạy
                   parsed.exactPositionPercent = prev.exactPositionPercent;
                   parsed.isMoving = prev.isMoving;
                   parsed.movingDirection = prev.movingDirection;
+                  parsed.activeIncrementalOpenPercent = prev.activeIncrementalOpenPercent;
                 } else if (!serverHasExplicitPos) {
                   parsed.exactPositionPercent = prev.exactPositionPercent;
                 }
@@ -868,12 +1010,14 @@ class IoTGatewayClient {
             for (var d in _devices) {
               _deviceUpdateStream.add(d);
             }
+            _devicesRefreshedStream.add(null);
             syncSuccess = true;
           } else {
             // Khi kết nối máy chủ thành công và tài khoản thực tế không có thiết bị: Xóa cache cũ để tránh rò rỉ thiết bị của tài khoản khác
             _devices.clear();
             await saveDevicesToLocalCache([]);
             clearAllDevices();
+            _devicesRefreshedStream.add(null);
             syncSuccess = true;
           }
         }

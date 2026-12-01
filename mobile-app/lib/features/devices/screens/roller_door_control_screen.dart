@@ -33,7 +33,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
   double _currentPercent = 0.0;
   bool _isOpening = false;
   bool _isClosing = false;
-  bool _isStopped = true;
 
   // Quản lý Camera giám sát liên kết với cửa cuốn
   String? _linkedCameraHwId;
@@ -49,7 +48,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     _currentPercent = _device.exactPositionPercent;
     _isOpening = _device.isMoving && _device.movingDirection == 'up';
     _isClosing = _device.isMoving && _device.movingDirection == 'down';
-    _isStopped = !_device.isMoving;
 
     _deviceUpdateSub = _gateway.onDeviceUpdated.listen((updatedDev) {
       if (updatedDev.hardwareId.toLowerCase() == _device.hardwareId.toLowerCase() && mounted) {
@@ -58,7 +56,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           _currentPercent = updatedDev.exactPositionPercent;
           _isOpening = updatedDev.isMoving && updatedDev.movingDirection == 'up';
           _isClosing = updatedDev.isMoving && updatedDev.movingDirection == 'down';
-          _isStopped = !updatedDev.isMoving;
         });
       }
     });
@@ -110,22 +107,21 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
-    // Nếu cửa đang chạy chiều ngược lại (Đóng), chốt ngay % hiện tại trước khi gửi lệnh Mở
-    if (_isClosing) {
+    // Nếu cửa đang đóng hoặc đang chạy mở thêm (+25/50/75%), chốt ngay % hiện tại & hủy mức mở thêm để mở liên tục lên 100%
+    if (_isClosing || _device.activeIncrementalOpenPercent != null) {
       _currentPercent = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
     }
 
     setState(() {
       _isOpening = true;
       _isClosing = false;
-      _isStopped = false;
+      _device.activeIncrementalOpenPercent = null;
     });
 
     final res = await _gateway.sendCommand(hardwareId: _device.hardwareId, action: "OPEN_DOOR");
     if (!res.success && mounted) {
       setState(() {
         _isOpening = false;
-        _isStopped = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -167,14 +163,12 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     setState(() {
       _isClosing = true;
       _isOpening = false;
-      _isStopped = false;
     });
 
     final res = await _gateway.sendCommand(hardwareId: _device.hardwareId, action: "CLOSE_DOOR");
     if (!res.success && mounted) {
       setState(() {
         _isClosing = false;
-        _isStopped = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -204,10 +198,10 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     }
 
     final frozenPos = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
+    _gateway.triggerStopHighlight(_device.hardwareId);
     setState(() {
       _isOpening = false;
       _isClosing = false;
-      _isStopped = true;
       _currentPercent = frozenPos;
       _device.exactPositionPercent = frozenPos;
     });
@@ -224,6 +218,59 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
     _notifyBleIfOffline("dừng cửa");
+  }
+
+  // 3.1. MỞ LÊN THÊM +25% / +50% / +75% (Cộng thêm so với vị trí hiện tại, dựa trên thời gian lên cài đặt)
+  Future<void> _openDoorIncremental(int deltaPercent) async {
+    if (!_device.canPerformControl) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(!_device.canControl
+              ? "Tài khoản của bạn đã bị chủ nhà giới hạn quyền điều khiển"
+              : "Hiện ngoài khung giờ cho phép điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})"),
+          backgroundColor: AppTheme.amberWarning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (_device.isChildLockActive) {
+      _showLockedWarning();
+      return;
+    }
+
+    if (_currentPercent >= 99.5) {
+      AppToast.showInfo("Cửa cuốn hiện đã mở hoàn toàn 100%.");
+      return;
+    }
+
+    setState(() {
+      _isOpening = true;
+      _isClosing = false;
+      _device.activeIncrementalOpenPercent = deltaPercent;
+    });
+
+    final res = await _gateway.openDoorIncrementally(
+      hardwareId: _device.hardwareId,
+      deltaPercent: deltaPercent,
+    );
+    if (!mounted) return;
+    if (!res.success) {
+      setState(() {
+        _isOpening = false;
+        _device.activeIncrementalOpenPercent = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message.isNotEmpty ? res.message : "Thao tác mở lên thêm không thành công"),
+          backgroundColor: AppTheme.roseDanger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    _notifyBleIfOffline("mở lên thêm $deltaPercent%");
   }
 
   // 4. BẬT / TẮT KHÓA THIẾT BỊ REALTIME (CHỈ CHỦ SỞ HỮU — LƯU SERVER/APP, KHÔNG GỬI XUỐNG MẠCH)
@@ -256,7 +303,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       if (_device.isChildLockActive) {
         _isOpening = false;
         _isClosing = false;
-        _isStopped = true;
       }
     });
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -454,6 +500,8 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                       ),
 
                     _buildRollerDoorGraphicWithControls(cardBg, cardBorder),
+                    const SizedBox(height: 10),
+                    _buildIncrementalOpenBar(cardBg, cardBorder, textCol),
                     if (_device.isChildLockActive) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -517,14 +565,14 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     ? const Color(0xFF2563EB)
                     : const Color(0xFFF59E0B);
 
-    // Kéo dài khối hoạt ảnh cửa cuốn xuống dưới sao cho cùng nút Thêm Camera lấp đầy gần trọn chiều cao màn hình
+    // Kéo dài khối hoạt ảnh cửa cuốn xuống dưới sao cho cùng khối Mở lên (25/50/75%) và Thêm Camera lấp đầy gần trọn chiều cao màn hình
     final mq = MediaQuery.of(context);
     final bool hasLinkedCamera = _linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty;
     final double extraBannersHeight = (!_device.isOnline ? 44.0 : 0.0) + (isLocked ? 56.0 : 0.0);
     final double usableHeight = mq.size.height - mq.padding.top - mq.padding.bottom - kToolbarHeight;
     final double doorCardHeight = hasLinkedCamera
-        ? (usableHeight * 0.56).clamp(320.0, 420.0)
-        : (usableHeight - 178.0 - extraBannersHeight).clamp(360.0, 560.0);
+        ? (usableHeight * 0.48).clamp(290.0, 380.0)
+        : (usableHeight - 266.0 - extraBannersHeight).clamp(300.0, 480.0);
 
     return Container(
       width: double.infinity,
@@ -717,14 +765,14 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     ),
                   ),
 
-                  // 2. NÚT DỪNG - MỜ & KHÔNG ẤN ĐƯỢC KHI ĐANG KHÓA
+                  // 2. NÚT DỪNG - CHỈ SÁNG TRONG 1 GIÂY SAU KHI DỪNG RỒI MỜ VỀ BAN ĐẦU
                   Opacity(
                     opacity: isLocked ? 0.28 : 1.0,
                     child: IgnorePointer(
                       ignoring: isLocked,
                       child: _buildEmbeddedCircleBtn(
                         icon: Icons.stop_rounded,
-                        isActive: !isLocked && _isStopped && !_isOpening && !_isClosing,
+                        isActive: !isLocked && _device.isStopHighlighted && !_isOpening && !_isClosing,
                         actionColor: const Color(0xFFF59E0B),
                         tooltip: "Dừng cửa",
                         onTap: _stopDoor,
@@ -799,6 +847,114 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           ),
         );
       },
+    );
+  }
+
+  // Thanh 3 nút Mở lên thêm: +25%, +50%, +75% (dựa theo thời gian lên đã cài đặt)
+  Widget _buildIncrementalOpenBar(Color cardBg, Color cardBorder, Color textCol) {
+    final isDark = AppTheme.isDarkMode;
+    final bool isLocked = _device.isChildLockActive;
+    final int? activePreset = _isOpening ? _device.activeIncrementalOpenPercent : null;
+
+    Widget buildPresetBtn(int pct) {
+      final bool isActive = !isLocked && activePreset == pct;
+      const Color accent = Color(0xFF10B981);
+
+      return Expanded(
+        child: Opacity(
+          opacity: isLocked ? 0.28 : 1.0,
+          child: IgnorePointer(
+            ignoring: isLocked,
+            child: InkWell(
+              onTap: () => _openDoorIncremental(pct),
+              borderRadius: BorderRadius.circular(11),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                height: 40,
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? accent
+                      : accent.withValues(alpha: isDark ? 0.14 : 0.09),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: isActive
+                        ? accent
+                        : accent.withValues(alpha: isDark ? 0.52 : 0.36),
+                    width: isActive ? 2.0 : 1.2,
+                  ),
+                  boxShadow: isActive
+                      ? [
+                          BoxShadow(
+                            color: accent.withValues(alpha: 0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.keyboard_double_arrow_up_rounded,
+                      size: 16,
+                      color: isActive ? Colors.white : accent,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      "$pct%",
+                      style: TextStyle(
+                        color: isActive ? Colors.white : accent,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cardBorder, width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.arrow_upward_rounded, color: Color(0xFF10B981), size: 15),
+              const SizedBox(width: 5),
+              Text(
+                "Mở lên",
+                style: TextStyle(
+                  color: textCol,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              buildPresetBtn(25),
+              const SizedBox(width: 8),
+              buildPresetBtn(50),
+              const SizedBox(width: 8),
+              buildPresetBtn(75),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

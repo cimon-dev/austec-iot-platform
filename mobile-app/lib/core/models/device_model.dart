@@ -170,6 +170,8 @@ class DeviceItem {
   bool isReverseDirection;
   bool isMoving;
   String movingDirection; // 'up', 'down', 'stop'
+  bool isStopHighlighted; // Sáng nút Dừng trong đúng 1 giây rồi tự tắt
+  int? activeIncrementalOpenPercent; // 25, 50 hoặc 75 khi đang mở thêm theo mức %
   int openTimeoutSeconds; // Cài đặt timeout mở (giây) - default 23s
   int closeTimeoutSeconds; // Cài đặt timeout đóng (giây) - default 20s
   bool isAutoScheduleActive;
@@ -248,6 +250,8 @@ class DeviceItem {
     this.isReverseDirection = false,
     this.isMoving = false,
     this.movingDirection = 'stop',
+    this.isStopHighlighted = false,
+    this.activeIncrementalOpenPercent,
     this.openTimeoutSeconds = 23,
     this.closeTimeoutSeconds = 20,
     this.isAutoScheduleActive = false,

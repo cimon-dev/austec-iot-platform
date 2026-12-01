@@ -77,8 +77,8 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       }
     }
 
-    // Nạp giá trị ban đầu cho các thuộc tính Mẫu thương phẩm
-    for (final p in widget.device.assignedProperties) {
+    // Nạp giá trị ban đầu cho 2 thuộc tính Mẫu thương phẩm được giữ lại (Khóa chốt an toàn & Khóa phím trẻ em)
+    for (final p in _filteredModelProperties()) {
       final key = (p['propertyKey'] ?? '').toString();
       if (key.isNotEmpty) {
         _dynamicPropValues[key] = widget.device.currentProperties[key];
@@ -232,14 +232,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       }));
       AppToast.showSuccess(
         nextVal
-            ? "Đã bật đảo chiều đóng/mở cửa cuốn (Mã lệnh 6)!"
-            : "Đã chuyển về chiều đóng/mở cửa mặc định (Mã lệnh 6)!",
+            ? "Đã bật đảo chiều đóng/mở cửa cuốn!"
+            : "Đã chuyển về chiều đóng/mở cửa mặc định!",
       );
     } else {
       AppToast.showError(
         res.message.isNotEmpty
             ? res.message
-            : "Không thể gửi lệnh đảo chiều (Mã 6) tới bo mạch. Vui lòng kiểm tra kết nối.",
+            : "Không thể gửi lệnh đảo chiều tới bo mạch. Vui lòng kiểm tra kết nối.",
       );
     }
   }
@@ -1142,7 +1142,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                "Đảo chiều đóng/mở cửa (Lên ↔ Xuống)",
+                                "Đảo chiều đóng/mở cửa",
                                 style: TextStyle(
                                   color: textCol,
                                   fontSize: 13.5,
@@ -1151,7 +1151,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                "Bật khi lắp ngược chiều động cơ (bấm Mở nhưng cửa đi xuống hoặc ngược lại • Mã 6)",
+                                "Bật khi lắp ngược chiều động cơ (bấm Mở nhưng cửa đi xuống hoặc ngược lại)",
                                 style: TextStyle(
                                   color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                                   fontSize: 11,
@@ -1612,8 +1612,20 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
   );
 }
 
+  // Chỉ giữ lại đúng 2 thuộc tính Mẫu thương phẩm: Khóa chốt an toàn (is_locked) & Khóa phím trẻ em (is_child_lock)
+  List<Map<String, dynamic>> _filteredModelProperties() {
+    return widget.device.assignedProperties.where((p) {
+      final key = (p['propertyKey'] ?? '').toString().trim().toLowerCase();
+      final name = (p['displayName'] ?? '').toString().trim().toLowerCase();
+      return key == 'is_locked' ||
+          key == 'is_child_lock' ||
+          name.contains('khóa chốt an toàn') ||
+          name.contains('khóa phím trẻ em');
+    }).toList();
+  }
+
   Widget _buildDynamicPropertiesCard(bool isDark, Color textCol) {
-    final assigned = widget.device.assignedProperties;
+    final assigned = _filteredModelProperties();
     if (assigned.isEmpty) return const SizedBox.shrink();
 
     return Column(
