@@ -770,7 +770,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF131722),
+                      color: isDark ? const Color(0xFF131722) : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: AppTheme.amberWarning.withValues(alpha: 0.6),
@@ -1834,9 +1834,11 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFF081820),
+              color: isDark ? const Color(0xFF081820) : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFF1E3A4B)),
+              border: Border.all(
+                color: isDark ? const Color(0xFF1E3A4B) : AppTheme.lightBorder,
+              ),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,

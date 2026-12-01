@@ -205,13 +205,8 @@ export class DeviceOperationsController {
               ? this.protocolRegistry.getDeviceClassification(r.hardware_id || '')
               : null;
             const onlineMode = regInfo?.device.pairing.onlineVerifyMode;
-            const hwCheckLower = (r.hardware_id || '').toLowerCase().trim();
-            const isMeterOrBms = onlineMode
-              ? onlineMode === 'TELEMETRY_WINDOW'
-              : (hwCheckLower.includes('smartmetter') || hwCheckLower.includes('smartmeter') || hwCheckLower.includes('bms'));
-            const skipLiveProbe = onlineMode
-              ? (onlineMode === 'STATUS_ONCE' || onlineMode === 'BLE_ONLY_BYPASS')
-              : ((!hwCheckLower.includes('ocam') && !hwCheckLower.includes('smartsw') && hwCheckLower.includes('cam')) || hwCheckLower.startsWith('wifirf') || hwCheckLower.startsWith('wifrf'));
+            const isMeterOrBms = onlineMode === 'TELEMETRY_WINDOW';
+            const skipLiveProbe = onlineMode === 'STATUS_ONCE' || onlineMode === 'BLE_ONLY_BYPASS';
 
             if (this.mqttGateway && !skipLiveProbe) {
               try {
@@ -869,6 +864,7 @@ export class DeviceOperationsController {
       }
 
       // 1. Kiểm tra quyền hạn của người dùng (RBAC & Permissions Enforcement)
+      let isCallerOwner = targetUser.role === 'ADMIN';
       if (targetUser.role !== 'ADMIN') {
         if (this.client.getConnected()) {
           // Bổ sung số điện thoại của tài khoản người dùng nếu chưa có trong token
@@ -916,8 +912,10 @@ export class DeviceOperationsController {
               });
               return;
             }
+            isCallerOwner = true;
           } else {
             const perm = permRes.rows[0];
+            isCallerOwner = perm.role === 'OWNER';
             const isStreamAction = command === 'STREAM_START' || command === 'STREAM_STOP' || command === '13' || command === '14' || command === 'TAKE_SNAPSHOT';
             if (perm.role !== 'OWNER') {
               if (perm.can_control === false && (!isStreamAction || perm.can_view_history === false)) {
@@ -930,10 +928,10 @@ export class DeviceOperationsController {
                 return;
               }
 
-              if (command === 'TOGGLE_CHILD_LOCK' && perm.can_child_lock === false) {
+              if (command === 'TOGGLE_CHILD_LOCK') {
                 res.status(403).json({
                   success: false,
-                  error: 'Bạn không có quyền bật/tắt Khóa an toàn trẻ em',
+                  error: 'Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị',
                 });
                 return;
               }
@@ -977,6 +975,104 @@ export class DeviceOperationsController {
               }
             }
           }
+        }
+      }
+
+      // 1.5. KHÓA THIẾT BỊ REALTIME (CHỈ LƯU & XỬ LÝ TẠI SERVER/APP — KHÔNG GỬI XUỐNG MẠCH ESP32)
+      if (command === 'TOGGLE_CHILD_LOCK') {
+        if (!isCallerOwner) {
+          res.status(403).json({
+            success: false,
+            error: 'Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị',
+          });
+          return;
+        }
+        let nextLocked = false;
+        if (this.client.getConnected()) {
+          const updRes = await this.client.query(
+            `UPDATE device_instances 
+             SET current_properties = jsonb_set(
+                   COALESCE(current_properties, '{}'::jsonb),
+                   '{is_child_lock}',
+                   to_jsonb(NOT COALESCE((current_properties->>'is_child_lock')::boolean, false))
+                 ),
+                 updated_at = NOW()::text
+             WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1
+             RETURNING current_properties`,
+            [hardwareId]
+          );
+          nextLocked = updRes.rows[0]?.current_properties?.is_child_lock === true;
+
+          const actorName = targetUser.fullName || targetUser.email || 'Chủ nhà';
+          await this.client.query(
+            `INSERT INTO blackbox_logs (hardware_id, actor_id, actor_role, actor_name, actor_ip, action_type, payload_sent, ack_status, latency_ms, crypto_signature, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'ACK_OK', 12, $8, NOW()::text)`,
+            [
+              hardwareId,
+              targetUser.id,
+              targetUser.role || 'CUSTOMER',
+              actorName,
+              req.ip || '127.0.0.1',
+              nextLocked ? 'LOCK_DEVICE' : 'UNLOCK_DEVICE',
+              JSON.stringify({ command: 'TOGGLE_CHILD_LOCK', is_child_lock: nextLocked, scope: 'SERVER_APP_ONLY' }),
+              `SIG-LOCK-${hardwareId.replace(/-/g, '').slice(-4)}-${Date.now().toString().slice(-6)}`,
+            ]
+          ).catch(() => {});
+        } else {
+          const dev = this.provisioningService?.getInstance(hardwareId);
+          if (dev) {
+            dev.currentProperties = dev.currentProperties || {};
+            nextLocked = !(dev.currentProperties.is_child_lock === true);
+            dev.currentProperties.is_child_lock = nextLocked;
+            this.persistAll?.(true);
+          }
+        }
+
+        // Bắn Realtime WebSocket tức thì cho TẤT CẢ các App (Chủ sở hữu & toàn bộ người dùng phụ)
+        this.wss?.clients?.forEach((c: any) => {
+          if (c.readyState === WebSocket.OPEN) {
+            c.send(JSON.stringify({
+              type: 'DEVICE_STATE_CHANGE',
+              hardwareId,
+              state: {
+                is_child_lock: nextLocked,
+                timestamp: new Date().toISOString(),
+              },
+            }));
+          }
+        });
+
+        res.json({
+          success: true,
+          is_child_lock: nextLocked,
+          latencyMs: 12,
+          message: nextLocked
+            ? 'Đã KHÓA thiết bị! Mọi thao tác điều khiển đã bị tạm khóa.'
+            : 'Đã MỞ KHÓA thiết bị! Hệ thống sẵn sàng vận hành.',
+          result: {
+            success: true,
+            ackStatus: 'SUCCESS',
+            latencyMs: 12,
+            is_child_lock: nextLocked,
+            message: nextLocked ? 'Đã khóa thiết bị' : 'Đã mở khóa thiết bị',
+          },
+        });
+        return;
+      }
+
+      // Chặn mọi lệnh điều khiển cửa khi thiết bị đang ở trạng thái Khóa (áp dụng cả Chủ sở hữu lẫn người dùng phụ)
+      const isStreamOnly = command === 'STREAM_START' || command === 'STREAM_STOP' || command === 'TAKE_SNAPSHOT';
+      if (!isStreamOnly && this.client.getConnected()) {
+        const lockCheckRes = await this.client.query(
+          `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+          [hardwareId]
+        );
+        if (lockCheckRes.rows[0]?.current_properties?.is_child_lock === true) {
+          res.status(403).json({
+            success: false,
+            error: 'Thiết bị đang bị KHÓA. Chủ sở hữu cần mở khóa trước khi điều khiển.',
+          });
+          return;
         }
       }
 

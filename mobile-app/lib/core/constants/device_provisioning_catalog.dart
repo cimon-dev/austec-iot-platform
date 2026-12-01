@@ -296,16 +296,18 @@ class DeviceProvisioningCatalog {
     icon: Icons.electric_bolt_rounded,
     accentColor: AppTheme.emeraldSuccess,
     bleServiceUuids: [
+      "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+      "6e400001",
       "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
       "4fafc201",
     ],
     nameKeywords: ["smartmetter", "smartmeter"],
-    bleRxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
-    bleTxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
+    bleRxCharUuid: "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    bleTxCharUuid: "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
     buildBlePayload: (data) =>
-        "${data.ssid},${data.password},${data.brokerIp},${data.brokerPort}",
+        "onboard/${data.ssid}/${data.password}/${data.userId}/${data.brokerIp}/${data.brokerPort}",
     buildSoftApUri: (data, {String apHost = "192.168.4.1"}) => Uri.parse(
-      'http://$apHost/config?ssid=${Uri.encodeComponent(data.ssid)}&pass=${Uri.encodeComponent(data.password)}&server=${Uri.encodeComponent(data.brokerIp)}&port=${data.brokerPort}',
+      'http://$apHost/?SSID=${Uri.encodeComponent(data.ssid)}&PASS=${Uri.encodeComponent(data.password)}&USER=${Uri.encodeComponent(data.userId)}&IP=${Uri.encodeComponent(data.brokerIp)}&PORT=${data.brokerPort}',
     ),
   );
 
@@ -319,15 +321,18 @@ class DeviceProvisioningCatalog {
     icon: Icons.battery_charging_full_rounded,
     accentColor: AppTheme.emeraldSuccess,
     bleServiceUuids: [
+      "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+      "6e400001",
       "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
       "4fafc201",
     ],
     nameKeywords: ["bms"],
-    bleRxCharUuid: "8258380b-1039-4733-9b81-22f431886882",
-    bleTxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
-    buildBlePayload: (data) => "PAIR:${data.ssid},${data.password}",
+    bleRxCharUuid: "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    bleTxCharUuid: "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+    buildBlePayload: (data) =>
+        "onboard/${data.ssid}/${data.password}/${data.userId}/${data.brokerIp}/${data.brokerPort}",
     buildSoftApUri: (data, {String apHost = "192.168.4.1"}) => Uri.parse(
-      'http://$apHost/save?ssid=${Uri.encodeComponent(data.ssid)}&pass=${Uri.encodeComponent(data.password)}&mqtt=${Uri.encodeComponent(data.brokerIp)}',
+      'http://$apHost/?SSID=${Uri.encodeComponent(data.ssid)}&PASS=${Uri.encodeComponent(data.password)}&USER=${Uri.encodeComponent(data.userId)}&IP=${Uri.encodeComponent(data.brokerIp)}&PORT=${data.brokerPort}',
     ),
   );
 
@@ -341,16 +346,18 @@ class DeviceProvisioningCatalog {
     icon: Icons.power_input_rounded,
     accentColor: AppTheme.emeraldSuccess,
     bleServiceUuids: [
+      "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+      "6e400001",
       "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
       "4fafc201",
     ],
     nameKeywords: ["ups"],
-    bleRxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
-    bleTxCharUuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8",
+    bleRxCharUuid: "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    bleTxCharUuid: "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
     buildBlePayload: (data) =>
-        "${data.ssid},${data.password},${data.brokerIp},${data.brokerPort}",
+        "onboard/${data.ssid}/${data.password}/${data.userId}/${data.brokerIp}/${data.brokerPort}",
     buildSoftApUri: (data, {String apHost = "192.168.4.1"}) => Uri.parse(
-      'http://$apHost/config?ssid=${Uri.encodeComponent(data.ssid)}&pass=${Uri.encodeComponent(data.password)}',
+      'http://$apHost/?SSID=${Uri.encodeComponent(data.ssid)}&PASS=${Uri.encodeComponent(data.password)}&USER=${Uri.encodeComponent(data.userId)}&IP=${Uri.encodeComponent(data.brokerIp)}&PORT=${data.brokerPort}',
     ),
   );
 
@@ -440,16 +447,18 @@ class DeviceProvisioningCatalog {
     icon: Icons.videocam_rounded,
     accentColor: AppTheme.purpleAccent,
     bleServiceUuids: [
+      "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+      "6e400001",
       "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
       "4fafc201",
     ],
     nameKeywords: ["cam"],
-    bleRxCharUuid: "bea5c122-3d83-11ed-a261-0242ac120002",
-    bleTxCharUuid: "bea5c122-3d83-11ed-a261-0242ac120002",
+    bleRxCharUuid: "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    bleTxCharUuid: "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
     buildBlePayload: (data) =>
-        "${data.ssid},${data.password},${data.brokerIp}",
+        "onboard/${data.ssid}/${data.password}/${data.userId}/${data.brokerIp}/${data.brokerPort}",
     buildSoftApUri: (data, {String apHost = "192.168.4.1"}) => Uri.parse(
-      'http://$apHost/save?ssid=${Uri.encodeComponent(data.ssid)}&pass=${Uri.encodeComponent(data.password)}&mqtt=${Uri.encodeComponent(data.brokerIp)}',
+      'http://$apHost/?SSID=${Uri.encodeComponent(data.ssid)}&PASS=${Uri.encodeComponent(data.password)}&USER=${Uri.encodeComponent(data.userId)}&IP=${Uri.encodeComponent(data.brokerIp)}&PORT=${data.brokerPort}',
     ),
   );
 

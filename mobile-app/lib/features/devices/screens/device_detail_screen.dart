@@ -117,10 +117,16 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
     return Scaffold(
       backgroundColor: bg,
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: isDark,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new_rounded, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
@@ -636,16 +642,21 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               height: 180,
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF1E2536), Color(0xFF111520)],
+                gradient: LinearGradient(
+                  colors: isDark
+                      ? const [Color(0xFF1E2536), Color(0xFF111520)]
+                      : const [Color(0xFFFFFFFF), Color(0xFFF1F5F9)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF2C394F), width: 2),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF2C394F) : const Color(0xFFCBD5E1),
+                  width: 2,
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.5),
+                    color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.08),
                     blurRadius: 14,
                     offset: const Offset(0, 6),
                   ),
@@ -669,9 +680,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                           flex: 5,
                           child: Container(
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0F131D),
+                              color: isDark ? const Color(0xFF0F131D) : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFF253043), width: 1.2),
+                              border: Border.all(
+                                color: isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0),
+                                width: 1.2,
+                              ),
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -692,8 +706,11 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                   height: 68,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: const Color(0xFF0A0D14),
-                                    border: Border.all(color: const Color(0xFF1F2937), width: 2),
+                                    color: isDark ? const Color(0xFF0A0D14) : const Color(0xFFE2E8F0),
+                                    border: Border.all(
+                                      color: isDark ? const Color(0xFF1F2937) : const Color(0xFFCBD5E1),
+                                      width: 2,
+                                    ),
                                   ),
                                   child: Stack(
                                     alignment: Alignment.center,
@@ -751,7 +768,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                 const SizedBox(height: 6),
                                 const Text(
                                   "16A • 250V~",
-                                  style: TextStyle(color: Color(0xFF4B5563), fontSize: 7.5, fontFamily: "monospace"),
+                                  style: TextStyle(color: Color(0xFF64748B), fontSize: 7.5, fontFamily: "monospace"),
                                 ),
                               ],
                             ),
@@ -765,7 +782,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                           flex: 4,
                           child: Container(
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0F131D),
+                              color: isDark ? const Color(0xFF0F131D) : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
                                 color: switchColor.withValues(alpha: 0.6),
@@ -780,9 +797,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                   width: 58,
                                   height: 84,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF161B26),
+                                    color: isDark ? const Color(0xFF161B26) : const Color(0xFFE2E8F0),
                                     borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: const Color(0xFF2B364A), width: 1.5),
+                                    border: Border.all(
+                                      color: isDark ? const Color(0xFF2B364A) : const Color(0xFFCBD5E1),
+                                      width: 1.5,
+                                    ),
                                     boxShadow: [
                                       BoxShadow(
                                         color: switchColor.withValues(alpha: 0.25),
@@ -797,15 +817,21 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                         child: AnimatedContainer(
                                           duration: const Duration(milliseconds: 200),
                                           decoration: BoxDecoration(
-                                            color: isOn ? onColor : const Color(0xFF1E2638),
+                                            color: isOn
+                                                ? onColor
+                                                : (isDark ? const Color(0xFF1E2638) : const Color(0xFFF1F5F9)),
                                             borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-                                            border: Border(bottom: BorderSide(color: Colors.black.withValues(alpha: 0.4))),
+                                            border: Border(
+                                              bottom: BorderSide(
+                                                color: Colors.black.withValues(alpha: isDark ? 0.4 : 0.12),
+                                              ),
+                                            ),
                                           ),
                                           child: Center(
                                             child: Text(
                                               "ON",
                                               style: TextStyle(
-                                                color: isOn ? Colors.white : const Color(0xFF6B7280),
+                                                color: isOn ? Colors.white : const Color(0xFF64748B),
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w900,
                                               ),
@@ -818,14 +844,16 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                         child: AnimatedContainer(
                                           duration: const Duration(milliseconds: 200),
                                           decoration: BoxDecoration(
-                                            color: !isOn ? offColor : const Color(0xFF1E2638),
+                                            color: !isOn
+                                                ? offColor
+                                                : (isDark ? const Color(0xFF1E2638) : const Color(0xFFF1F5F9)),
                                             borderRadius: const BorderRadius.vertical(bottom: Radius.circular(6)),
                                           ),
                                           child: Center(
                                             child: Text(
                                               "OFF",
                                               style: TextStyle(
-                                                color: !isOn ? Colors.white : const Color(0xFF6B7280),
+                                                color: !isOn ? Colors.white : const Color(0xFF64748B),
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w900,
                                               ),

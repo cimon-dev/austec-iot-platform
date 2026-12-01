@@ -1,7 +1,7 @@
 name: austec_iot_mobile
 description: "Austec IoT Mobile App - Clean Luxury Dark Glassmorphism & Orbital UX"
 publish_to: 'none'
-version: 2.16.5+39
+version: 2.16.6+40
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -27,7 +27,7 @@ dependencies:
   google_sign_in: ^6.2.1
   local_auth: ^2.3.0
   flutter_secure_storage: ^11.2.0
-  mobile_scanner: ^6.0.2
+  mobile_scanner: ^7.5.0
 
 dev_dependencies:
   flutter_test:

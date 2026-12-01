@@ -216,6 +216,18 @@ class IoTGatewayClient {
       }
     }
 
+    if (state.containsKey('is_child_lock')) {
+      final nextLock = state['is_child_lock'] == true;
+      if (device.isChildLockActive != nextLock) {
+        device.isChildLockActive = nextLock;
+        device.currentProperties['is_child_lock'] = nextLock;
+        if (nextLock && device.category == DeviceCategory.rollerDoor) {
+          freezeDoorMotionAtCurrentPosition(device.hardwareId);
+        }
+        changed = true;
+      }
+    }
+
     // Cập nhật các thông số telemetry động (Công tơ, BMS, Cửa cuốn...)
     state.forEach((key, value) {
       if (key != 'isOnline' && device.currentProperties[key] != value) {
@@ -1086,6 +1098,7 @@ class IoTGatewayClient {
     String? learnedRfIdFromServer;
     dynamic deletedRfIdFromServer;
     List<Map<String, dynamic>>? rfRemotesFromServer;
+    bool? childLockFromServer;
 
     final device = findByHardwareId(hardwareId);
     if (device != null) {
@@ -1112,11 +1125,11 @@ class IoTGatewayClient {
             cryptoSignature: cryptoSig,
           );
         }
-        if (action == "TOGGLE_CHILD_LOCK" && !device.canChildLock) {
+        if (action == "TOGGLE_CHILD_LOCK" && !device.isOwner) {
           return CommandResult(
             success: false,
             latencyMs: 15,
-            message: "Bạn không có quyền bật/tắt Khóa an toàn trẻ em",
+            message: "Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị",
             cryptoSignature: cryptoSig,
           );
         }
@@ -1206,9 +1219,12 @@ class IoTGatewayClient {
       return false;
     }
 
-    final bool supportsBleControl = dynamicOfflineBle != null
-        ? dynamicOfflineBle.supported
-        : (isSocket || isBms || (!isMeter && !isCamera));
+    final bool isServerOnlyLockCmd = action == "TOGGLE_CHILD_LOCK";
+    final bool supportsBleControl = isServerOnlyLockCmd
+        ? false
+        : (dynamicOfflineBle != null
+            ? dynamicOfflineBle.supported
+            : (isSocket || isBms || (!isMeter && !isCamera)));
     bool triedBle = false;
     bool bleSuccess = false;
 
@@ -1282,6 +1298,11 @@ class IoTGatewayClient {
                 .whereType<Map>()
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList();
+          }
+          if (data['is_child_lock'] is bool) {
+            childLockFromServer = data['is_child_lock'] as bool;
+          } else if (innerResult?['is_child_lock'] is bool) {
+            childLockFromServer = innerResult!['is_child_lock'] as bool;
           }
           final bool outerOk = data['success'] == true;
           final bool innerOk = innerResult == null || innerResult['success'] != false;
@@ -1470,16 +1491,19 @@ class IoTGatewayClient {
           cryptoSignature: cryptoSig,
         );
       } else if (action == "TOGGLE_CHILD_LOCK") {
-        device.isChildLockActive = !device.isChildLockActive;
+        final bool nextLock = childLockFromServer ?? !device.isChildLockActive;
+        device.isChildLockActive = nextLock;
+        device.currentProperties['is_child_lock'] = nextLock;
         if (device.isChildLockActive) {
-          startDoorMotion(hardwareId: hardwareId, direction: "STOP");
+          freezeDoorMotionAtCurrentPosition(hardwareId);
         }
+        unawaited(saveDevicesToLocalCache());
         _deviceUpdateStream.add(device);
         return CommandResult(
           success: true,
           latencyMs: netLatency,
           message: device.isChildLockActive
-              ? "ĐÃ KHÓA AN TOÀN TRẺ EM! Các nút điều khiển đã bị khóa."
+              ? "ĐÃ KHÓA THIẾT BỊ! Các nút điều khiển đã tạm khóa."
               : "ĐÃ MỞ KHÓA! Hệ thống sẵn sàng vận hành.",
           cryptoSignature: cryptoSig,
         );

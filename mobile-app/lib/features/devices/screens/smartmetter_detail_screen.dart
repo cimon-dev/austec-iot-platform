@@ -224,10 +224,16 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen> {
 
     return Scaffold(
       backgroundColor: bgCol,
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: isDark,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),

@@ -1054,8 +1054,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     return Scaffold(
       backgroundColor: bgCol,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new,
               color: textCol, size: 20),

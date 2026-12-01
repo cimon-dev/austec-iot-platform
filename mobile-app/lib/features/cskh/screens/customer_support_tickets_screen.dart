@@ -152,8 +152,14 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
     return Scaffold(
       backgroundColor: isDark ? AppTheme.background : AppTheme.lightBackground,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
@@ -459,12 +465,13 @@ class _TicketDetailSheet extends StatelessWidget {
         statusText = "Chờ tiếp nhận";
     }
 
+    final isDark = AppTheme.isDarkMode;
     return Container(
       height: MediaQuery.of(context).size.height * 0.78,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder)),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(

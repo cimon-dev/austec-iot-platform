@@ -12,7 +12,6 @@ import 'device_history_screen.dart';
 import 'device_settings_screen.dart';
 import 'camera_landscape_fullscreen_viewer.dart';
 import '../widgets/camera_webrtc_player.dart';
-import '../widgets/rf_learning_dialog.dart';
 import '../../cskh/domain/entities/chat_device_item.dart';
 import '../../../core/utils/app_toast.dart';
 
@@ -227,12 +226,12 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     _notifyBleIfOffline("dừng cửa");
   }
 
-  // 4. BẬT / TẮT KHÓA AN TOÀN TRẺ EM
+  // 4. BẬT / TẮT KHÓA THIẾT BỊ REALTIME (CHỈ CHỦ SỞ HỮU — LƯU SERVER/APP, KHÔNG GỬI XUỐNG MẠCH)
   void _toggleLock() async {
-    if (!_device.canChildLock) {
+    if (!_device.isOwner) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text("Bạn không có quyền bật/tắt Khóa an toàn trẻ em"),
+          content: Text("Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị"),
           backgroundColor: AppTheme.amberWarning,
           behavior: SnackBarBehavior.floating,
         ),
@@ -240,24 +239,35 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
-    setState(() {
-      _isOpening = false;
-      _isClosing = false;
-      _isStopped = true;
-    });
-
     final res = await _gateway.sendCommand(hardwareId: _device.hardwareId, action: "TOGGLE_CHILD_LOCK");
-    if (!res.success && mounted) {
+    if (!mounted) return;
+    if (!res.success) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.message.isNotEmpty ? res.message : "Không thể thay đổi Khóa trẻ em"),
+          content: Text(res.message.isNotEmpty ? res.message : "Không thể thay đổi trạng thái khóa thiết bị"),
           backgroundColor: AppTheme.roseDanger,
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
-    _notifyBleIfOffline("chuyển khóa an toàn");
+
+    setState(() {
+      if (_device.isChildLockActive) {
+        _isOpening = false;
+        _isClosing = false;
+        _isStopped = true;
+      }
+    });
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.message),
+        backgroundColor: _device.isChildLockActive ? const Color(0xFFDC2626) : AppTheme.emeraldSuccess,
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _notifyBleIfOffline(String actionName) {
@@ -305,10 +315,16 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
     return Scaffold(
       backgroundColor: bgCol,
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: isDark,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
@@ -438,11 +454,39 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                       ),
 
                     _buildRollerDoorGraphicWithControls(cardBg, cardBorder),
-                    const SizedBox(height: 10),
-                    _buildTwoEqualStatusBlocks(cardBg, cardBorder),
-                    if (_isCentralRollerDoor) ...[
+                    if (_device.isChildLockActive) ...[
                       const SizedBox(height: 10),
-                      _buildRfRemoteControlCard(cardBg, cardBorder, textCol),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.16 : 0.92),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.55 : 1.0),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_rounded, color: Colors.white, size: 17),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _device.isOwner
+                                    ? "Thiết bị đang KHÓA — Mọi thao tác điều khiển tạm dừng. Bấm nút khóa màu đỏ để mở khóa."
+                                    : "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                     const SizedBox(height: 10),
                     _buildDoorCameraSection(cardBg, cardBorder, textCol),
@@ -457,15 +501,25 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     );
   }
 
-  // Khung mô phỏng nan cửa cuốn dài ra và chứa 3 nút Mở - Dừng - Đóng ở phía dưới
+  // Khung mô phỏng nan cửa cuốn: đầu khối có tên cửa + % mở ở góc trên phải; dưới đáy là nút Khóa đỏ (chỉ Chủ sở hữu) + 3 nút Lên/Dừng/Xuống
   Widget _buildRollerDoorGraphicWithControls(Color cardBg, Color cardBorder) {
     final isDark = AppTheme.isDarkMode;
     final closedFrac = (1.0 - (_currentPercent / 100.0)).clamp(0.0, 1.0);
     final isLocked = _device.isChildLockActive;
+    final isOwner = _device.isOwner;
+    final Color pctColor = _isOpening
+        ? const Color(0xFF10B981)
+        : _isClosing
+            ? const Color(0xFF2563EB)
+            : _currentPercent >= 98
+                ? const Color(0xFF10B981)
+                : _currentPercent <= 2
+                    ? const Color(0xFF2563EB)
+                    : const Color(0xFFF59E0B);
 
     return Container(
       width: double.infinity,
-      height: 245,
+      height: 256,
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(16),
@@ -476,7 +530,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           // Ray dẫn hướng 2 bên
           Positioned(
             left: 12,
-            top: 40,
+            top: 46,
             bottom: 74,
             width: 8,
             child: Container(
@@ -488,7 +542,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           ),
           Positioned(
             right: 12,
-            top: 40,
+            top: 46,
             bottom: 74,
             width: 8,
             child: Container(
@@ -499,30 +553,51 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             ),
           ),
 
-          // Hộp lô cuốn phía trên
+          // Hộp lô cuốn phía trên: Tên cửa cuốn bên trái + % mở thực tế ở góc trên bên phải
           Positioned(
             left: 10,
             right: 10,
             top: 8,
-            height: 28,
+            height: 34,
             child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7)),
               ),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.bolt, color: isDark ? Colors.white70 : Colors.black87, size: 13),
-                  const SizedBox(width: 5),
-                  Text(
-                    "AUSTEC TURBO ROLLER",
-                    style: TextStyle(
-                      color: isDark ? Colors.white : Colors.black,
-                      fontSize: 9.5,
-                      letterSpacing: 1.2,
-                      fontWeight: FontWeight.bold,
+                  Icon(Icons.roller_shades_closed_outlined, color: isDark ? Colors.white70 : Colors.black87, size: 15),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _device.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isDark ? Colors.white : AppTheme.lightTextPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // Huy hiệu % mở ở góc trên bên phải cạnh tên cửa cuốn
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: pctColor.withValues(alpha: isDark ? 0.18 : 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: pctColor.withValues(alpha: 0.45), width: 1.0),
+                    ),
+                    child: Text(
+                      "${_currentPercent.round()}%",
+                      style: TextStyle(
+                        color: pctColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ],
@@ -534,7 +609,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           Positioned(
             left: 22,
             right: 22,
-            top: 40,
+            top: 46,
             bottom: 74,
             child: Stack(
               children: [
@@ -584,32 +659,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             ),
           ),
 
-          // Huy hiệu hiển thị % mở góc phải
-          Positioned(
-            right: 18,
-            bottom: 78,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.black.withValues(alpha: 0.85) : Colors.white.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7),
-                  width: 1.0,
-                ),
-              ),
-              child: Text(
-                "${_currentPercent.round()}%",
-                style: const TextStyle(
-                  color: AppTheme.cyanAccent,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
-
-          // VÙNG 3 BUTTON ĐIỀU KHIỂN (MỞ, DỪNG, ĐÓNG) NẰM TRONG PHÍA DƯỚI KHỐI CỬA CUỐN (ONLY ICON, NO TEXT)
+          // THANH NÚT ĐIỀU KHIỂN DƯỚI ĐÁY: [KHÓA ĐỎ (CHỈ CHỦ SỞ HỮU)] + [LÊN] + [DỪNG] + [XUỐNG]
           Positioned(
             bottom: 0,
             left: 0,
@@ -621,43 +671,65 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(15)),
                 border: Border(top: BorderSide(color: cardBorder, width: 1.0)),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Opacity(
-                opacity: isLocked ? 0.35 : 1.0,
-                child: IgnorePointer(
-                  ignoring: isLocked,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      // 1. NÚT MỞ CỬA - MÀU XANH LÁ (ONLY ICON)
-                      _buildEmbeddedCircleBtn(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  // 0. NÚT KHÓA MÀU ĐỎ — BÊN TRÁI NGOÀI CÙNG (CHỈ CHỦ SỞ HỮU MỚI THẤY & LUÔN BẤM ĐƯỢC ĐỂ KHÓA/MỞ KHÓA)
+                  if (isOwner)
+                    _buildEmbeddedCircleBtn(
+                      icon: isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                      isActive: isLocked,
+                      actionColor: const Color(0xFFDC2626),
+                      tooltip: isLocked ? "Mở khóa thiết bị" : "Khóa thiết bị",
+                      onTap: _toggleLock,
+                    ),
+
+                  // 1. NÚT LÊN (MỞ CỬA) - MỜ & KHÔNG ẤN ĐƯỢC KHI ĐANG KHÓA
+                  Opacity(
+                    opacity: isLocked ? 0.28 : 1.0,
+                    child: IgnorePointer(
+                      ignoring: isLocked,
+                      child: _buildEmbeddedCircleBtn(
                         icon: Icons.arrow_upward_rounded,
-                        isActive: _isOpening,
+                        isActive: !isLocked && _isOpening,
                         actionColor: const Color(0xFF10B981),
                         tooltip: "Mở cửa",
                         onTap: _startOpenDoor,
                       ),
+                    ),
+                  ),
 
-                      // 2. NÚT DỪNG LẠI - MÀU VÀNG (ONLY ICON)
-                      _buildEmbeddedCircleBtn(
+                  // 2. NÚT DỪNG - MỜ & KHÔNG ẤN ĐƯỢC KHI ĐANG KHÓA
+                  Opacity(
+                    opacity: isLocked ? 0.28 : 1.0,
+                    child: IgnorePointer(
+                      ignoring: isLocked,
+                      child: _buildEmbeddedCircleBtn(
                         icon: Icons.stop_rounded,
-                        isActive: _isStopped && !_isOpening && !_isClosing,
+                        isActive: !isLocked && _isStopped && !_isOpening && !_isClosing,
                         actionColor: const Color(0xFFF59E0B),
                         tooltip: "Dừng cửa",
                         onTap: _stopDoor,
                       ),
+                    ),
+                  ),
 
-                      // 3. NÚT ĐÓNG CỬA - MÀU XANH LAM (ONLY ICON)
-                      _buildEmbeddedCircleBtn(
+                  // 3. NÚT XUỐNG (ĐÓNG CỬA) - MỜ & KHÔNG ẤN ĐƯỢC KHI ĐANG KHÓA
+                  Opacity(
+                    opacity: isLocked ? 0.28 : 1.0,
+                    child: IgnorePointer(
+                      ignoring: isLocked,
+                      child: _buildEmbeddedCircleBtn(
                         icon: Icons.arrow_downward_rounded,
-                        isActive: _isClosing,
+                        isActive: !isLocked && _isClosing,
                         actionColor: const Color(0xFF2563EB),
                         tooltip: "Đóng cửa",
                         onTap: _startCloseDoor,
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
@@ -710,632 +782,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           ),
         );
       },
-    );
-  }
-
-  bool get _isCentralRollerDoor {
-    final hwLower = _device.hardwareId.toLowerCase();
-    final modelLower = _device.modelCode.toLowerCase();
-    final isWall = hwLower.contains('amtuong') ||
-        hwLower.contains('eco') ||
-        modelLower.contains('eco') ||
-        modelLower.contains('inwall');
-    if (isWall) return false;
-    return modelLower.contains('door_hub_wifrftt') ||
-        hwLower.startsWith('wifirf') ||
-        hwLower.startsWith('wifrf') ||
-        hwLower.startsWith('cuacuon') ||
-        hwLower.startsWith('vvcucuon') ||
-        hwLower.startsWith('at-door');
-  }
-
-  List<Map<String, dynamic>> _readRfRemotes() {
-    final raw = _device.currentProperties['rf_remotes'];
-    if (raw is List) {
-      final out = <Map<String, dynamic>>[];
-      for (int i = 0; i < raw.length; i++) {
-        final item = raw[i];
-        if (item is Map) {
-          out.add({
-            'rfId': (item['rfId'] ?? item['id'] ?? 'RF-${i + 1}').toString().trim(),
-            'name': (item['name'] ?? 'Tay cầm ${i + 1}').toString().trim(),
-            if (item['createdAt'] != null) 'createdAt': item['createdAt'].toString(),
-          });
-        }
-      }
-      return out;
-    }
-    return [];
-  }
-
-  // KHỐI QUẢN LÝ TAY CẦM RF (CHỈ HIỂN THỊ CHO CỬA CUỐN TRUNG TÂM, ẨN HOÀN TOÀN Ở CỬA CUỐN ÂM TƯỜNG)
-  Widget _buildRfRemoteControlCard(Color cardBg, Color cardBorder, Color textCol) {
-    final isDark = AppTheme.isDarkMode;
-    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
-    final remotes = _readRfRemotes();
-
-    return InkWell(
-      onTap: _openRfRemoteManagerSheet,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: cardBorder, width: 1.2),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: AppTheme.brandBlue.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.settings_remote_rounded, color: AppTheme.brandBlue, size: 20),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "Tay cầm điều khiển RF (${remotes.length})",
-                    style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    remotes.isEmpty
-                        ? "Chạm để học tay cầm RF mới (cmd: 11) hoặc xóa RF (cmd: 12)"
-                        : remotes.map((r) => "${r['name']} (${r['rfId']})").join(" • "),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: subCol, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppTheme.brandBlue.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: AppTheme.brandBlue.withValues(alpha: 0.35)),
-              ),
-              child: const Text(
-                "Học / Xóa RF",
-                style: TextStyle(color: AppTheme.brandBlue, fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _openRfRemoteManagerSheet() {
-    if (!_device.canPerformControl && !_device.canConfig) {
-      AppToast.showWarning("Tài khoản của bạn chưa được cấp quyền quản lý tay cầm RF.");
-      return;
-    }
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        bool isLearning = false;
-        String? deletingRfId;
-
-        Future<void> saveRemotesList(
-          List<Map<String, dynamic>> nextList,
-          StateSetter setSheetState,
-        ) async {
-          _device.currentProperties['rf_remotes'] = nextList;
-          _device.currentProperties['rf_remote_count'] = nextList.length;
-          _device.rfRemoteCount = nextList.length;
-          if (mounted) setState(() {});
-          setSheetState(() {});
-          await _gateway.updateDeviceProperties(_device.hardwareId, {
-            'rf_remotes': nextList,
-            'rf_remote_count': nextList.length,
-          });
-        }
-
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final isDark = AppTheme.isDarkMode;
-            final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
-            final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
-            final remotes = _readRfRemotes();
-
-            Future<void> handleLearnNewRemote() async {
-              if (isLearning || deletingRfId != null) return;
-              setSheetState(() => isLearning = true);
-
-              final res = await RfLearningDialog.show(
-                ctx,
-                hardwareId: _device.hardwareId,
-                gateway: _gateway,
-                timeoutSeconds: 10,
-              );
-
-              if (!ctx.mounted) return;
-              setSheetState(() => isLearning = false);
-
-              if (res != null && res.success) {
-                if (mounted) setState(() {});
-                setSheetState(() {});
-                final latest = _readRfRemotes();
-                final lastRemote = latest.isNotEmpty ? latest.last : null;
-                AppToast.showSuccess(
-                  lastRemote != null
-                      ? "Đã học thành công ${lastRemote['name']} (rfId: ${lastRemote['rfId']})!"
-                      : res.message,
-                );
-              }
-            }
-
-            Future<void> handleDeleteRemote({String? rfId}) async {
-              if (isLearning || deletingRfId != null) return;
-              final bool isDeleteAll = rfId == null || rfId == '12';
-              setSheetState(() => deletingRfId = isDeleteAll ? 'ALL' : rfId);
-
-              final res = await _gateway.sendCommand(
-                hardwareId: _device.hardwareId,
-                action: isDeleteAll ? "RF_CLEAR_ALL" : "RF_CLEAR",
-                parameters: {'rfId': isDeleteAll ? 12 : rfId},
-              );
-
-              if (!ctx.mounted) return;
-              setSheetState(() => deletingRfId = null);
-
-              if (res.success) {
-                final current = _readRfRemotes();
-                final updated = isDeleteAll
-                    ? <Map<String, dynamic>>[]
-                    : current.where((r) => r['rfId']?.toString() != rfId).toList();
-                await saveRemotesList(updated, setSheetState);
-                AppToast.showSuccess(
-                  isDeleteAll
-                      ? "Đã xóa toàn bộ tay cầm RF trên mạch (rfId: 12)!"
-                      : "Đã xóa tay cầm RF (rfId: $rfId)!",
-                );
-              } else {
-                AppToast.showError(
-                  res.message.isNotEmpty
-                      ? res.message
-                      : "Không thể xóa tay cầm RF. Vui lòng kiểm tra kết nối thiết bị.",
-                );
-              }
-            }
-
-            Future<void> showRenameRemoteDialog(Map<String, dynamic> remote) async {
-              final targetRfId = (remote['rfId'] ?? '').toString();
-              final currentName = (remote['name'] ?? 'Tay cầm').toString();
-              final ctrl = TextEditingController(text: currentName);
-
-              final newName = await showDialog<String>(
-                context: ctx,
-                builder: (dlgCtx) => AlertDialog(
-                  backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  title: Text(
-                    "Đổi tên tay cầm RF",
-                    style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "Mã định danh phần cứng: rfId = $targetRfId",
-                        style: const TextStyle(
-                          color: AppTheme.brandBlue,
-                          fontSize: 11.5,
-                          fontFamily: "monospace",
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: ctrl,
-                        autofocus: true,
-                        style: TextStyle(color: textCol, fontSize: 14),
-                        decoration: InputDecoration(
-                          labelText: "Tên tay cầm hiển thị",
-                          labelStyle: TextStyle(color: subCol, fontSize: 12.5),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(dlgCtx).pop(),
-                      child: const Text("Hủy"),
-                    ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandBlue,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
-                      child: const Text("Lưu tên"),
-                    ),
-                  ],
-                ),
-              );
-
-              if (newName != null && newName.isNotEmpty) {
-                final list = _readRfRemotes();
-                for (final r in list) {
-                  if (r['rfId']?.toString() == targetRfId) {
-                    r['name'] = newName;
-                  }
-                }
-                await saveRemotesList(list, setSheetState);
-                AppToast.showSuccess("Đã đổi tên thành '$newName' (rfId: $targetRfId)");
-              }
-            }
-
-            return Container(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.82,
-              ),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF0F172A) : Colors.white,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                border: Border(
-                  top: BorderSide(
-                    color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder,
-                    width: 1.5,
-                  ),
-                ),
-              ),
-              padding: EdgeInsets.fromLTRB(
-                20,
-                16,
-                20,
-                20 + MediaQuery.of(ctx).viewInsets.bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.settings_remote_rounded, color: AppTheme.brandBlue, size: 22),
-                          const SizedBox(width: 8),
-                          Text(
-                            "Quản Lý Tay Cầm RF (${remotes.length})",
-                            style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.close, color: textCol),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    "Khi bấm Học tay cầm mới (cmd: 11), hãy nhấn nút trên tay cầm RF thực tế để mạch gửi rfId về hệ thống.",
-                    style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
-                  ),
-                  const SizedBox(height: 14),
-                  if (remotes.isEmpty)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(Icons.sensors_off_rounded, color: subCol, size: 32),
-                          const SizedBox(height: 8),
-                          Text(
-                            "Chưa có tay cầm RF nào được học",
-                            style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            "Nhấn nút 'Học lệnh tay cầm RF mới' bên dưới để thêm Tay cầm 1, Tay cầm 2...",
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: subCol, fontSize: 11.5),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: remotes.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (_, idx) {
-                          final item = remotes[idx];
-                          final rfId = (item['rfId'] ?? '').toString();
-                          final rName = (item['name'] ?? 'Tay cầm ${idx + 1}').toString();
-                          final isDeletingThis = deletingRfId == rfId;
-
-                          return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.brandBlue.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(Icons.radio_button_checked, color: AppTheme.brandBlue, size: 19),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        rName,
-                                        style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 13.5),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        "rfId: $rfId",
-                                        style: TextStyle(color: subCol, fontSize: 11, fontFamily: "monospace"),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: "Đổi tên tay cầm",
-                                  icon: Icon(Icons.edit_outlined, size: 18, color: textCol),
-                                  onPressed: () => showRenameRemoteDialog(item),
-                                ),
-                                isDeletingThis
-                                    ? const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.roseDanger),
-                                      )
-                                    : IconButton(
-                                        tooltip: "Xóa tay cầm này (cmd: 12, rfId: $rfId)",
-                                        icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppTheme.roseDanger),
-                                        onPressed: () => handleDeleteRemote(rfId: rfId),
-                                      ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton.icon(
-                      onPressed: isLearning ? null : handleLearnNewRemote,
-                      icon: isLearning
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 20),
-                      label: Text(
-                        isLearning
-                            ? "ĐANG CHỜ NHẤN NÚT TRÊN TAY CẦM RF..."
-                            : "Học lệnh tay cầm RF mới (cmd: 11)",
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandBlue,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ),
-                  if (remotes.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 42,
-                      child: OutlinedButton.icon(
-                        onPressed: (isLearning || deletingRfId != null)
-                            ? null
-                            : () => handleDeleteRemote(rfId: '12'),
-                        icon: deletingRfId == 'ALL'
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.crimsonDanger),
-                              )
-                            : const Icon(Icons.delete_sweep_outlined, color: AppTheme.crimsonDanger, size: 19),
-                        label: const Text(
-                          "Xóa tất cả tay cầm RF (cmd: 12, rfId: 12)",
-                          style: TextStyle(color: AppTheme.crimsonDanger, fontWeight: FontWeight.bold, fontSize: 12.5),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: AppTheme.crimsonDanger, width: 1.2),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // 2 KHỐI NGANG DÀI BẰNG NHAU: VỊ TRÍ & KHÓA AN TOÀN TRẺ EM
-  Widget _buildTwoEqualStatusBlocks(Color cardBg, Color cardBorder) {
-    final isDark = AppTheme.isDarkMode;
-    final isLocked = _device.isChildLockActive;
-    const lockColor = Color(0xFFEF4444);
-
-    String posDesc = "Đang dừng";
-    Color posColor = const Color(0xFF10B981);
-    IconData posIcon = Icons.door_sliding_outlined;
-
-    if (_isOpening) {
-      posDesc = "Đang mở...";
-      posColor = const Color(0xFF10B981);
-      posIcon = Icons.arrow_upward_rounded;
-    } else if (_isClosing) {
-      posDesc = "Đang đóng...";
-      posColor = const Color(0xFF2563EB);
-      posIcon = Icons.arrow_downward_rounded;
-    } else if (_currentPercent >= 98) {
-      posDesc = "Mở 100%";
-      posColor = const Color(0xFF10B981);
-      posIcon = Icons.check_circle_outline_rounded;
-    } else if (_currentPercent <= 2) {
-      posDesc = "Đã đóng kín";
-      posColor = const Color(0xFF2563EB);
-      posIcon = Icons.door_front_door_outlined;
-    } else {
-      posDesc = "Vị trí ${_currentPercent.round()}%";
-      posColor = const Color(0xFFF59E0B);
-      posIcon = Icons.pause_circle_outline_rounded;
-    }
-
-    return Row(
-      children: [
-        // 1. KHỐI VỊ TRÍ CỬA
-        Expanded(
-          child: Container(
-            height: 72,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: cardBorder, width: 1.2),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: posColor.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(posIcon, color: posColor, size: 20),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text(
-                        "VỊ TRÍ CỬA",
-                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 9.5, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        "${_currentPercent.round()}%",
-                        style: TextStyle(color: posColor, fontSize: 16, fontWeight: FontWeight.w900),
-                      ),
-                      Text(
-                        posDesc,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 10),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(width: 10),
-
-        // 2. KHỐI KHÓA AN TOÀN TRẺ EM
-        Expanded(
-          child: InkWell(
-            onTap: _toggleLock,
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              height: 72,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: isLocked ? lockColor.withValues(alpha: isDark ? 0.18 : 0.1) : cardBg,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isLocked ? lockColor : cardBorder,
-                  width: isLocked ? 1.5 : 1.2,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: (isLocked ? lockColor : (isDark ? Colors.white24 : Colors.black12)).withValues(alpha: 0.16),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                      color: isLocked ? lockColor : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text(
-                          "KHÓA TRẺ EM",
-                          style: TextStyle(color: AppTheme.textSecondary, fontSize: 9.5, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          isLocked ? "ĐANG KHÓA" : "MỞ KHÓA",
-                          style: TextStyle(
-                            color: isLocked ? lockColor : const Color(0xFF10B981),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        Text(
-                          isLocked ? "Bấm mở khóa" : "Bấm để khóa",
-                          style: TextStyle(color: isDark ? Colors.white60 : AppTheme.lightTextSecondary, fontSize: 10),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 

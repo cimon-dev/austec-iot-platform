@@ -117,11 +117,17 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
         final isDark = AppTheme.isDarkMode;
         return Theme(
           data: ThemeData(
-            colorScheme: ColorScheme.dark(
-              primary: isDark ? Colors.white : Colors.black,
-              surface: AppTheme.surface,
-              onSurface: Colors.white,
-            ),
+            colorScheme: isDark
+                ? const ColorScheme.dark(
+                    primary: AppTheme.brandBlue,
+                    surface: AppTheme.darkSurface,
+                    onSurface: Colors.white,
+                  )
+                : const ColorScheme.light(
+                    primary: AppTheme.brandBlue,
+                    surface: Colors.white,
+                    onSurface: AppTheme.lightTextPrimary,
+                  ),
           ),
           child: child!,
         );
@@ -166,8 +172,14 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
     return Scaffold(
       backgroundColor: bgCol,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: isDark ? Colors.transparent : Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new, color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
@@ -241,9 +253,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: isDark ? const Color(0xFF141924) : Colors.white,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0xFF26324A)),
+            border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
           ),
           child: Row(
             children: [
@@ -261,7 +273,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                       child: Text(
                         "BIỂU ĐỒ ĐIỆN NĂNG",
                         style: TextStyle(
-                          color: _meterTab == 0 ? Colors.white : Colors.white70,
+                          color: _meterTab == 0 ? Colors.white : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
                           fontSize: 11.5,
                           fontWeight: FontWeight.bold,
                         ),
@@ -358,8 +370,8 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                   showCheckmark: false,
                   label: Text(periods[idx], style: TextStyle(fontSize: 11, fontWeight: isSel ? FontWeight.bold : FontWeight.normal)),
                   selectedColor: AppTheme.brandBlue,
-                  backgroundColor: const Color(0xFF141924),
-                  labelStyle: TextStyle(color: isSel ? Colors.white : Colors.white70),
+                  backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
+                  labelStyle: TextStyle(color: isSel ? Colors.white : (isDark ? Colors.white70 : AppTheme.lightTextSecondary)),
                   onSelected: (val) => setState(() => _meterChartPeriod = idx),
                 ),
               );
@@ -371,9 +383,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF141924),
+              color: isDark ? const Color(0xFF141924) : Colors.white,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF26324A)),
+              border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -383,11 +395,11 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                   children: [
                     const Text(
                       "ĐIỆN NĂNG TIÊU THỤ (kWh)",
-                      style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                     Text(
                       _meterChartPeriod == 0 ? "Hôm nay: 14.6 kWh" : (_meterChartPeriod == 1 ? "Năm nay: 4,530 kWh" : "3 năm: 9,442 kWh"),
-                      style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
@@ -406,21 +418,21 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                         children: [
                           Text(
                             val >= 1000 ? "${(val / 1000).toStringAsFixed(1)}k" : val.toStringAsFixed(val < 10 ? 1 : 0),
-                            style: const TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextPrimary, fontSize: 9.5, fontWeight: FontWeight.bold),
                           ),
                           const SizedBox(height: 4),
                           Container(
                             width: _meterChartPeriod == 1 ? 16 : 28,
                             height: 110 * heightFrac,
-                            decoration: BoxDecoration(
+                            decoration: const BoxDecoration(
                               color: AppTheme.brandBlue,
-                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(4)),
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
                             item['label'],
-                            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10, fontWeight: FontWeight.w600),
+                            style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10, fontWeight: FontWeight.w600),
                           ),
                         ],
                       );
@@ -436,32 +448,32 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFF141924),
+              color: isDark ? const Color(0xFF141924) : Colors.white,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFF26324A)),
+              border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
             ),
-            child: const Row(
+            child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 Column(
                   children: [
-                    Text("Trung bình", style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
-                    SizedBox(height: 2),
-                    Text("312 kWh/tháng", style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text("Trung bình", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    const SizedBox(height: 2),
+                    Text("312 kWh/tháng", style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
-                    Text("Giờ cao điểm", style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
-                    SizedBox(height: 2),
-                    Text("18h - 22h", style: TextStyle(color: AppTheme.amberWarning, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text("Giờ cao điểm", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    const SizedBox(height: 2),
+                    const Text("18h - 22h", style: TextStyle(color: AppTheme.amberWarning, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
-                    Text("Trạng thái", style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
-                    SizedBox(height: 2),
-                    Text("Bình thường", style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text("Trạng thái", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    const SizedBox(height: 2),
+                    const Text("Bình thường", style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ],
@@ -541,9 +553,14 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: isDark ? const Color(0xFF141924) : Colors.white,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isTrip ? const Color(0xFFEF4444).withValues(alpha: 0.5) : const Color(0xFF26324A), width: 1.2),
+            border: Border.all(
+              color: isTrip
+                  ? const Color(0xFFEF4444).withValues(alpha: 0.5)
+                  : (isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
+              width: 1.2,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -575,12 +592,12 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                   ),
                   Text(
                     f['time'].toString(),
-                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10, fontFamily: "monospace"),
+                    style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10, fontFamily: "monospace"),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              Divider(color: const Color(0xFF26324A), height: 1),
+              Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
               const SizedBox(height: 8),
 
               // Bảng đối soát thông số theo Trang 10 PDF: Giá trị đo thực tế vs Ngưỡng cài đặt
@@ -590,11 +607,11 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text("Giá trị đo thực tế", style: TextStyle(color: AppTheme.textSecondary, fontSize: 9.5)),
+                        Text("Giá trị đo thực tế", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 9.5)),
                         const SizedBox(height: 2),
                         Text(
                           f['measured'].toString(),
-                          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold, fontFamily: "monospace"),
+                          style: TextStyle(color: textCol, fontSize: 11.5, fontWeight: FontWeight.bold, fontFamily: "monospace"),
                         ),
                       ],
                     ),
@@ -669,9 +686,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF141924),
+            color: isDark ? const Color(0xFF141924) : Colors.white,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF26324A)),
+            border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -682,14 +699,14 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                 color: textCol,
                 icon: Icons.history_rounded,
               ),
-              Container(width: 1, height: 24, color: const Color(0xFF26324A)),
+              Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
               _buildKpiStat(
                 label: isSocket ? "Lượt Bật" : "Lượt Mở",
                 value: totalOpens.toString(),
                 color: textCol,
                 icon: isSocket ? Icons.power_rounded : Icons.arrow_upward_rounded,
               ),
-              Container(width: 1, height: 24, color: const Color(0xFF26324A)),
+              Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
               _buildKpiStat(
                 label: isSocket ? "Lượt Tắt" : "Lượt Đóng",
                 value: totalCloses.toString(),
@@ -697,7 +714,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                 icon: isSocket ? Icons.power_off_rounded : Icons.arrow_downward_rounded,
               ),
               if (!isSocket) ...[
-                Container(width: 1, height: 24, color: const Color(0xFF26324A)),
+                Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
                 _buildKpiStat(
                   label: "Dừng / Khóa",
                   value: totalStops.toString(),
@@ -727,7 +744,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
               if (_selectedDate != null) ...[
                 const SizedBox(width: 8),
                 Chip(
-                  backgroundColor: const Color(0xFF27272A),
+                  backgroundColor: isDark ? const Color(0xFF27272A) : Colors.white,
                   label: Text(
                     "${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}",
                     style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold),
@@ -751,9 +768,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF141924),
+                          color: isDark ? const Color(0xFF141924) : Colors.white,
                           shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0xFF26324A)),
+                          border: Border.all(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
                         ),
                         child: const Icon(Icons.event_busy_rounded, color: AppTheme.textMuted, size: 36),
                       ),
@@ -819,6 +836,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
   }
 
   Widget _buildFilterChip(String label, int code, IconData icon) {
+    final isDark = AppTheme.isDarkMode;
     final isSelected = _selectedFilterCode == code;
 
     return ChoiceChip(
@@ -827,22 +845,22 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
       avatar: Icon(
         icon,
         size: 14,
-        color: isSelected ? Colors.white : AppTheme.textSecondary,
+        color: isSelected ? Colors.white : (isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
       ),
       label: Text(
         label,
         style: TextStyle(
-          color: isSelected ? Colors.white : AppTheme.textSecondary,
+          color: isSelected ? Colors.white : (isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
           fontSize: 12,
           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
         ),
       ),
-      backgroundColor: const Color(0xFF141924),
+      backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
       selectedColor: AppTheme.brandBlue,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-          color: isSelected ? AppTheme.brandBlue : const Color(0xFF26324A),
+          color: isSelected ? AppTheme.brandBlue : (isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
         ),
       ),
       onSelected: (val) {
@@ -951,7 +969,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                   child: Container(
                     width: 2,
                     margin: const EdgeInsets.symmetric(vertical: 4),
-                    color: const Color(0xFF26324A),
+                    color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder,
                   ),
                 ),
             ],
@@ -964,10 +982,10 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF141924),
+                color: isDark ? const Color(0xFF141924) : Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: const Color(0xFF26324A),
+                  color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder,
                   width: 1,
                 ),
               ),

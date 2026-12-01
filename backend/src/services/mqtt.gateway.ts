@@ -252,22 +252,15 @@ export class MqttGateway {
         const regDev = regMatch?.device;
         const onlineMode = regDev?.pairing.onlineVerifyMode;
 
-        const upperHw = hwId.toUpperCase();
-        const isSocket = regDev ? regDev.category === 'lightSwitch' : (upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW'));
-        const isCamera = regDev ? regDev.category === 'camera' : (!isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640')));
-        const isBms = regDev ? regDev.modelCode === 'SMART_BMS_PRO' : (!isSocket && !isCamera && upperHw.includes('BMS'));
-        const isMeter = regDev ? regDev.modelCode === 'SMART_METER_PRO' : (!isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO')));
-        const isWifiRfDoor = !isSocket && !isCamera && !isBms && !isMeter && (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
-
         const skipPingScan = onlineMode
           ? (onlineMode === 'STATUS_ONCE' || onlineMode === 'BLE_ONLY_BYPASS')
-          : (isCamera || isWifiRfDoor);
+          : false;
         if (skipPingScan) return;
 
         let isActuallyOnline = false;
         const cacheState = await this.hotCache.getDeviceState(hwId);
 
-        const useTelemetryWindow = onlineMode ? onlineMode === 'TELEMETRY_WINDOW' : (isMeter || isBms);
+        const useTelemetryWindow = onlineMode === 'TELEMETRY_WINDOW';
         const windowMs = (regDev?.pairing.offlineTimeoutSec && regDev.pairing.offlineTimeoutSec > 0)
           ? regDev.pairing.offlineTimeoutSec * 1000
           : 25000;
@@ -294,15 +287,15 @@ export class MqttGateway {
           const hbSendTpl = regDev?.pairing.heartbeatSendTopic || '{user}/{hwId}/sub/isonline';
           const hbSendCode = (regDev?.pairing.heartbeatSendCode && regDev.pairing.heartbeatSendCode !== '-')
             ? regDev.pairing.heartbeatSendCode
-            : '1';
+            : '295';
           const hbReplyCode = (regDev?.pairing.heartbeatReplyCode && regDev.pairing.heartbeatReplyCode !== '-')
             ? regDev.pairing.heartbeatReplyCode
-            : '1';
+            : '295';
 
           const pingTopics = this.protocolRegistry
             ? this.protocolRegistry.renderTopicsForDevice(hbSendTpl, hwId, prefixes)
             : Array.from(prefixes).map((p) => `${p}/${hwId}/sub/isonline`);
-          const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '1');
+          const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '295');
 
           const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, 2500);
           for (const tp of pingTopics) {
@@ -858,49 +851,22 @@ export class MqttGateway {
         this.resolvePendingAck(hwId, cleanPayload);
       }
 
-      // 3. Gói tin Báo Cảm Biến / Hành Trình Cửa HOẶC Trạng Thái Ổ Cắm: {user}/{hwId}/pub/action
+      // 3. Gói tin Phản Hồi Điều Khiển / Cảm Biến Hành Trình: {user}/{hwId}/pub/action (Quy chuẩn chung cho MỌI thiết bị)
       if (subType === 'pub' && parts[3] === 'action') {
         const regAct = this.protocolRegistry?.matchDevice(hwId);
+        const hwLowAct = hwId.toLowerCase();
         const isSocket = regAct
           ? regAct.device.category === 'lightSwitch'
-          : (hwId.toLowerCase().startsWith('ocam') || hwId.toLowerCase().includes('socket') || hwId.toLowerCase().startsWith('smartsw'));
+          : (hwLowAct.startsWith('ocam') || hwLowAct.includes('socket') || hwLowAct.startsWith('smartsw'));
+        const isCameraAct = regAct
+          ? regAct.device.category === 'camera'
+          : (!isSocket && (hwLowAct.startsWith('cam') || hwLowAct.includes('camera') || hwLowAct.includes('ov2640')));
+        const isEnergyAct = regAct
+          ? regAct.device.category === 'energyManage'
+          : (hwLowAct.includes('smartmetter') || hwLowAct.includes('smartmeter') || hwLowAct.includes('bms') || hwLowAct.includes('ups'));
         const canonAction = this.protocolRegistry?.resolveCanonicalActionFromUplink(hwId, cleanPayload);
 
-        if (isSocket) {
-          let normSocketCode = cleanPayload.trim();
-          if (normSocketCode.toUpperCase().endsWith('/OK')) {
-            normSocketCode = normSocketCode.slice(0, -3).trim();
-          }
-          if (normSocketCode.includes('/')) {
-            normSocketCode = normSocketCode.split('/').filter(Boolean).pop() || normSocketCode;
-          }
-          // Xác định trạng thái Bật/Tắt theo canonicalAction động trong Protocol Registry (fallback chuẩn ocammoi 13/1)
-          const isRelayOn =
-            canonAction === 'TURN_ON' ||
-            (canonAction !== 'TURN_OFF' && canonAction !== 'STOP' && (normSocketCode === '13' || normSocketCode === '1'));
-          console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm phản hồi Rơ-le: Action = ${cleanPayload} (${canonAction || 'raw'}) -> ${isRelayOn ? 'BẬT (ON)' : 'TẮT (OFF)'}`);
-          const socketState = {
-            isOnline: true,
-            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: normSocketCode, ownerId: user },
-            lastHeartbeat: new Date().toISOString(),
-          };
-          await this.hotCache.setDeviceState(hwId, socketState);
-          await this.hotCache.setDeviceState(hwId.toLowerCase(), socketState);
-          await this.hotCache.setDeviceState(hwId.toUpperCase(), socketState);
-          try {
-            await this.postgresService.query(
-              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('is_relay_on', $2::boolean, 'relay_state', $3) WHERE LOWER(hardware_id) = LOWER($1)`,
-              [hwId, isRelayOn, isRelayOn ? 'ON' : 'OFF']
-            );
-          } catch (_) { }
-          if (this.onStateChangeCallback) {
-            this.onStateChangeCallback(hwId, { isOnline: true, is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastHeartbeat: new Date().toISOString() });
-          }
-          this.resolvePendingAck(hwId, cleanPayload);
-          return;
-        }
-
-        // Hỗ trợ cả plain text ("1","2","3","4","5","6"), hậu tố "/OK" ("1/OK", "{user}/{hwId}/action/1/OK") lẫn JSON ({"cmd":1}, {"cmd":11,"rfId":"..."}, {"cmd":12,"rfId":"..."})
+        // Hỗ trợ cả plain text ("1","13","14"...), hậu tố "/OK" và JSON ({"cmd": mã, ...})
         let actionVal = cleanPayload.trim();
         let parsedActionJson: Record<string, any> | null = null;
         if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
@@ -919,6 +885,85 @@ export class MqttGateway {
         }
         if (actionVal.includes('/')) {
           actionVal = actionVal.split('/').filter(Boolean).pop() || actionVal;
+        }
+
+        if (isSocket) {
+          const isRelayOn =
+            canonAction === 'TURN_ON' ||
+            (canonAction !== 'TURN_OFF' && canonAction !== 'STOP' && (actionVal === '13' || actionVal === '1'));
+          console.log(`[MQTT Gateway] ⚡ [${hwId}] Ổ cắm phản hồi Rơ-le: Action = ${cleanPayload} (${canonAction || 'raw'}) -> ${isRelayOn ? 'BẬT (ON)' : 'TẮT (OFF)'}`);
+          const socketState = {
+            isOnline: true,
+            currentProperties: { is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastAction: actionVal, ownerId: user },
+            lastHeartbeat: new Date().toISOString(),
+          };
+          await this.hotCache.setDeviceState(hwId, socketState);
+          await this.hotCache.setDeviceState(hwId.toLowerCase(), socketState);
+          await this.hotCache.setDeviceState(hwId.toUpperCase(), socketState);
+          try {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('is_relay_on', $2::boolean, 'relay_state', $3) WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId, isRelayOn, isRelayOn ? 'ON' : 'OFF']
+            );
+          } catch (_) { }
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, { isOnline: true, is_relay_on: isRelayOn, relay_state: isRelayOn ? 'ON' : 'OFF', lastHeartbeat: new Date().toISOString() });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
+        }
+
+        if (isCameraAct) {
+          const isStreaming = canonAction === 'STREAM_START' || actionVal === '13';
+          console.log(`[MQTT Gateway] 📷 [${hwId}] Camera phản hồi trên pub/action: ${cleanPayload}`);
+          const camProps: Record<string, any> = {
+            isOnline: true,
+            ownerId: user,
+            lastAction: actionVal,
+            ...(canonAction === 'STREAM_START' || canonAction === 'STREAM_STOP' || actionVal === '13' || actionVal === '14'
+              ? { is_streaming: isStreaming }
+              : {}),
+          };
+          await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: camProps, lastHeartbeat: new Date().toISOString() });
+          try {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || $2::jsonb WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId, JSON.stringify(camProps)]
+            );
+          } catch (_) { }
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, { ...camProps, isOnline: true, lastHeartbeat: new Date().toISOString() });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
+        }
+
+        if (isEnergyAct) {
+          console.log(`[MQTT Gateway] 🔋 [${hwId}] Thiết bị năng lượng phản hồi trên pub/action: ${cleanPayload}`);
+          const energyProps: Record<string, any> = {
+            ...(parsedActionJson && typeof parsedActionJson === 'object' ? parsedActionJson : {}),
+            lastAction: actionVal,
+            ownerId: user,
+          };
+          if (canonAction === 'TURN_ON' || actionVal === '13' || canonAction === 'RESET' || actionVal === '0') {
+            energyProps.is_meter_on = true;
+            energyProps.relay_status = 'ON';
+          } else if (canonAction === 'TURN_OFF' || actionVal === '14') {
+            energyProps.is_meter_on = false;
+            energyProps.relay_status = 'OFF';
+          }
+          await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: energyProps, lastHeartbeat: new Date().toISOString() });
+          try {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || $2::jsonb WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId, JSON.stringify(energyProps)]
+            );
+          } catch (_) { }
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, { ...energyProps, isOnline: true, lastHeartbeat: new Date().toISOString() });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
         }
 
         console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi rơ-le/cảm biến: Action = ${actionVal} (${canonAction || 'raw'})`);
@@ -1241,8 +1286,8 @@ export class MqttGateway {
       activeDownlinkTpl === 'austec/{hwId}/command' ||
       activeDownlinkTpl === 'devices/{hwId}/camera/cmd';
 
-    // Luôn truy vấn database PostgreSQL để bổ sung owner_id & thành viên khi topic cần {user} (hoặc luồng chuẩn cũ)
-    if (tplUsesUser || (!isBms && !isMeter && !isCamera)) {
+    // Luôn truy vấn database PostgreSQL để bổ sung owner_id & thành viên cho mọi thiết bị (quy chuẩn chung {user}/{hwId}/sub/action)
+    if (true) {
       try {
         if (this.postgresService && typeof this.postgresService.query === 'function') {
           const ownersRes = await this.postgresService.query(
@@ -1423,15 +1468,9 @@ export class MqttGateway {
     const regDev = regMatch?.device;
     const onlineMode = regDev?.pairing.onlineVerifyMode;
 
-    const isSocket = regDev ? regDev.category === 'lightSwitch' : (upperHw.startsWith('OCAM') || upperHw.includes('SOCKET') || upperHw.startsWith('SMARTSW'));
-    const isCamera = regDev ? regDev.category === 'camera' : (!isSocket && (upperHw.startsWith('CAM') || upperHw.includes('CAMERA') || upperHw.includes('OV2640')));
-    const isBms = regDev ? regDev.modelCode === 'SMART_BMS_PRO' : (!isSocket && !isCamera && upperHw.includes('BMS'));
-    const isMeter = regDev ? regDev.modelCode === 'SMART_METER_PRO' : (!isSocket && !isCamera && !isBms && (upperHw.startsWith('SMARTMETTER') || upperHw.startsWith('SMARTMETER') || upperHw.includes('METER') || upperHw.includes('CONGTO')));
-    const isWifiRfDoor = !isSocket && !isCamera && !isBms && !isMeter && (upperHw.startsWith('WIFIRF') || upperHw.startsWith('WIFRF'));
-
-    const isTelemetryMode = onlineMode ? onlineMode === 'TELEMETRY_WINDOW' : (isMeter || isBms);
-    const isStatusOnceMode = onlineMode ? onlineMode === 'STATUS_ONCE' : isCamera;
-    const isBypassMode = onlineMode ? onlineMode === 'BLE_ONLY_BYPASS' : isWifiRfDoor;
+    const isTelemetryMode = onlineMode === 'TELEMETRY_WINDOW';
+    const isStatusOnceMode = onlineMode === 'STATUS_ONCE';
+    const isBypassMode = onlineMode === 'BLE_ONLY_BYPASS';
 
     const nowMs = Date.now();
     const FRESH_WINDOW_MS =
@@ -1484,7 +1523,7 @@ export class MqttGateway {
     if (isStatusOnceMode) return false;
     if (isBypassMode) return cachedOnline;
 
-    // 3. Chủ động ping sống theo cấu hình động (mặc định sub/isonline="1" -> chờ pub/isonline="1")
+    // 3. Chủ động ping sống theo quy chuẩn mới (mặc định sub/isonline="295" -> chờ pub/isonline="295")
     try {
       const prefixes = new Set<string>([
         'USR-330967',
@@ -1498,11 +1537,11 @@ export class MqttGateway {
       const hbSendTpl = regDev?.pairing.heartbeatSendTopic || '{user}/{hwId}/sub/isonline';
       const hbSendCode = (regDev?.pairing.heartbeatSendCode && regDev.pairing.heartbeatSendCode !== '-')
         ? regDev.pairing.heartbeatSendCode
-        : '1';
+        : '295';
       const hbReplyCode = (regDev?.pairing.heartbeatReplyCode && regDev.pairing.heartbeatReplyCode !== '-')
         ? regDev.pairing.heartbeatReplyCode
-        : '1';
-      const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '1');
+        : '295';
+      const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '295');
 
       const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, 2000);
       const pingTopics = this.protocolRegistry

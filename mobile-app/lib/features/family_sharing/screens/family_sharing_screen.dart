@@ -357,7 +357,16 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
       return Scaffold(
         backgroundColor: bgCol,
         appBar: AppBar(
-          title: const Text("Phân Quyền Thành Viên", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          backgroundColor: isDark ? AppTheme.darkBackground : Colors.white,
+          foregroundColor: textCol,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: isDark
+              ? null
+              : const Border(
+                  bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+                ),
+          title: Text("Phân Quyền Thành Viên", style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold)),
           centerTitle: true,
         ),
         body: Center(
@@ -388,7 +397,16 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
     return Scaffold(
       backgroundColor: bgCol,
       appBar: AppBar(
-        title: const Text("Phân Quyền Thành Viên", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        backgroundColor: isDark ? AppTheme.darkBackground : Colors.white,
+        foregroundColor: textCol,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: isDark
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
+              ),
+        title: Text("Phân Quyền Thành Viên", style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold)),
         centerTitle: true,
         actions: [
           IconButton(

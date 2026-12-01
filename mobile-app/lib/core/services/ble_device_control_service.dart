@@ -19,19 +19,24 @@ class BleDeviceControlService {
   static const String rxCharUuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
   static const String txCharUuid = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 
-  /// Kiểm tra gói BLE TX mạch trả về có khớp chuẩn xác nhận 2 chiều `/OK` hay không
+  /// Kiểm tra gói BLE TX mạch trả về có khớp chuẩn xác nhận 2 chiều `/OK` hay không:
+  /// - Dạng cơ bản: `{user}/{hwId}/action/{code}/OK`
+  /// - Dạng mở rộng: `{user}/{hwId}/action/thongtin1/thongtin2/.../OK`
   bool _matchesTwoWayBleTxOk(
     String rawReply, {
     required String code,
     String expectedReply = '',
+    String sentPayload = '',
   }) {
     final clean = rawReply.trim();
     if (clean.isEmpty) return false;
     final low = clean.toLowerCase();
     final lowCode = code.trim().toLowerCase();
     final lowExp = expectedReply.trim().toLowerCase();
+    final lowSent = sentPayload.trim().toLowerCase();
 
     if (lowExp.isNotEmpty && low == lowExp) return true;
+    if (lowSent.isNotEmpty && low == '$lowSent/ok') return true;
     if (low.endsWith('/action/$lowCode/ok') ||
         low == '$lowCode/ok' ||
         low.endsWith('/$lowCode/ok') ||
@@ -47,25 +52,33 @@ class BleDeviceControlService {
     required String userId,
     required String hardwareId,
     required String code,
+    List<String>? extraSegments,
   }) {
     final u32 = userId.length > 32 ? userId.substring(0, 32) : userId;
+    final cleanExtras = (extraSegments ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final effectiveCode = cleanExtras.isNotEmpty
+        ? '$code/${cleanExtras.join('/')}'
+        : code;
     return template
         .replaceAll('{user_32chars}', u32)
         .replaceAll('{userId}', userId)
         .replaceAll('{user}', userId)
         .replaceAll('{hwId}', hardwareId)
-        .replaceAll('{code}', code);
+        .replaceAll('{code}', effectiveCode);
   }
 
-  /// Điều khiển Offline 2 chiều ĐỘNG hoàn toàn theo cấu hình từ Protocol Registry (/protocol -> GET /api/protocols/catalog):
-  /// - Tự kiểm tra `offlineBle.supported`
-  /// - Tự lấy `bleServiceUuid`, `bleRxCharUuid`, `bleTxCharUuid`, `sendTemplate`, `replyTemplate` và `sendCode`
-  /// - Lắng nghe chiều trả về trên `bleTxCharUuid` để ghi nhận xác nhận 2 chiều (VD: `{user}/{hwId}/action/{code}/OK`)
+  /// Điều khiển Offline 2 chiều ĐỘNG hoàn toàn theo quy chuẩn thống nhất Austec:
+  /// - Chiều gửi (RX): `{user}/{hwId}/action/{code}` hoặc `{user}/{hwId}/action/{code}/{thongtin1}/{thongtin2}/...`
+  /// - Chiều trả về (TX): `{user}/{hwId}/action/{code}/OK` hoặc `{user}/{hwId}/action/{code}/{thongtin1}/{thongtin2}/.../OK`
   Future<bool?> sendDynamicOfflineCommand({
     required String hardwareId,
     required String action,
     String? rawCommand,
     String? userId,
+    List<String>? extraSegments,
   }) async {
     if (kIsWeb) return false;
     final spec = DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
@@ -88,11 +101,23 @@ class BleDeviceControlService {
         : (AuthService().currentUser?.id ?? 'USR-330967');
 
     final tpl = spec.sendTemplate.isNotEmpty ? spec.sendTemplate : '{user}/{hwId}/action/{code}';
-    final primaryPayload = _renderOfflineTemplate(tpl, userId: uid, hardwareId: hardwareId, code: code);
+    final primaryPayload = _renderOfflineTemplate(
+      tpl,
+      userId: uid,
+      hardwareId: hardwareId,
+      code: code,
+      extraSegments: extraSegments,
+    );
     final usesUserVar = tpl.contains('{user}') || tpl.contains('{user_32chars}') || tpl.contains('{userId}');
     final expectedReply = spec.replyTemplate.isNotEmpty
-        ? _renderOfflineTemplate(spec.replyTemplate, userId: uid, hardwareId: hardwareId, code: code)
-        : '';
+        ? _renderOfflineTemplate(
+            spec.replyTemplate,
+            userId: uid,
+            hardwareId: hardwareId,
+            code: code,
+            extraSegments: extraSegments,
+          )
+        : '$primaryPayload/OK';
 
     final normTargetSvc = spec.bleServiceUuid.replaceAll('-', '').toUpperCase();
     final normTargetRx = spec.bleRxCharUuid.replaceAll('-', '').toUpperCase();
@@ -229,7 +254,12 @@ class BleDeviceControlService {
               payload: reply,
             );
             if (!ackCompleter.isCompleted &&
-                _matchesTwoWayBleTxOk(reply, code: code, expectedReply: expectedReply)) {
+                _matchesTwoWayBleTxOk(
+                  reply,
+                  code: code,
+                  expectedReply: expectedReply,
+                  sentPayload: primaryPayload,
+                )) {
               ackCompleter.complete(true);
             }
           });
