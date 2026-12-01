@@ -78,7 +78,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     uplinkEvents: [
       { id: 'e1', name: 'Hành trình trên (Mở hết)', topic: '{user}/{hwId}/pub/action', frequency: 'Khi chạm cảm biến CB_UP', payloadSample: '4', fieldMappingNote: "open_state = 'OPEN', position_percent = 100" },
       { id: 'e2', name: 'Hành trình dưới (Đóng hết)', topic: '{user}/{hwId}/pub/action', frequency: 'Khi chạm cảm biến CB_DOWN', payloadSample: '5', fieldMappingNote: "open_state = 'CLOSED', position_percent = 0" },
-      { id: 'e3', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true, cập nhật last_heartbeat' },
+      { id: 'e3', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline (lệnh timeout tự retry 1 lần + xác minh trước khi hạ Offline)' },
     ],
   },
   {
@@ -116,7 +116,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     uplinkEvents: [
       { id: 'e1', name: 'Cảm biến mở hết', topic: '{user}/{hwId}/pub/action', frequency: 'Sự kiện CB_UP (GPIO 7)', payloadSample: '4', fieldMappingNote: "open_state = 'OPEN', position_percent = 100" },
       { id: 'e2', name: 'Cảm biến đóng hết', topic: '{user}/{hwId}/pub/action', frequency: 'Sự kiện CB_DOWN (GPIO 6)', payloadSample: '5', fieldMappingNote: "open_state = 'CLOSED', position_percent = 0" },
-      { id: 'e3', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e3', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
   {
@@ -143,7 +143,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Trạng thái hành trình', topic: '{user}/{hwId}/pub/action', frequency: 'Khi chạm giới hạn', payloadSample: '4 / 5', fieldMappingNote: '4 = OPEN, 5 = CLOSED' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
   {
@@ -170,7 +170,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Trạng thái hành trình', topic: '{user}/{hwId}/pub/action', frequency: 'Khi chạm giới hạn', payloadSample: '4 / 5', fieldMappingNote: '4 = OPEN, 5 = CLOSED' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
 
@@ -201,7 +201,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Trạng thái rơ-le', topic: '{user}/{hwId}/pub/action', frequency: 'Mỗi khi bật/tắt', payloadSample: '13 (ON) | 14 (OFF)', fieldMappingNote: "is_relay_on = (payload === '13')" },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
 
@@ -257,11 +257,11 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       },
       {
         id: 'e4',
-        name: 'Phản hồi Online',
+        name: 'Trạng thái Online/Offline',
         topic: '{user}/{hwId}/pub/isonline',
-        frequency: 'Khi BE hỏi sub/isonline = 295',
-        payloadSample: '295',
-        fieldMappingNote: 'is_online = true',
+        frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh',
+        payloadSample: '295 (Online) | 0 (LWT Offline)',
+        fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline',
       },
     ],
   },
@@ -298,11 +298,11 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       },
       {
         id: 'e2',
-        name: 'Phản hồi Online',
+        name: 'Trạng thái Online/Offline',
         topic: '{user}/{hwId}/pub/isonline',
-        frequency: 'Khi BE hỏi sub/isonline = 295',
-        payloadSample: '295',
-        fieldMappingNote: 'is_online = true',
+        frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh',
+        payloadSample: '295 (Online) | 0 (LWT Offline)',
+        fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline',
       },
     ],
   },
@@ -329,7 +329,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Thông số ắc quy & tải UPS', topic: 'austec/{hwId}/telemetry', frequency: 'Định kỳ', payloadSample: '{"battery_percent":98,"battery_voltage":26.2,"is_discharging":false}', fieldMappingNote: 'Hiển thị % pin, điện áp ắc quy và trạng thái lưới/xả' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
 
@@ -358,7 +358,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       offlineBle: NO_OFFLINE_BLE('Camera chỉ truyền hình ảnh qua Wi-Fi/RTSP, không phát video qua BLE.'),
     },
     uplinkEvents: [
-      { id: 'e1', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e1', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
       { id: 'e2', name: 'Trạng thái luồng Video', topic: 'HTTP /api/media/hook/publish & /unpublish', frequency: 'Khi bật/tắt luồng RTSP', payloadSample: '{"path":"live/CAM..."}', fieldMappingNote: 'is_streaming = true / false' },
     ],
   },
@@ -384,7 +384,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Dữ liệu nhiệt độ', topic: 'austec/{hwId}/telemetry', frequency: 'Định kỳ', payloadSample: '{"temperature":29.3,"humidity":64.0}', fieldMappingNote: 'temperature (°C), humidity (%)' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
   {
@@ -407,7 +407,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Cảnh báo rò rỉ Gas', topic: 'austec/{hwId}/alarm', frequency: 'Tức thì khi vượt ngưỡng', payloadSample: '{"gas_ppm":420,"alert":true}', fieldMappingNote: 'Gửi thông báo khẩn cấp cho chủ nhà' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
   {
@@ -430,7 +430,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Nồng độ Oxy (%)', topic: 'austec/{hwId}/telemetry', frequency: 'Định kỳ', payloadSample: '{"o2_percent":20.9}', fieldMappingNote: 'Hiển thị % O2 trên thẻ môi trường' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
   {
@@ -453,7 +453,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     },
     uplinkEvents: [
       { id: 'e1', name: 'Cảnh báo cháy khẩn cấp', topic: 'austec/{hwId}/alarm', frequency: 'Tức thì', payloadSample: '{"fire_detected":true}', fieldMappingNote: 'Đẩy thông báo khẩn cấp cho chủ sở hữu' },
-      { id: 'e2', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e2', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
 
@@ -480,7 +480,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       offlineBle: UNIFIED_OFFLINE_BLE,
     },
     uplinkEvents: [
-      { id: 'e1', name: 'Phản hồi Online', topic: '{user}/{hwId}/pub/isonline', frequency: 'Khi BE hỏi sub/isonline = 295', payloadSample: '295', fieldMappingNote: 'is_online = true' },
+      { id: 'e1', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
     ],
   },
 ];
