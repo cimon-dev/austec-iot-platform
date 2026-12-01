@@ -464,8 +464,8 @@ class IoTGatewayClient {
         _persistDoorPositionState(liveDev);
         _deviceUpdateStream.add(liveDev);
 
-        // Nếu đang mở thêm +25%/+50%/+75% và chưa chạm 100% -> tự động gửi lệnh DỪNG (mã 3) xuống mạch ngay khi đủ thời gian
-        if (autoSendStopOnTarget && goalPos < 99.5) {
+        // Nếu đang mở/đóng thêm (+/-25%/50%/75%) và chưa chạm biên 0% hoặc 100% -> tự động gửi lệnh DỪNG (mã 3) xuống mạch ngay khi đủ thời gian
+        if (autoSendStopOnTarget && ((isUp && goalPos < 99.5) || (!isUp && goalPos > 0.5))) {
           unawaited(sendCommand(hardwareId: hardwareId, action: "STOP_DOOR"));
         }
       } else {
@@ -537,6 +537,69 @@ class IoTGatewayClient {
       success: true,
       latencyMs: res.latencyMs,
       message: "Đang mở lên thêm +$deltaPercent% (tới ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
+      cryptoSignature: res.cryptoSignature,
+    );
+  }
+
+  /// Đóng cửa cuốn XUỐNG THÊM một khoảng deltaPercent (-25%, -50% hoặc -75%) so với vị trí hiện tại,
+  /// tính thời gian chạy chính xác theo closeTimeoutSeconds và tự động gửi lệnh DỪNG khi đạt mức mục tiêu.
+  Future<CommandResult> closeDoorIncrementally({
+    required String hardwareId,
+    required int deltaPercent,
+  }) async {
+    final device = findByHardwareId(hardwareId);
+    if (device == null) {
+      return CommandResult(
+        success: false,
+        latencyMs: 0,
+        message: "Không tìm thấy thiết bị cửa cuốn.",
+        cryptoSignature: "",
+      );
+    }
+    if (device.isChildLockActive) {
+      return CommandResult(
+        success: false,
+        latencyMs: 10,
+        message: "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
+        cryptoSignature: "",
+      );
+    }
+
+    // Nếu cửa đang chạy, chốt ngay % thực tế hiện tại trước khi trừ đi deltaPercent
+    final double curPos = device.isMoving
+        ? freezeDoorMotionAtCurrentPosition(hardwareId)
+        : device.exactPositionPercent.clamp(0.0, 100.0);
+
+    if (curPos <= 0.5) {
+      return CommandResult(
+        success: false,
+        latencyMs: 0,
+        message: "Cửa cuốn hiện đã đóng kín 0%.",
+        cryptoSignature: "",
+      );
+    }
+
+    final double targetPos = (curPos - deltaPercent).clamp(0.0, 100.0);
+    final res = await sendCommand(hardwareId: hardwareId, action: "CLOSE_DOOR");
+    if (!res.success) {
+      return res;
+    }
+
+    // Khởi chạy hành trình xuống đúng tới targetPos và tự động gửi lệnh STOP khi đạt mục tiêu (nếu > 0%)
+    startDoorMotion(
+      hardwareId: hardwareId,
+      direction: "CLOSE",
+      targetPercent: targetPos,
+      autoSendStopOnTarget: targetPos > 0.5,
+      incrementalPresetPercent: -deltaPercent,
+    );
+
+    final int closeSec = (device.closeTimeoutSeconds > 0 ? device.closeTimeoutSeconds : 20).clamp(1, 300);
+    final double runSec = ((curPos - targetPos) / 100.0) * closeSec;
+    return CommandResult(
+      success: true,
+      latencyMs: res.latencyMs,
+      message: "Đang đóng xuống thêm $deltaPercent% (còn ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
       cryptoSignature: res.cryptoSignature,
     );
   }

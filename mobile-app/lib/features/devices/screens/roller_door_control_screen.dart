@@ -155,14 +155,15 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
 
-    // Nếu cửa đang chạy chiều ngược lại (Mở), chốt ngay % hiện tại trước khi gửi lệnh Đóng
-    if (_isOpening) {
+    // Nếu cửa đang mở hoặc đang chạy mở/đóng thêm (+/-25/50/75%), chốt ngay % hiện tại & hủy mức mở/đóng thêm
+    if (_isOpening || _device.activeIncrementalOpenPercent != null) {
       _currentPercent = _gateway.freezeDoorMotionAtCurrentPosition(_device.hardwareId);
     }
 
     setState(() {
       _isClosing = true;
       _isOpening = false;
+      _device.activeIncrementalOpenPercent = null;
     });
 
     final res = await _gateway.sendCommand(hardwareId: _device.hardwareId, action: "CLOSE_DOOR");
@@ -271,6 +272,59 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       return;
     }
     _notifyBleIfOffline("mở lên thêm $deltaPercent%");
+  }
+
+  // 3.2. ĐÓNG XUỐNG THÊM -25% / -50% / -75% (Trừ thêm so với vị trí hiện tại, dựa trên thời gian xuống cài đặt)
+  Future<void> _closeDoorIncremental(int deltaPercent) async {
+    if (!_device.canPerformControl) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(!_device.canControl
+              ? "Tài khoản của bạn đã bị chủ nhà giới hạn quyền điều khiển"
+              : "Hiện ngoài khung giờ cho phép điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})"),
+          backgroundColor: AppTheme.amberWarning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (_device.isChildLockActive) {
+      _showLockedWarning();
+      return;
+    }
+
+    if (_currentPercent <= 0.5) {
+      AppToast.showInfo("Cửa cuốn hiện đã đóng kín 0%.");
+      return;
+    }
+
+    setState(() {
+      _isClosing = true;
+      _isOpening = false;
+      _device.activeIncrementalOpenPercent = -deltaPercent;
+    });
+
+    final res = await _gateway.closeDoorIncrementally(
+      hardwareId: _device.hardwareId,
+      deltaPercent: deltaPercent,
+    );
+    if (!mounted) return;
+    if (!res.success) {
+      setState(() {
+        _isClosing = false;
+        _device.activeIncrementalOpenPercent = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message.isNotEmpty ? res.message : "Thao tác đóng xuống thêm không thành công"),
+          backgroundColor: AppTheme.roseDanger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    _notifyBleIfOffline("đóng xuống thêm $deltaPercent%");
   }
 
   // 4. BẬT / TẮT KHÓA THIẾT BỊ REALTIME (CHỈ CHỦ SỞ HỮU — LƯU SERVER/APP, KHÔNG GỬI XUỐNG MẠCH)
@@ -460,17 +514,17 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             SafeArea(
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     // Logo & Slogan AUSTEC 2026
                     Center(
                       child: Padding(
-                        padding: const EdgeInsets.only(top: 2, bottom: 8),
+                        padding: const EdgeInsets.only(top: 1, bottom: 5),
                         child: Image.asset(
                           'assets/austec_logo_2026.png',
-                          height: 44,
+                          height: 36,
                           fit: BoxFit.contain,
                           errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                         ),
@@ -478,8 +532,8 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     ),
                     if (!_device.isOnline)
                       Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: AppTheme.amberWarning.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(10),
@@ -487,12 +541,12 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         ),
                         child: const Row(
                           children: [
-                            Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 16),
+                            Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 15),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 "Ngoại tuyến Wi-Fi · Điều khiển trực tiếp qua Bluetooth tầm gần",
-                                style: TextStyle(color: AppTheme.amberWarning, fontSize: 11.5, fontWeight: FontWeight.w500),
+                                style: TextStyle(color: AppTheme.amberWarning, fontSize: 11, fontWeight: FontWeight.w500),
                               ),
                             ),
                           ],
@@ -500,13 +554,13 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                       ),
 
                     _buildRollerDoorGraphicWithControls(cardBg, cardBorder),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     _buildIncrementalOpenBar(cardBg, cardBorder, textCol),
                     if (_device.isChildLockActive) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.16 : 0.92),
                           borderRadius: BorderRadius.circular(12),
@@ -517,18 +571,18 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.lock_rounded, color: Colors.white, size: 17),
+                            const Icon(Icons.lock_rounded, color: Colors.white, size: 16),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 _device.isOwner
-                                    ? "Thiết bị đang KHÓA — Mọi thao tác điều khiển tạm dừng. Bấm nút khóa màu đỏ để mở khóa."
+                                    ? "Thiết bị đang KHÓA — Bấm nút khóa màu đỏ để mở khóa."
                                     : "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 11.5,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w600,
-                                  height: 1.3,
+                                  height: 1.25,
                                 ),
                               ),
                             ),
@@ -536,9 +590,9 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     _buildDoorCameraSection(cardBg, cardBorder, textCol),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
@@ -565,14 +619,14 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     ? const Color(0xFF2563EB)
                     : const Color(0xFFF59E0B);
 
-    // Kéo dài khối hoạt ảnh cửa cuốn xuống dưới sao cho cùng khối Mở lên (25/50/75%) và Thêm Camera lấp đầy gần trọn chiều cao màn hình
+    // Tính chiều cao khung cửa cuốn gọn để TOÀN BỘ phần tử (Logo + Cửa cuốn + 6 nút +/-% + Camera) nằm trọn vẹn trong 1 màn hình không cần cuộn
     final mq = MediaQuery.of(context);
     final bool hasLinkedCamera = _linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty;
-    final double extraBannersHeight = (!_device.isOnline ? 44.0 : 0.0) + (isLocked ? 56.0 : 0.0);
+    final double extraBannersHeight = (!_device.isOnline ? 38.0 : 0.0) + (isLocked ? 44.0 : 0.0);
     final double usableHeight = mq.size.height - mq.padding.top - mq.padding.bottom - kToolbarHeight;
     final double doorCardHeight = hasLinkedCamera
-        ? (usableHeight * 0.48).clamp(290.0, 380.0)
-        : (usableHeight - 266.0 - extraBannersHeight).clamp(300.0, 480.0);
+        ? (usableHeight - 404.0 - extraBannersHeight).clamp(210.0, 290.0)
+        : (usableHeight - 252.0 - extraBannersHeight).clamp(245.0, 360.0);
 
     return Container(
       width: double.infinity,
@@ -850,15 +904,19 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     );
   }
 
-  // Thanh 3 nút Mở lên thêm: +25%, +50%, +75% (dựa theo thời gian lên đã cài đặt)
+  // Khối 6 nút gọn (không tiêu đề): hàng trên Mở lên thêm +25/+50/+75% (Xanh lá), hàng dưới Đóng xuống thêm -25/-50/-75% (Đỏ)
   Widget _buildIncrementalOpenBar(Color cardBg, Color cardBorder, Color textCol) {
     final isDark = AppTheme.isDarkMode;
     final bool isLocked = _device.isChildLockActive;
-    final int? activePreset = _isOpening ? _device.activeIncrementalOpenPercent : null;
+    final int? activePreset = (_isOpening || _isClosing) ? _device.activeIncrementalOpenPercent : null;
 
-    Widget buildPresetBtn(int pct) {
-      final bool isActive = !isLocked && activePreset == pct;
-      const Color accent = Color(0xFF10B981);
+    Widget buildPresetBtn({
+      required int pct,
+      required bool isUp,
+    }) {
+      final int signedKey = isUp ? pct : -pct;
+      final bool isActive = !isLocked && activePreset == signedKey;
+      final Color accent = isUp ? const Color(0xFF10B981) : const Color(0xFFDC2626);
 
       return Expanded(
         child: Opacity(
@@ -866,27 +924,27 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           child: IgnorePointer(
             ignoring: isLocked,
             child: InkWell(
-              onTap: () => _openDoorIncremental(pct),
-              borderRadius: BorderRadius.circular(11),
+              onTap: () => isUp ? _openDoorIncremental(pct) : _closeDoorIncremental(pct),
+              borderRadius: BorderRadius.circular(9),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                height: 40,
+                height: 32,
                 decoration: BoxDecoration(
                   color: isActive
                       ? accent
                       : accent.withValues(alpha: isDark ? 0.14 : 0.09),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(9),
                   border: Border.all(
                     color: isActive
                         ? accent
                         : accent.withValues(alpha: isDark ? 0.52 : 0.36),
-                    width: isActive ? 2.0 : 1.2,
+                    width: isActive ? 1.8 : 1.1,
                   ),
                   boxShadow: isActive
                       ? [
                           BoxShadow(
                             color: accent.withValues(alpha: 0.35),
-                            blurRadius: 8,
+                            blurRadius: 6,
                             offset: const Offset(0, 2),
                           ),
                         ]
@@ -896,16 +954,18 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      Icons.keyboard_double_arrow_up_rounded,
-                      size: 16,
+                      isUp
+                          ? Icons.keyboard_double_arrow_up_rounded
+                          : Icons.keyboard_double_arrow_down_rounded,
+                      size: 15,
                       color: isActive ? Colors.white : accent,
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 3),
                     Text(
                       "$pct%",
                       style: TextStyle(
                         color: isActive ? Colors.white : accent,
-                        fontSize: 13.5,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -920,37 +980,32 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: cardBorder, width: 1.2),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              const Icon(Icons.arrow_upward_rounded, color: Color(0xFF10B981), size: 15),
-              const SizedBox(width: 5),
-              Text(
-                "Mở lên",
-                style: TextStyle(
-                  color: textCol,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              buildPresetBtn(pct: 25, isUp: true),
+              const SizedBox(width: 6),
+              buildPresetBtn(pct: 50, isUp: true),
+              const SizedBox(width: 6),
+              buildPresetBtn(pct: 75, isUp: true),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
-              buildPresetBtn(25),
-              const SizedBox(width: 8),
-              buildPresetBtn(50),
-              const SizedBox(width: 8),
-              buildPresetBtn(75),
+              buildPresetBtn(pct: 25, isUp: false),
+              const SizedBox(width: 6),
+              buildPresetBtn(pct: 50, isUp: false),
+              const SizedBox(width: 6),
+              buildPresetBtn(pct: 75, isUp: false),
             ],
           ),
         ],
@@ -970,10 +1025,10 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: cardBorder, width: 1.2),
         boxShadow: [
           BoxShadow(
@@ -993,29 +1048,29 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 child: Row(
                   children: [
                     Container(
-                      width: 36,
-                      height: 36,
+                      width: 30,
+                      height: 30,
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: cardBorder),
                       ),
-                      child: Icon(Icons.videocam_rounded, color: textCol, size: 20),
+                      child: Icon(Icons.videocam_rounded, color: textCol, size: 18),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             camName,
-                            style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           const Text(
                             "Góc quan sát cửa cuốn",
-                            style: TextStyle(color: AppTheme.textSecondary, fontSize: 10.5),
+                            style: TextStyle(color: AppTheme.textSecondary, fontSize: 10),
                           ),
                         ],
                       ),
@@ -1025,7 +1080,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                 decoration: BoxDecoration(
                   color: AppTheme.emeraldSuccess.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
@@ -1034,26 +1089,26 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.circle, color: AppTheme.emeraldSuccess, size: 8),
+                    Icon(Icons.circle, color: AppTheme.emeraldSuccess, size: 7),
                     SizedBox(width: 4),
                     Text(
                       "LIVE",
-                      style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 10, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 9.5, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
 
           // Khung xem video camera chiếu vào cửa cuốn (hỗ trợ bấm vào để phóng to)
           ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(11),
             child: InkWell(
               onTap: () => _showDoorCameraZoomDialog(camName),
               child: Container(
-                height: 165,
+                height: 146,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: Colors.black,
@@ -1134,22 +1189,23 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
           // Nút gỡ camera khỏi cửa cuốn (Có dialog xác nhận hỏi lại trước khi gỡ)
           SizedBox(
             width: double.infinity,
+            height: 34,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppTheme.crimsonDanger,
                 side: BorderSide(color: AppTheme.crimsonDanger.withValues(alpha: 0.7)),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
               ),
-              icon: const Icon(Icons.link_off_rounded, size: 16),
+              icon: const Icon(Icons.link_off_rounded, size: 15),
               label: const Text(
                 "Gỡ camera khỏi cửa cuốn",
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
               ),
               onPressed: () => _showUnlinkConfirmationDialog(camName),
             ),
