@@ -812,7 +812,9 @@ class DeviceProvisioningCatalog {
   static int resolveHttpTimeoutMs(String rawName, String action) {
     final rule = resolveCommandRule(rawName, action);
     if (rule != null && rule.timeoutMs > 0) {
-      return rule.timeoutMs + 2500;
+      // Đủ thời gian để Backend thực hiện retry 1 lần + xác minh ping sống khi mạng chập chờn
+      final computed = rule.timeoutMs + 5500;
+      return computed < 10500 ? 10500 : computed;
     }
     final upper = action.trim().toUpperCase();
     final isSlow = upper == 'RF_SETUP' ||
@@ -821,7 +823,7 @@ class DeviceProvisioningCatalog {
         upper == 'RF_CLEAR_ALL' ||
         upper == '11' ||
         upper == '12';
-    return isSlow ? 12500 : 6500;
+    return isSlow ? 13500 : 10500;
   }
 
   /// Hàm tìm và khớp Profile: ưu tiên danh mục động đồng bộ từ Backend, fallback sang bảng chuẩn built-in.

@@ -293,6 +293,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         bool isLearning = false;
@@ -469,9 +470,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               }
             }
 
+            final mq = MediaQuery.of(ctx);
+            final double bottomInset = mq.viewInsets.bottom > mq.viewPadding.bottom
+                ? mq.viewInsets.bottom
+                : mq.viewPadding.bottom;
+
             return Container(
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.82,
+                maxHeight: mq.size.height * 0.84,
               ),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF0F172A) : Colors.white,
@@ -487,7 +493,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 20,
                 16,
                 20,
-                20 + MediaQuery.of(ctx).viewInsets.bottom,
+                24 + bottomInset,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,

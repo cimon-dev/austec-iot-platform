@@ -867,6 +867,7 @@ export class ProtocolRegistryService {
       'devices/+/status',
       'esp32/+/status',
       'esp32/+/photo',
+      '$SYS/brokers/+/clients/+/connected',
       '$SYS/brokers/+/clients/+/disconnected',
     ]);
 

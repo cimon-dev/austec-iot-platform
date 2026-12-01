@@ -218,22 +218,17 @@ export class DeviceOperationsController {
                     this.client.query('UPDATE device_instances SET is_online = $1 WHERE hardware_id = $2', [isOnline, r.hardware_id]).catch(() => {});
                   }
                 } else {
-                  // Mỗi khi người dùng truy cập (shouldForceLiveProbe = true), quét trực tiếp trạng thái thực tế của tất cả thiết bị sở hữu mà không cần đợi BE quét định kỳ
-                  const staleThresholdMs =
-                    regInfo?.device.pairing.offlineTimeoutSec && regInfo.device.pairing.offlineTimeoutSec > 0
-                      ? Math.max(15000, regInfo.device.pairing.offlineTimeoutSec * 1500)
-                      : 45000;
-                  const hbMs = r.last_heartbeat ? new Date(r.last_heartbeat).getTime() : 0;
-                  const isStale = shouldForceLiveProbe || !hbMs || isNaN(hbMs) || (Date.now() - hbMs) > staleThresholdMs;
-                  if (shouldForceLiveProbe || !isOnline || isStale) {
+                  // Chỉ chủ động ping khi user mới mở App / kéo Refresh (shouldForceLiveProbe = true).
+                  // Khi đồng bộ nền (forceProbe = 0), KHÔNG spam ping MQTT xuống mạch để tránh nghẽn & nhảy trạng thái.
+                  if (shouldForceLiveProbe) {
                     const realOnline = Boolean(
                       await this.mqttGateway.isHardwareOnline(
                         r.hardware_id,
                         r.owner_id || targetUser.id,
-                        shouldForceLiveProbe || isStale
+                        true
                       )
                     );
-                    if (realOnline !== isOnline || (realOnline && shouldForceLiveProbe)) {
+                    if (realOnline !== isOnline || realOnline) {
                       isOnline = realOnline;
                       this.client.query(
                         `UPDATE device_instances SET is_online = $1${isOnline ? ', last_heartbeat = NOW()::text' : ''} WHERE hardware_id = $2`,
@@ -1112,6 +1107,7 @@ export class DeviceOperationsController {
           error: result?.message || 'Không thể điều khiển thiết bị. Vui lòng kiểm tra kết nối.',
           message: result?.message || 'Không thể điều khiển thiết bị. Vui lòng kiểm tra kết nối.',
           ackStatus: result?.ackStatus || 'TIMEOUT',
+          deviceStillOnline: result?.deviceStillOnline === true,
           latencyMs: result?.latencyMs || 3500,
           result,
         });
@@ -1268,9 +1264,9 @@ export class DeviceOperationsController {
           const rawCmdUpper = (canonicalCmd || command || '').toUpperCase();
           const normalizedDoorState =
             rawCmdUpper === 'CLOSE' || rawCmdUpper === 'CLOSE_DOOR' || rawCmdUpper === '2'
-              ? 'CLOSED'
+              ? 'CLOSING'
               : rawCmdUpper === 'OPEN' || rawCmdUpper === 'OPEN_DOOR' || rawCmdUpper === '1'
-              ? 'OPEN'
+              ? 'OPENING'
               : rawCmdUpper === 'STOP' || rawCmdUpper === 'STOP_DOOR' || rawCmdUpper === '3'
               ? 'STOPPED'
               : rawCmdUpper;
@@ -1348,12 +1344,22 @@ export class DeviceOperationsController {
         );
       }
 
+      const wsCmdUpper = (command || '').toUpperCase();
+      const wsDoorState =
+        wsCmdUpper === 'OPEN' || wsCmdUpper === 'OPEN_DOOR' || wsCmdUpper === '1'
+          ? 'OPENING'
+          : wsCmdUpper === 'CLOSE' || wsCmdUpper === 'CLOSE_DOOR' || wsCmdUpper === '2'
+          ? 'CLOSING'
+          : wsCmdUpper === 'STOP' || wsCmdUpper === 'STOP_DOOR' || wsCmdUpper === '3'
+          ? 'STOPPED'
+          : command;
+
       this.wss?.clients?.forEach((c: any) => {
         if (c.readyState === WebSocket.OPEN) {
           c.send(JSON.stringify({
             type: 'DEVICE_STATE_CHANGE',
             hardwareId,
-            state: { door_state: command, timestamp: new Date().toISOString() },
+            state: { door_state: wsDoorState, open_state: wsDoorState, timestamp: new Date().toISOString() },
           }));
         }
       });

@@ -30,6 +30,24 @@ export class MqttGateway {
   private isScanningHeartbeat: boolean = false;
   private subscribedTopics: Set<string> = new Set();
   private recentOwnPublishes: Map<string, number> = new Map();
+  private emqxSysActive: boolean = false;
+  private emqxSysModeLogged: boolean = false;
+  private consecutiveHeartbeatMisses: Map<string, number> = new Map();
+
+  /**
+   * Tự động nhận diện chế độ EMQX riêng ($SYS connected/disconnected hoạt động):
+   * - Khi dùng EMQX riêng (không phải broker.emqx.io công cộng, hoặc đặt MQTT_USE_EMQX_SYS=true, hoặc đã nhận sự kiện $SYS):
+   *   tắt hẳn vòng lặp spam ping sub/isonline định kỳ, chỉ dùng $SYS + LWT + hỏi chủ động khi user truy cập.
+   * - Khi đang tạm dùng broker.emqx.io công cộng (chặn $SYS): nới nhịp quét dự phòng 60s + chống giật 2 nhịp liên tiếp.
+   */
+  public isPrivateEmqxSysMode(): boolean {
+    const envFlag = (process.env.MQTT_USE_EMQX_SYS || '').trim().toLowerCase();
+    if (envFlag === 'true' || envFlag === '1') return true;
+    if (envFlag === 'false' || envFlag === '0') return false;
+    if (this.emqxSysActive) return true;
+    const urlLower = (this.brokerUrl || '').toLowerCase();
+    return urlLower.length > 0 && !urlLower.includes('broker.emqx.io');
+  }
 
   constructor(
     private postgresService: PostgresService,
@@ -182,24 +200,68 @@ export class MqttGateway {
   }
 
   /**
-   * Khởi động cơ chế quét trạng thái thiết bị định kỳ (30 giây / lần, chạy ngay lượt đầu sau 5s)
+   * Khởi động cơ chế giám sát trạng thái thiết bị định kỳ (60 giây / lần, chạy lượt đầu sau 8s):
+   * - Nếu dùng EMQX riêng ($SYS active): KHÔNG spam sub/isonline định kỳ (chỉ kiểm tra nhóm TELEMETRY_WINDOW).
+   * - Nếu đang dùng broker công cộng (broker.emqx.io): quét dự phòng nhẹ 60s/lần kèm chống giật 2 nhịp liên tiếp.
    */
-  public startHeartbeatScanner(intervalMs: number = 30000) {
+  public startHeartbeatScanner(intervalMs: number = 60000) {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    console.log(`[MQTT Gateway] ⏱️ Đã kích hoạt cơ chế quét trạng thái thiết bị liên tục (${intervalMs / 1000}s/lần)`);
+    console.log(`[MQTT Gateway] ⏱️ Đã kích hoạt bộ giám sát trạng thái (${intervalMs / 1000}s/lần · Chế độ ${this.isPrivateEmqxSysMode() ? 'EMQX $SYS Realtime (không spam ping)' : 'Public Broker dự phòng 2 nhịp'})`);
     setTimeout(() => {
       this.runHeartbeatScan().catch(() => { });
-    }, 5000);
+    }, 8000);
     this.heartbeatTimer = setInterval(async () => {
       await this.runHeartbeatScan();
     }, intervalMs);
   }
 
   /**
-   * Đánh dấu thiết bị OFFLINE ngay lập tức (khi không điều khiển được / mất phản hồi)
+   * Đánh dấu thiết bị ONLINE ngay lập tức (nhận từ EMQX $SYS connected hoặc gói uplink/LWT)
+   */
+  public async markDeviceOnline(hwId: string, source: string = 'SYS'): Promise<void> {
+    try {
+      const cleanKey = hwId.trim().toLowerCase();
+      if (!cleanKey) return;
+      this.consecutiveHeartbeatMisses.delete(cleanKey);
+      const nowIso = new Date().toISOString();
+
+      let wasOnline = false;
+      try {
+        const prevState = await this.hotCache.getDeviceState(hwId) || await this.hotCache.getDeviceState(cleanKey);
+        wasOnline = Boolean(prevState?.isOnline);
+      } catch (_) { }
+
+      const nextState = { isOnline: true, lastHeartbeat: nowIso };
+      await this.hotCache.setDeviceState(hwId, nextState);
+      await this.hotCache.setDeviceState(cleanKey, nextState);
+      await this.hotCache.setDeviceState(hwId.trim().toUpperCase(), nextState);
+
+      if (this.postgresService && typeof this.postgresService.query === 'function') {
+        const res = await this.postgresService.query(
+          `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, updated_at = NOW()::text WHERE LOWER(hardware_id) = LOWER($1) RETURNING hardware_id`,
+          [hwId]
+        );
+        if (res && res.rows && res.rows.length > 0 && !wasOnline) {
+          console.log(`[MQTT Gateway] 🟢 [${hwId}] Chuyển ONLINE (${source})`);
+        }
+      }
+      if (this.onStateChangeCallback) {
+        this.onStateChangeCallback(hwId, { isOnline: true, lastHeartbeat: nowIso });
+      }
+    } catch (e: any) {
+      console.warn(`[MQTT Gateway] Lỗi đánh dấu online [${hwId}]:`, e.message);
+    }
+  }
+
+  /**
+   * Đánh dấu thiết bị OFFLINE ngay lập tức (khi EMQX báo disconnected, nhận LWT "0", hoặc xác minh 2 chiều thất bại)
    */
   public async markDeviceOffline(hwId: string): Promise<void> {
     try {
+      const cleanKey = hwId.trim().toLowerCase();
+      if (cleanKey) {
+        this.consecutiveHeartbeatMisses.delete(cleanKey);
+      }
       if (this.postgresService && typeof this.postgresService.query === 'function') {
         await this.postgresService.query(
           `UPDATE device_instances SET is_online = false, updated_at = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
@@ -265,6 +327,19 @@ export class MqttGateway {
           ? regDev.pairing.offlineTimeoutSec * 1000
           : 25000;
 
+        // Chế độ EMQX riêng ($SYS connected/disconnected hoạt động): KHÔNG spam sub/isonline định kỳ nữa!
+        // Trạng thái Online/Offline được Broker đẩy realtime qua $SYS + LWT + hỏi chủ động khi user mở app.
+        if (!useTelemetryWindow && this.isPrivateEmqxSysMode()) {
+          if (!this.emqxSysModeLogged) {
+            this.emqxSysModeLogged = true;
+            console.log('[MQTT Gateway] ⚡ Chế độ EMQX $SYS Realtime đang bật — tạm dừng spam ping sub/isonline định kỳ.');
+          }
+          return;
+        }
+
+        const hwKey = hwId.trim().toLowerCase();
+        const wasOnline = row.is_online === true;
+
         if (useTelemetryWindow) {
           const lastHbRaw = cacheState?.lastHeartbeat || row.last_heartbeat;
           if (lastHbRaw) {
@@ -302,10 +377,23 @@ export class MqttGateway {
             this.publishMessage(tp, hbSendCode).catch(() => { });
           }
           const ack = await ackPromise;
-          isActuallyOnline = Boolean(ack.success);
+          if (ack.success) {
+            this.consecutiveHeartbeatMisses.delete(hwKey);
+            isActuallyOnline = true;
+          } else if (wasOnline) {
+            // Chống nhảy Online <-> Offline chập chờn (Hysteresis): yêu cầu trượt 2 nhịp liên tiếp mới hạ OFFLINE
+            const misses = (this.consecutiveHeartbeatMisses.get(hwKey) || 0) + 1;
+            this.consecutiveHeartbeatMisses.set(hwKey, misses);
+            if (misses < 2) {
+              console.log(`[MQTT Gateway] ⚠️ [${hwId}] Rớt nhịp ping đầu tiên (${misses}/2) — tạm giữ ONLINE tránh nhảy trạng thái giả`);
+              return;
+            }
+            isActuallyOnline = false;
+          } else {
+            isActuallyOnline = false;
+          }
         }
 
-        const wasOnline = row.is_online === true;
         if (wasOnline !== isActuallyOnline) {
           console.log(`[MQTT Gateway] 🔄 Cập nhật trạng thái định kỳ [${hwId}]: ${isActuallyOnline ? 'ONLINE' : 'OFFLINE'}`);
           await this.postgresService.query(
@@ -357,6 +445,7 @@ export class MqttGateway {
               'devices/+/status',
               'esp32/+/status',
               'esp32/+/photo',
+              '$SYS/brokers/+/clients/+/connected',
               '$SYS/brokers/+/clients/+/disconnected',
             ];
         this.subscribedTopics.clear();
@@ -366,7 +455,7 @@ export class MqttGateway {
             console.log(`[MQTT Gateway] 📡 Đã kích hoạt lắng nghe ${initialTopics.length} Topic Austec trên EMQX!`);
           }
         });
-        this.startHeartbeatScanner(30000);
+        this.startHeartbeatScanner(60000);
         resolve(true);
       });
 
@@ -395,12 +484,20 @@ export class MqttGateway {
       }
     }
 
-    // Bắt sự kiện Broker báo thiết bị ngắt kết nối TCP/Keep-Alive ($SYS/brokers/+/clients/{clientId}/disconnected)
+    // Bắt sự kiện Broker báo thiết bị kết nối / ngắt kết nối TCP/Keep-Alive ($SYS/brokers/+/clients/{clientId}/connected|disconnected)
     if (topic.startsWith('$SYS')) {
-      if (topic.includes('/clients/') && topic.endsWith('/disconnected')) {
+      this.emqxSysActive = true;
+      if (topic.includes('/clients/') && topic.endsWith('/connected')) {
         const parts = topic.split('/');
         const clientId = parts[parts.length - 2];
-        if (clientId && !clientId.startsWith('austec_backend')) {
+        if (clientId && !clientId.startsWith('austec_backend') && !clientId.startsWith('austec_admin')) {
+          console.log(`[MQTT Gateway] 🟢 Broker báo thiết bị kết nối [${clientId}] -> Đánh dấu ONLINE`);
+          await this.markDeviceOnline(clientId, 'EMQX_SYS_CONNECTED');
+        }
+      } else if (topic.includes('/clients/') && topic.endsWith('/disconnected')) {
+        const parts = topic.split('/');
+        const clientId = parts[parts.length - 2];
+        if (clientId && !clientId.startsWith('austec_backend') && !clientId.startsWith('austec_admin')) {
           console.log(`[MQTT Gateway] 🔌 Broker báo thiết bị ngắt kết nối [${clientId}] -> Đánh dấu OFFLINE`);
           await this.markDeviceOffline(clientId);
         }
@@ -807,9 +904,16 @@ export class MqttGateway {
         return;
       }
 
-      // 2. Gói tin Phản Hồi Trạng Thái Trực Tuyến: {user}/{hwId}/pub/isonline
+      // 2. Gói tin Phản Hồi Trạng Thái Trực Tuyến (hoặc LWT "0" khi mất kết nối): {user}/{hwId}/pub/isonline
       if (subType === 'pub' && parts[3] === 'isonline') {
+        const pLower = cleanPayload.toLowerCase();
+        if (pLower === '0' || pLower === 'offline' || pLower === 'false') {
+          console.log(`[MQTT Gateway] 🔌 [${hwId}] Nhận LWT / Báo OFFLINE trên pub/isonline: ${cleanPayload}`);
+          await this.markDeviceOffline(hwId);
+          return;
+        }
         console.log(`[MQTT Gateway] 🚪 [${hwId}] Phản hồi IS_ONLINE: ${payload}`);
+        this.consecutiveHeartbeatMisses.delete(hwId.trim().toLowerCase());
         const stateObj = {
           isOnline: true,
           currentProperties: { isOnline: true, ownerId: user },
@@ -1488,7 +1592,7 @@ export class MqttGateway {
       cachedOwner = (state?.currentProperties as any)?.ownerId;
       cachedOnline = Boolean(state && state.isOnline);
       if (state && state.isOnline && !forceProbe) {
-        if (isStatusOnceMode || isBypassMode) return true;
+        if (isStatusOnceMode || isBypassMode || this.isPrivateEmqxSysMode()) return true;
         if (state.lastHeartbeat) {
           const hbMs = new Date(state.lastHeartbeat).getTime();
           if (!isNaN(hbMs) && (nowMs - hbMs) <= FRESH_WINDOW_MS) {
@@ -1543,22 +1647,35 @@ export class MqttGateway {
         : '295';
       const expectedHbAcks = splitExpectedAckCodes(hbReplyCode, '295');
 
-      const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, 2000);
       const pingTopics = this.protocolRegistry
         ? this.protocolRegistry.renderTopicsForDevice(hbSendTpl, hwId, prefixes)
         : Array.from(prefixes).map((p) => `${p}/${hwId}/sub/isonline`);
-      for (const tp of pingTopics) {
-        this.publishMessage(tp, hbSendCode).catch(() => { });
-      }
-      if (cleanId !== hwId && this.protocolRegistry) {
-        for (const tp of this.protocolRegistry.renderTopicsForDevice(hbSendTpl, cleanId, prefixes)) {
+      const lowerPingTopics = (cleanId !== hwId && this.protocolRegistry)
+        ? this.protocolRegistry.renderTopicsForDevice(hbSendTpl, cleanId, prefixes)
+        : [];
+      const allPingTopics = Array.from(new Set([...pingTopics, ...lowerPingTopics]));
+
+      const sendPingAttempt = async (timeoutMs: number): Promise<boolean> => {
+        const ackPromise = this.waitForActionAck(hwId, expectedHbAcks, timeoutMs);
+        for (const tp of allPingTopics) {
           this.publishMessage(tp, hbSendCode).catch(() => { });
         }
+        const ack = await ackPromise;
+        return Boolean(ack.success);
+      };
+
+      // Lần hỏi sống 1 (1.8s)
+      if (await sendPingAttempt(1800)) {
+        this.consecutiveHeartbeatMisses.delete(cleanId);
+        return true;
       }
 
-      const ack = await ackPromise;
-      if (ack.success) {
-        return true;
+      // Chống nhảy trạng thái giả khi Wi-Fi hơi lag: nếu thiết bị trước đó đang Online, tự gửi lại thêm 1 lần (1.5s) trước khi kết luận Offline
+      if (cachedOnline) {
+        if (await sendPingAttempt(1500)) {
+          this.consecutiveHeartbeatMisses.delete(cleanId);
+          return true;
+        }
       }
     } catch (_) { }
 

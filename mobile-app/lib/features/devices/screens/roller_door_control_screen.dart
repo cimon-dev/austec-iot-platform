@@ -517,9 +517,18 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     ? const Color(0xFF2563EB)
                     : const Color(0xFFF59E0B);
 
+    // Kéo dài khối hoạt ảnh cửa cuốn xuống dưới sao cho cùng nút Thêm Camera lấp đầy gần trọn chiều cao màn hình
+    final mq = MediaQuery.of(context);
+    final bool hasLinkedCamera = _linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty;
+    final double extraBannersHeight = (!_device.isOnline ? 44.0 : 0.0) + (isLocked ? 56.0 : 0.0);
+    final double usableHeight = mq.size.height - mq.padding.top - mq.padding.bottom - kToolbarHeight;
+    final double doorCardHeight = hasLinkedCamera
+        ? (usableHeight * 0.56).clamp(320.0, 420.0)
+        : (usableHeight - 178.0 - extraBannersHeight).clamp(360.0, 560.0);
+
     return Container(
       width: double.infinity,
-      height: 256,
+      height: doorCardHeight,
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(16),
@@ -620,37 +629,45 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Center(
-                    child: Icon(Icons.home_outlined, size: 40, color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.black.withValues(alpha: 0.1)),
+                    child: Icon(Icons.home_outlined, size: 54, color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.black.withValues(alpha: 0.1)),
                   ),
                 ),
 
-                // Thân nan cửa cuốn hạ xuống / cuộn lên theo tỷ lệ thời gian thực
+                // Thân nan cửa cuốn hạ xuống / cuộn lên theo tỷ lệ thời gian thực (tự co giãn số nan theo chiều cao, không bao giờ overflow)
                 FractionallySizedBox(
                   heightFactor: closedFrac,
                   alignment: Alignment.topCenter,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7),
-                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(6)),
-                      border: Border(
-                        bottom: BorderSide(
-                          color: isDark ? Colors.white : Colors.black,
-                          width: 2.5,
-                        ),
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: List.generate(
-                        6,
-                        (index) => Container(
-                          height: 2.2,
-                          margin: const EdgeInsets.symmetric(horizontal: 6),
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFD4D4D8),
-                            borderRadius: BorderRadius.circular(1),
+                  child: ClipRect(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7),
+                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(6)),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: isDark ? Colors.white : Colors.black,
+                            width: 2.5,
                           ),
                         ),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final int slatCount = (constraints.maxHeight / 26.0).floor().clamp(0, 16);
+                          if (slatCount <= 0) return const SizedBox.shrink();
+                          return Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: List.generate(
+                              slatCount,
+                              (index) => Container(
+                                height: 2.2,
+                                margin: const EdgeInsets.symmetric(horizontal: 6),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFD4D4D8),
+                                  borderRadius: BorderRadius.circular(1),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -1071,15 +1088,18 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
     showModalBottomSheet(
       context: context,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: isDark ? AppTheme.surfaceDark : Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(top: BorderSide(color: cardBorder, width: 1.5)),
-        ),
-        child: Column(
+      builder: (ctx) {
+        final bottomSysPad = MediaQuery.of(ctx).viewPadding.bottom;
+        return Container(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottomSysPad),
+          decoration: BoxDecoration(
+            color: isDark ? AppTheme.surfaceDark : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(top: BorderSide(color: cardBorder, width: 1.5)),
+          ),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1188,7 +1208,8 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             ],
           ],
         ),
-      ),
+      );
+      },
     );
   }
 

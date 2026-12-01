@@ -18,6 +18,7 @@ export interface CommandResponse {
   ackStatus: AckStatus;
   latencyMs: number;
   message: string;
+  deviceStillOnline?: boolean;
   ackPayload?: string;
   learnedRfId?: string;
   deletedRfId?: string | number;
@@ -249,23 +250,45 @@ export class CommandService {
         await new Promise(resolve => setTimeout(resolve, 250));
       }
 
-      const ackPromise = !skipStrictAck
-        ? this.mqttGateway.waitForActionAck(req.hardwareId, expectedAckCodes, ackTimeoutMs)
-        : Promise.resolve({ success: true, payload: actionCode });
+      const isRfLearn = canonicalAction === 'RF_SETUP' || req.command === 'RF_SETUP' || req.command === 'RF_PAIR_NEW' || req.command === '11';
+      const firstAttemptTimeoutMs = (!skipStrictAck && !isRfLearn && ackTimeoutMs <= 4500)
+        ? Math.min(2500, ackTimeoutMs)
+        : ackTimeoutMs;
 
-      await this.mqttGateway.publishAction(
-        req.actorId,
-        req.hardwareId,
-        actionCode,
-        resolvedSpec?.downlinkTopic
-      );
+      const sendOnceAndWaitAck = async (timeoutMs: number) => {
+        const ackPromise = !skipStrictAck
+          ? this.mqttGateway!.waitForActionAck(req.hardwareId, expectedAckCodes, timeoutMs)
+          : Promise.resolve({ success: true, payload: actionCode });
 
-      const ack = await ackPromise;
+        await this.mqttGateway!.publishAction(
+          req.actorId,
+          req.hardwareId,
+          actionCode,
+          resolvedSpec?.downlinkTopic
+        );
+
+        return await ackPromise;
+      };
+
+      let ack = await sendOnceAndWaitAck(firstAttemptTimeoutMs);
+
+      // Tự động gửi lại thêm 1 lần (Retry) khi lệnh thường bị timeout do mạng Wi-Fi chập chờn — tránh vội báo lỗi & lật Offline sai
+      if (!ack.success && !skipStrictAck && !isRfLearn) {
+        console.log(`[CommandService] 🔁 [${req.hardwareId}] Lần 1 chưa có ACK cho '${req.command}' -> Tự động gửi lại lần 2...`);
+        ack = await sendOnceAndWaitAck(2500);
+      }
+
       rawAckPayload = ack.payload;
       if (!ack.success) {
-        const isRfLearn = canonicalAction === 'RF_SETUP' || req.command === 'RF_SETUP' || req.command === 'RF_PAIR_NEW' || req.command === '11';
+        let deviceStillOnline = false;
         if (!isRfLearn) {
-          await this.mqttGateway.markDeviceOffline(req.hardwareId);
+          // Xác minh lại 1 nhịp hỏi sống trước khi kết luận thiết bị đã thật sự Offline
+          deviceStillOnline = await this.mqttGateway.isHardwareOnline(req.hardwareId, req.actorId, true);
+          if (!deviceStillOnline) {
+            await this.mqttGateway.markDeviceOffline(req.hardwareId);
+          } else {
+            console.log(`[CommandService] ⚠️ [${req.hardwareId}] Lệnh '${req.command}' không kịp ACK nhưng mạch vẫn ONLINE -> giữ trạng thái ONLINE, báo người dùng thử lại.`);
+          }
         }
         const latencyMs = Math.round(performance.now() - startTime);
         this.blackboxService.logCommand({
@@ -274,7 +297,7 @@ export class CommandService {
           actorRole: req.actorRole,
           actorIp: req.actorIp,
           actionType: `CMD_${req.command}`,
-          payloadSent: { actionCode, expectedAckCodes, params: req.params || {} },
+          payloadSent: { actionCode, expectedAckCodes, params: req.params || {}, deviceStillOnline },
           ackStatus: 'TIMEOUT',
           latencyMs,
         });
@@ -283,9 +306,12 @@ export class CommandService {
           success: false,
           ackStatus: 'TIMEOUT',
           latencyMs,
+          deviceStillOnline: isRfLearn ? true : deviceStillOnline,
           message: isRfLearn
             ? 'Thêm mới thất bại, vui lòng thử lại (không nhận được phản hồi từ mạch sau 10 giây).'
-            : 'Không thể điều khiển thiết bị. Thiết bị đã chuyển sang ngoại tuyến.',
+            : deviceStillOnline
+              ? 'Thiết bị phản hồi chậm hoặc mạng chập chờn, vui lòng thử lại.'
+              : 'Không thể điều khiển thiết bị. Thiết bị đã chuyển sang ngoại tuyến.',
         };
       }
     } else {
@@ -330,8 +356,8 @@ export class CommandService {
         updatedProperties.is_streaming = false;
       }
     } else {
-      if (canonicalAction === 'OPEN' || req.command === 'OPEN') updatedProperties.open_state = 'OPEN';
-      if (canonicalAction === 'CLOSE' || req.command === 'CLOSE') updatedProperties.open_state = 'CLOSED';
+      if (canonicalAction === 'OPEN' || req.command === 'OPEN') updatedProperties.open_state = 'OPENING';
+      if (canonicalAction === 'CLOSE' || req.command === 'CLOSE') updatedProperties.open_state = 'CLOSING';
       if (canonicalAction === 'STOP' || req.command === 'STOP') updatedProperties.open_state = 'PAUSED';
       if (canonicalAction === 'LOCK' || req.command === 'LOCK') updatedProperties.is_locked = true;
       if (canonicalAction === 'UNLOCK' || req.command === 'UNLOCK') updatedProperties.is_locked = false;

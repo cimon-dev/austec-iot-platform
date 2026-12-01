@@ -130,7 +130,8 @@ class IoTGatewayClient {
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (_realtimeSyncActive && AuthService().isLoggedIn) {
-        fetchDevicesFromBackend(token: AuthService().token);
+        // Đồng bộ nền 20s KHÔNG ép forceProbe=1 để tránh spam sub/isonline làm nhiễu trạng thái Online/Offline
+        fetchDevicesFromBackend(token: AuthService().token, forceProbe: false);
       }
     });
   }
@@ -169,6 +170,23 @@ class IoTGatewayClient {
               final state = msg['state'];
               if (hwId.isNotEmpty && state is Map) {
                 _applyRealtimeStateUpdate(hwId, Map<String, dynamic>.from(state));
+              }
+            } else if (msg is Map && msg['type'] == 'DEVICE_PROPERTIES_UPDATE') {
+              final hwId = msg['hardwareId']?.toString() ?? '';
+              final props = msg['properties'];
+              if (hwId.isNotEmpty && props is Map) {
+                final dev = findByHardwareId(hwId);
+                if (dev != null) {
+                  final propMap = Map<String, dynamic>.from(props);
+                  dev.currentProperties.addAll(propMap);
+                  if (propMap['open_timeout'] is num) {
+                    dev.openTimeoutSeconds = (propMap['open_timeout'] as num).toInt().clamp(1, 300);
+                  }
+                  if (propMap['close_timeout'] is num) {
+                    dev.closeTimeoutSeconds = (propMap['close_timeout'] as num).toInt().clamp(1, 300);
+                  }
+                  _deviceUpdateStream.add(dev);
+                }
               }
             }
           } catch (_) {}
@@ -246,34 +264,38 @@ class IoTGatewayClient {
     if (device.category == DeviceCategory.rollerDoor) {
       final act = (state['action'] ?? '').toString().trim();
       final openSt = (state['open_state'] ?? state['door_state'] ?? '').toString().toUpperCase();
-      if (state['position_percent'] is num) {
+      final bool isTimerRunning = _doorMotionTimers.containsKey(device.hardwareId);
+
+      // CHỈ nhảy thẳng 100% / 0% khi nhận tín hiệu CÔNG TẮC HÀNH TRÌNH vật lý (mã 4 = chạm đỉnh trên, mã 5 = chạm đáy dưới)
+      if (act == '4') {
         _doorMotionTimers[device.hardwareId]?.cancel();
         _doorMotionTimers.remove(device.hardwareId);
         device.isMoving = false;
         device.movingDirection = 'stop';
-        device.positionPercent = (state['position_percent'] as num).toInt().clamp(0, 100);
+        device.exactPositionPercent = 100.0;
         changed = true;
-      } else if (act == '4' || openSt == 'OPEN') {
+      } else if (act == '5') {
         _doorMotionTimers[device.hardwareId]?.cancel();
         _doorMotionTimers.remove(device.hardwareId);
         device.isMoving = false;
         device.movingDirection = 'stop';
-        device.positionPercent = 100;
+        device.exactPositionPercent = 0.0;
         changed = true;
-      } else if (act == '5' || openSt == 'CLOSED') {
-        _doorMotionTimers[device.hardwareId]?.cancel();
-        _doorMotionTimers.remove(device.hardwareId);
+      } else if (state['position_percent'] is num && !isTimerRunning) {
         device.isMoving = false;
         device.movingDirection = 'stop';
-        device.positionPercent = 0;
+        device.exactPositionPercent = (state['position_percent'] as num).toDouble().clamp(0.0, 100.0);
         changed = true;
-      } else if ((act == '1' || openSt == 'OPENING') && (!device.isMoving || device.movingDirection != 'up')) {
+      } else if ((act == '1' || openSt == 'OPENING' || openSt == 'OPEN' || openSt == 'OPEN_DOOR') &&
+          (!device.isMoving || device.movingDirection != 'up')) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "OPEN");
         return;
-      } else if ((act == '2' || openSt == 'CLOSING') && (!device.isMoving || device.movingDirection != 'down')) {
+      } else if ((act == '2' || openSt == 'CLOSING' || openSt == 'CLOSE' || openSt == 'CLOSE_DOOR') &&
+          (!device.isMoving || device.movingDirection != 'down')) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "CLOSE");
         return;
-      } else if ((act == '3' || openSt == 'PAUSED' || openSt == 'STOPPED') && device.isMoving) {
+      } else if ((act == '3' || openSt == 'PAUSED' || openSt == 'STOPPED' || openSt == 'STOP' || openSt == 'STOP_DOOR') &&
+          device.isMoving) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "STOP");
         return;
       }
@@ -323,6 +345,15 @@ class IoTGatewayClient {
     final initialDevice = findByHardwareId(hardwareId);
     if (initialDevice == null) return;
 
+    // Nếu cửa đang chạy đúng cùng chiều (VD: WebSocket vừa khởi động trước HTTP ACK vài chục ms) thì giữ nguyên timer mượt, không reset lại
+    if (targetPercent == null &&
+        _doorMotionTimers.containsKey(hardwareId) &&
+        initialDevice.isMoving &&
+        ((direction == "OPEN" && initialDevice.movingDirection == 'up') ||
+            (direction == "CLOSE" && initialDevice.movingDirection == 'down'))) {
+      return;
+    }
+
     _doorMotionTimers[hardwareId]?.cancel();
     _doorMotionTimers.remove(hardwareId);
 
@@ -354,11 +385,12 @@ class IoTGatewayClient {
     initialDevice.movingDirection = isUp ? 'up' : 'down';
     _deviceUpdateStream.add(initialDevice);
 
+    // Thời gian toàn trình (0% <-> 100%) theo đúng cài đặt Lên / Xuống của người dùng
+    // VD: Xuống 16s, Lên 20s -> xuống 8s = 50% -> khi lên lại từ 50% lên 100% sẽ mất đúng 50% * 20s = 10s
     final int fullTimeoutSec = isUp
-        ? (initialDevice.openTimeoutSeconds > 0 ? initialDevice.openTimeoutSeconds : 23).clamp(5, 120)
-        : (initialDevice.closeTimeoutSeconds > 0 ? initialDevice.closeTimeoutSeconds : 20).clamp(5, 120);
+        ? (initialDevice.openTimeoutSeconds > 0 ? initialDevice.openTimeoutSeconds : 23).clamp(1, 300)
+        : (initialDevice.closeTimeoutSeconds > 0 ? initialDevice.closeTimeoutSeconds : 20).clamp(1, 300);
 
-    // Vận tốc vật lý thực tế: đi 100% hành trình hết fullTimeoutSec giây -> quãng đường lẻ sẽ tỷ lệ thuận chính xác
     final double speedPercentPerMs = 100.0 / (fullTimeoutSec * 1000.0);
     final int startTimeMs = DateTime.now().millisecondsSinceEpoch;
     const int tickMs = 40; // 25 FPS mượt mà
@@ -759,6 +791,13 @@ class IoTGatewayClient {
         final dev = findByHardwareId(hardwareId);
         if (dev != null) {
           dev.currentProperties.addAll(properties);
+          if (properties['open_timeout'] is num) {
+            dev.openTimeoutSeconds = (properties['open_timeout'] as num).toInt().clamp(1, 300);
+          }
+          if (properties['close_timeout'] is num) {
+            dev.closeTimeoutSeconds = (properties['close_timeout'] as num).toInt().clamp(1, 300);
+          }
+          _deviceUpdateStream.add(dev);
         }
         return true;
       }
@@ -1275,6 +1314,7 @@ class IoTGatewayClient {
         ).timeout(Duration(milliseconds: httpTimeoutMs));
 
         bool isSuccess = false;
+        bool deviceStillOnlineFromServer = false;
         String? errorMessage;
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);
@@ -1309,6 +1349,7 @@ class IoTGatewayClient {
           if (outerOk && innerOk) {
             isSuccess = true;
           } else {
+            deviceStillOnlineFromServer = data['deviceStillOnline'] == true || innerResult?['deviceStillOnline'] == true;
             errorMessage = data['error'] ?? innerResult?['message'] ?? data['message'] ?? 'Không thể điều khiển thiết bị. Vui lòng kiểm tra kết nối.';
           }
         } else if (res.statusCode == 403) {
@@ -1323,14 +1364,17 @@ class IoTGatewayClient {
         } else {
           try {
             final data = jsonDecode(res.body);
+            final innerResult = data['result'] is Map ? data['result'] as Map : null;
+            deviceStillOnlineFromServer = data['deviceStillOnline'] == true || innerResult?['deviceStillOnline'] == true;
             errorMessage = data['error'] ?? data['message'] ?? 'Không thể điều khiển thiết bị. Vui lòng thử lại.';
           } catch (_) {
             errorMessage = 'Không thể điều khiển thiết bị. Vui lòng thử lại.';
           }
         }
 
-        // Cloud không nhận được ACK từ thiết bị (VD: thiết bị mất Wi-Fi đã tự bật BLE) -> tự động chuyển sang BLE!
-        // Riêng học tay cầm RF (RF_SETUP / cmd 11) đang Online mà timeout 10s -> KHÔNG đánh dấu thiết bị offline và không kéo dài thêm BLE fallback
+        // Cloud không nhận được ACK từ thiết bị:
+        // - Nếu BE xác minh mạch VẪN ONLINE (mạng chập chờn) -> KHÔNG vội lật sang Offline, báo người dùng thử lại!
+        // - Riêng học tay cầm RF (RF_SETUP / cmd 11) đang Online mà timeout 10s -> KHÔNG đánh dấu thiết bị offline và không kéo dài thêm BLE fallback
         final bool isRfSetupCmd = action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11";
         if (!isSuccess) {
           if (isRfSetupCmd) {
@@ -1338,6 +1382,14 @@ class IoTGatewayClient {
               success: false,
               latencyMs: netLatency,
               message: errorMessage ?? 'Thêm mới thất bại, vui lòng thử lại.',
+              cryptoSignature: cryptoSig,
+            );
+          }
+          if (deviceStillOnlineFromServer) {
+            return CommandResult(
+              success: false,
+              latencyMs: netLatency,
+              message: errorMessage ?? 'Thiết bị phản hồi chậm hoặc mạng chập chờn, vui lòng thử lại.',
               cryptoSignature: cryptoSig,
             );
           }
