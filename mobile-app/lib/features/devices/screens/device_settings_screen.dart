@@ -1613,7 +1613,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 }
 
   // Chỉ giữ lại đúng 2 thuộc tính Mẫu thương phẩm: Khóa chốt an toàn (is_locked) & Khóa phím trẻ em (is_child_lock)
+  // Riêng Ổ cắm / Công tắc (lightSwitch): bỏ hoàn toàn cả 2 thuộc tính này
   List<Map<String, dynamic>> _filteredModelProperties() {
+    if (widget.device.category == DeviceCategory.lightSwitch) {
+      return const [];
+    }
     return widget.device.assignedProperties.where((p) {
       final key = (p['propertyKey'] ?? '').toString().trim().toLowerCase();
       final name = (p['displayName'] ?? '').toString().trim().toLowerCase();

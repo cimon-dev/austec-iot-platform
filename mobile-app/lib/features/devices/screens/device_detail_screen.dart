@@ -622,14 +622,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     const offColor = Color(0xFFEF4444); // OFF: Đỏ (Đã ngắt điện)
     final switchColor = isOn ? onColor : offColor;
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: switchColor.withValues(alpha: 0.45),
-          width: 1.2,
+          color: isOn
+              ? onColor.withValues(alpha: 0.72)
+              : (isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+          width: isOn ? 1.5 : 1.2,
         ),
       ),
       child: Column(
@@ -637,7 +640,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           // MẶT Ổ CẮM ĐIỆN VỚI CÔNG TẮC GẠT BÊN CẠNH
           GestureDetector(
             onTap: () => _triggerAction(isOn ? "TURN_OFF" : "TURN_ON"),
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 240),
               width: double.infinity,
               height: 180,
               padding: const EdgeInsets.all(14),
@@ -651,7 +655,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 ),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: isDark ? const Color(0xFF2C394F) : const Color(0xFFCBD5E1),
+                  color: isOn
+                      ? onColor.withValues(alpha: 0.78)
+                      : (isDark ? const Color(0xFF2C394F) : const Color(0xFFCBD5E1)),
                   width: 2,
                 ),
                 boxShadow: [
@@ -660,6 +666,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     blurRadius: 14,
                     offset: const Offset(0, 6),
                   ),
+                  if (isOn)
+                    BoxShadow(
+                      color: onColor.withValues(alpha: isDark ? 0.28 : 0.22),
+                      blurRadius: 16,
+                      spreadRadius: 1,
+                    ),
                 ],
               ),
               child: Stack(
@@ -675,42 +687,66 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     padding: const EdgeInsets.all(8),
                     child: Row(
                       children: [
-                        // BÊN TRÁI: HÌNH DÁNG Ổ CẮM 3 CHẤU TIÊU CHUẨN
+                        // BÊN TRÁI: HÌNH DÁNG Ổ CẮM 3 CHẤU TIÊU CHUẨN (Bật -> sáng viền xanh lá, Tắt -> không màu như hiện tại)
                         Expanded(
                           flex: 5,
-                          child: Container(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
                             decoration: BoxDecoration(
                               color: isDark ? const Color(0xFF0F131D) : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0),
-                                width: 1.2,
+                                color: isOn
+                                    ? onColor.withValues(alpha: 0.85)
+                                    : (isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0)),
+                                width: isOn ? 1.8 : 1.2,
                               ),
+                              boxShadow: isOn
+                                  ? [
+                                      BoxShadow(
+                                        color: onColor.withValues(alpha: isDark ? 0.30 : 0.22),
+                                        blurRadius: 12,
+                                        spreadRadius: 0.5,
+                                      ),
+                                    ]
+                                  : null,
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                const Text(
+                                Text(
                                   "AUSTEC POWER",
                                   style: TextStyle(
-                                    color: Color(0xFF6B7280),
+                                    color: isOn ? onColor : const Color(0xFF6B7280),
                                     fontSize: 8,
                                     fontWeight: FontWeight.bold,
                                     letterSpacing: 1.0,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                // Lỗ cắm tròn trung tâm
-                                Container(
+                                // Lỗ cắm tròn trung tâm (Bật -> viền sáng xanh lá, Tắt -> không màu)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 240),
                                   width: 68,
                                   height: 68,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: isDark ? const Color(0xFF0A0D14) : const Color(0xFFE2E8F0),
                                     border: Border.all(
-                                      color: isDark ? const Color(0xFF1F2937) : const Color(0xFFCBD5E1),
+                                      color: isOn
+                                          ? onColor.withValues(alpha: 0.85)
+                                          : (isDark ? const Color(0xFF1F2937) : const Color(0xFFCBD5E1)),
                                       width: 2,
                                     ),
+                                    boxShadow: isOn
+                                        ? [
+                                            BoxShadow(
+                                              color: onColor.withValues(alpha: 0.35),
+                                              blurRadius: 10,
+                                              spreadRadius: 0.5,
+                                            ),
+                                          ]
+                                        : null,
                                   ),
                                   child: Stack(
                                     alignment: Alignment.center,
@@ -777,38 +813,56 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
                         const SizedBox(width: 14),
 
-                        // BÊN PHẢI: CÔNG TẮC GẠT (ROCKER SWITCH ĐỔI MÀU THEO TRẠNG THÁI)
+                        // BÊN PHẢI: CÔNG TẮC GẠT (Bật -> viền & phát sáng xanh lá nổi bật, Tắt -> viền trung tính không màu)
                         Expanded(
                           flex: 4,
-                          child: Container(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
                             decoration: BoxDecoration(
                               color: isDark ? const Color(0xFF0F131D) : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: switchColor.withValues(alpha: 0.6),
-                                width: 1.5,
+                                color: isOn
+                                    ? onColor.withValues(alpha: 0.9)
+                                    : (isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0)),
+                                width: isOn ? 1.8 : 1.2,
                               ),
+                              boxShadow: isOn
+                                  ? [
+                                      BoxShadow(
+                                        color: onColor.withValues(alpha: isDark ? 0.34 : 0.25),
+                                        blurRadius: 12,
+                                        spreadRadius: 0.5,
+                                      ),
+                                    ]
+                                  : null,
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 // Thân công tắc gạt 2 nấc
-                                Container(
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 240),
                                   width: 58,
                                   height: 84,
                                   decoration: BoxDecoration(
                                     color: isDark ? const Color(0xFF161B26) : const Color(0xFFE2E8F0),
                                     borderRadius: BorderRadius.circular(8),
                                     border: Border.all(
-                                      color: isDark ? const Color(0xFF2B364A) : const Color(0xFFCBD5E1),
-                                      width: 1.5,
+                                      color: isOn
+                                          ? onColor.withValues(alpha: 0.9)
+                                          : (isDark ? const Color(0xFF2B364A) : const Color(0xFFCBD5E1)),
+                                      width: isOn ? 1.8 : 1.5,
                                     ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: switchColor.withValues(alpha: 0.25),
-                                        blurRadius: 8,
-                                      ),
-                                    ],
+                                    boxShadow: isOn
+                                        ? [
+                                            BoxShadow(
+                                              color: onColor.withValues(alpha: 0.42),
+                                              blurRadius: 10,
+                                              spreadRadius: 0.5,
+                                            ),
+                                          ]
+                                        : null,
                                   ),
                                   child: Column(
                                     children: [
