@@ -361,7 +361,6 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       ackMode: 'WEBHOOK_STREAM',
       defaultTimeoutMs: 5000,
       commands: [
-        { id: 'c1', label: 'Đổi IP MediaMTX động', canonicalAction: 'SET_RTSP_HOST', sendCode: 'rtsp:{host}:{8554}', expectedAckCodes: 'rtsp, OK', timeoutMs: 2000, note: 'Gửi qua {user}/{hwId}/sub/action trước lệnh 13 250ms' },
         { id: 'c2', label: 'Bật phát luồng + Đèn Flash (flash_led)', canonicalAction: 'STREAM_START', sendCode: '{"cmd":13,"flash_led":1}', expectedAckCodes: '{"cmd":13,"flash_led":1}, {"cmd":13,"flash_led":0}, 13', timeoutMs: 5000, note: 'flash_led: 1=mở đèn, 0=đóng đèn (mặc định tự bật 18:00–06:00 hàng ngày, sửa được trên App)' },
         { id: 'c3', label: 'Tắt phát luồng + Đèn Flash', canonicalAction: 'STREAM_STOP', sendCode: '14', expectedAckCodes: '14', timeoutMs: 5000, note: 'BE gửi 14, mạch gửi lại 14; giữ trạng thái Online, đặt is_streaming=false & flash_led=0' },
         { id: 'c4', label: 'Xem lại lịch sử SD (±30p)', canonicalAction: 'PLAYBACK_START', sendCode: '{"cmd":15,"date":"2026-12-02","anchor":"08:00","window_min":30}', expectedAckCodes: '{"cmd":15}, 15', timeoutMs: 6000, note: 'Mỗi lần lọc giờ / tua / sắp hết cửa sổ 12 đoạn gọi lại cmd 15; mạch trả files[] & đẩy RTSP lên :8554/raw_playback/{hwId}' },

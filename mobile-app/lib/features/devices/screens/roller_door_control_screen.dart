@@ -61,12 +61,8 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     });
 
     _linkedCameraHwId = _device.currentProperties['linked_camera_id']?.toString();
-    if (_linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty) {
-      final cam = _gateway.findByHardwareId(_linkedCameraHwId!);
-      if (cam == null || cam.canViewCameraStream) {
-        _gateway.sendCommand(hardwareId: _linkedCameraHwId!, action: "STREAM_START");
-      }
-    }
+    // CameraWebRtcPlayer tự động phát STREAM_START (kèm forceDispatch & auto-retry nếu mạch chưa lên hình)
+    // tránh gửi 2 lệnh STREAM_START trùng nhau cùng lúc.
 
     _pulseController = AnimationController(
       vsync: this,
@@ -512,91 +508,107 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
               ),
             ),
             SafeArea(
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Logo & Slogan AUSTEC 2026
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 1, bottom: 5),
-                        child: Image.asset(
-                          'assets/austec_logo_2026.png',
-                          height: 36,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                        ),
-                      ),
-                    ),
-                    if (!_device.isOnline)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppTheme.amberWarning.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.35)),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 14),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                "Ngoại tuyến Wi-Fi · Điều khiển qua Bluetooth tầm gần",
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: AppTheme.amberWarning, fontSize: 10.5, fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final bool hasLinkedCamera = _linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty;
+                  final bool isLocked = _device.isChildLockActive;
+                  final double extraBannersHeight = (!_device.isOnline ? 34.0 : 0.0) + (isLocked ? 48.0 : 0.0);
+                  final double doorCardHeight = hasLinkedCamera
+                      ? (constraints.maxHeight * 0.30).clamp(168.0, 235.0)
+                      : (constraints.maxHeight - 220.0 - extraBannersHeight).clamp(235.0, 355.0);
+                  // Tính chiều cao còn trống phía dưới để khối hiển thị Camera giãn dài hết xuống đáy màn hình
+                  // Logo (42) + DoorCard + IncrementalBar (76) + CameraCard chrome (header + padding + nút Gỡ = 114) + khoảng đệm (28)
+                  final double reservedAboveAndChrome =
+                      42.0 + extraBannersHeight + doorCardHeight + 76.0 + 114.0 + 28.0;
+                  final double cameraVideoHeight = (constraints.maxHeight - reservedAboveAndChrome).clamp(190.0, 560.0);
 
-                    _buildRollerDoorGraphicWithControls(cardBg, cardBorder),
-                    const SizedBox(height: 8),
-                    _buildIncrementalOpenBar(cardBg, cardBorder, textCol),
-                    if (_device.isChildLockActive) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.16 : 0.92),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.55 : 1.0),
-                            width: 1.2,
+                  return SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Logo & Slogan AUSTEC 2026
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 1, bottom: 5),
+                            child: Image.asset(
+                              'assets/austec_logo_2026.png',
+                              height: 36,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                            ),
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.lock_rounded, color: Colors.white, size: 16),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _device.isOwner
-                                    ? "Thiết bị đang KHÓA — Bấm nút khóa màu đỏ để mở khóa."
-                                    : "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.25,
+                        if (!_device.isOnline)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.amberWarning.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.35)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 14),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    "Ngoại tuyến Wi-Fi · Điều khiển qua Bluetooth tầm gần",
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: AppTheme.amberWarning, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                  ),
                                 ),
+                              ],
+                            ),
+                          ),
+
+                        _buildRollerDoorGraphicWithControls(cardBg, cardBorder, doorCardHeight),
+                        const SizedBox(height: 8),
+                        _buildIncrementalOpenBar(cardBg, cardBorder, textCol),
+                        if (_device.isChildLockActive) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.16 : 0.92),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.55 : 1.0),
+                                width: 1.2,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    _buildDoorCameraSection(cardBg, cardBorder, textCol),
-                    const SizedBox(height: 8),
-                  ],
-                ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.lock_rounded, color: Colors.white, size: 16),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _device.isOwner
+                                        ? "Thiết bị đang KHÓA — Bấm nút khóa màu đỏ để mở khóa."
+                                        : "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        _buildDoorCameraSection(cardBg, cardBorder, textCol, cameraVideoHeight),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -606,7 +618,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
   }
 
   // Khung mô phỏng nan cửa cuốn: đầu khối có tên cửa + % mở ở góc trên phải; dưới đáy là nút Khóa đỏ (chỉ Chủ sở hữu) + 3 nút Lên/Dừng/Xuống
-  Widget _buildRollerDoorGraphicWithControls(Color cardBg, Color cardBorder) {
+  Widget _buildRollerDoorGraphicWithControls(Color cardBg, Color cardBorder, double doorCardHeight) {
     final isDark = AppTheme.isDarkMode;
     final closedFrac = (1.0 - (_currentPercent / 100.0)).clamp(0.0, 1.0);
     final isLocked = _device.isChildLockActive;
@@ -620,15 +632,6 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 : _currentPercent <= 2
                     ? const Color(0xFF2563EB)
                     : const Color(0xFFF59E0B);
-
-    // Tính chiều cao khung cửa cuốn gọn để TOÀN BỘ phần tử (Logo + Banner Offline/Khóa + Cửa cuốn + 6 nút +/-% + Camera) nằm trọn vẹn trong 1 màn hình
-    final mq = MediaQuery.of(context);
-    final bool hasLinkedCamera = _linkedCameraHwId != null && _linkedCameraHwId!.isNotEmpty;
-    final double extraBannersHeight = (!_device.isOnline ? 34.0 : 0.0) + (isLocked ? 44.0 : 0.0);
-    final double usableHeight = mq.size.height - mq.padding.top - mq.padding.bottom - kToolbarHeight;
-    final double doorCardHeight = hasLinkedCamera
-        ? (usableHeight - 392.0 - extraBannersHeight).clamp(168.0, 275.0)
-        : (usableHeight - 250.0 - extraBannersHeight).clamp(235.0, 355.0);
 
     return Container(
       width: double.infinity,
@@ -1016,7 +1019,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
   }
 
   // 6. GIAO DIỆN CAMERA GIÁM SÁT CỬA CUỐN (THÊM / GỠ CAMERA THEO YÊU CẦU)
-  Widget _buildDoorCameraSection(Color cardBg, Color cardBorder, Color textCol) {
+  Widget _buildDoorCameraSection(Color cardBg, Color cardBorder, Color textCol, double cameraVideoHeight) {
     if (_linkedCameraHwId == null || _linkedCameraHwId!.isEmpty) {
       return _buildAddCameraButton(cardBg, cardBorder);
     }
@@ -1110,7 +1113,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
             child: InkWell(
               onTap: () => _showDoorCameraZoomDialog(camName),
               child: Container(
-                height: (!_device.isOnline || _device.isChildLockActive) ? 132 : 142,
+                height: cameraVideoHeight,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: Colors.black,

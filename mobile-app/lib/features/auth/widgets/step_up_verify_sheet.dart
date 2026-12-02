@@ -414,8 +414,10 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      _infoMsg!,
-                      style: const TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12),
+                      _selectedChannel == 'ZALO'
+                          ? '${_infoMsg!}\nLưu ý: Tin nhắn OTP gửi về Zalo trên điện thoại (mục Official Account / Tin nhắn từ OA Austec), có thể không hiển thị trên Zalo máy tính.'
+                          : _infoMsg!,
+                      style: const TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12, height: 1.35),
                     ),
                   ),
                 ],

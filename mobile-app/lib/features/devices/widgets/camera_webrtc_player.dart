@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -39,14 +42,109 @@ class CameraWebRtcPlayer extends StatefulWidget {
   }
 
   @override
-  State<CameraWebRtcPlayer> createState() => _CameraWebRtcPlayerState();
+  State<CameraWebRtcPlayer> createState() => CameraWebRtcPlayerState();
 }
 
-class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
+class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
   WebViewController? _controller;
   bool _isLoading = false;
   bool _isVideoReady = false;
   String? _errorMessage;
+  Timer? _streamRetryTimer;
+  int _streamRetryCount = 0;
+  static const int _maxAutoRetries = 3;
+
+  bool get isVideoReady => _isVideoReady;
+
+  /// Chụp khung hình JPEG trực tiếp từ thẻ <video> WebRTC đang phát trong WebView.
+  /// Có fallback sang endpoint /camera/snapshot của Backend nếu <video> chưa xuất được canvas.
+  Future<Uint8List?> captureFrameJpeg() async {
+    final ctrl = _controller;
+    if (ctrl != null && !kIsWeb) {
+      try {
+        final raw = await ctrl.runJavaScriptReturningResult("""
+          (function() {
+            try {
+              const v = document.querySelector('video');
+              if (!v || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return '';
+              const c = document.createElement('canvas');
+              c.width = v.videoWidth;
+              c.height = v.videoHeight;
+              const ctx = c.getContext('2d');
+              if (!ctx) return '';
+              ctx.drawImage(v, 0, 0, c.width, c.height);
+              return c.toDataURL('image/jpeg', 0.92);
+            } catch (e) {
+              return '';
+            }
+          })();
+        """);
+
+        String dataUrl = raw.toString().trim();
+        if (dataUrl.startsWith('"') && dataUrl.endsWith('"')) {
+          try {
+            final decoded = jsonDecode(dataUrl);
+            if (decoded is String) dataUrl = decoded.trim();
+          } catch (_) {
+            dataUrl = dataUrl.substring(1, dataUrl.length - 1);
+          }
+        }
+        const prefix = 'data:image/jpeg;base64,';
+        if (dataUrl.startsWith(prefix)) {
+          final b64 = dataUrl.substring(prefix.length).replaceAll(RegExp(r'\s+'), '');
+          if (b64.isNotEmpty) {
+            return base64Decode(b64);
+          }
+        }
+      } catch (e) {
+        debugPrint('[CameraWebRtcPlayer] JS canvas capture error: $e');
+      }
+    }
+
+    // Fallback: thử lấy khung hình JPEG mới nhất từ Backend nếu có
+    try {
+      final res = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/api/devices/${widget.hardwareId}/camera/snapshot'))
+          .timeout(const Duration(seconds: 4));
+      final ct = (res.headers['content-type'] ?? '').toLowerCase();
+      if (res.statusCode == 200 && ct.contains('image/jpeg') && res.bodyBytes.isNotEmpty) {
+        return res.bodyBytes;
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  void _cancelAutoRetry() {
+    _streamRetryTimer?.cancel();
+    _streamRetryTimer = null;
+  }
+
+  void _scheduleAutoRetryIfNeeded() {
+    _cancelAutoRetry();
+    if (!widget.isActive || widget.isPlayback || _isVideoReady) return;
+    if (_streamRetryCount >= _maxAutoRetries) return;
+
+    final delaySeconds = _streamRetryCount == 0 ? 4 : (_streamRetryCount == 1 ? 6 : 8);
+    _streamRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+      if (!mounted || !widget.isActive || widget.isPlayback || _isVideoReady) return;
+      _streamRetryCount++;
+      debugPrint(
+        '[CameraWebRtcPlayer] 🔁 [${widget.hardwareId}] Chưa thấy khung hình -> tự gửi lại STREAM_START (cmd 13) lần $_streamRetryCount/$_maxAutoRetries',
+      );
+      unawaited(
+        IoTGatewayClient().sendCommand(
+          hardwareId: widget.hardwareId,
+          action: "STREAM_START",
+          parameters: {'forceDispatch': true},
+        ),
+      );
+      try {
+        _controller?.reload();
+      } catch (_) {}
+      _scheduleAutoRetryIfNeeded();
+    });
+  }
 
   @override
   void initState() {
@@ -58,6 +156,7 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
 
   @override
   void dispose() {
+    _cancelAutoRetry();
     try {
       _controller?.loadRequest(Uri.parse('about:blank'));
     } catch (_) {}
@@ -70,6 +169,7 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
     super.didUpdateWidget(oldWidget);
 
     if (!widget.isActive) {
+      _cancelAutoRetry();
       if (oldWidget.isActive) {
         try {
           _controller?.loadRequest(Uri.parse('about:blank'));
@@ -99,6 +199,8 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
 
   Future<void> _resolveAndLoadStream() async {
     if (!mounted) return;
+    _cancelAutoRetry();
+    _streamRetryCount = 0;
 
     final dev = IoTGatewayClient().findByHardwareId(widget.hardwareId);
     if (dev != null && !dev.canViewCameraStream) {
@@ -115,10 +217,16 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       _errorMessage = null;
     });
 
-    // Tự động kích hoạt luồng camera (chỉ gửi lệnh 13 STREAM_START khi xem trực tiếp, không gửi khi xem lại playback)
+    // Tự động kích hoạt luồng camera (chỉ gửi lệnh 13 STREAM_START khi xem trực tiếp, kèm forceDispatch và cơ chế tự gửi lại nếu mạch chưa lên hình)
     if (!widget.isPlayback) {
       try {
-        IoTGatewayClient().sendCommand(hardwareId: widget.hardwareId, action: "STREAM_START");
+        unawaited(
+          IoTGatewayClient().sendCommand(
+            hardwareId: widget.hardwareId,
+            action: "STREAM_START",
+            parameters: {'forceDispatch': true},
+          ),
+        );
       } catch (_) {}
     }
 
@@ -210,6 +318,7 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
         'AustecStreamChannel',
         onMessageReceived: (JavaScriptMessage msg) {
           if (msg.message == 'PLAYING' && mounted) {
+            _cancelAutoRetry();
             setState(() {
               _isVideoReady = true;
               _isLoading = false;
@@ -329,6 +438,7 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
     setState(() {
       _controller = controller;
     });
+    _scheduleAutoRetryIfNeeded();
   }
 
   @override

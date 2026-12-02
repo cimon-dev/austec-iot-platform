@@ -49,7 +49,18 @@ interface ActiveViewerEntry {
 export class CommandService {
   private static readonly VIEWER_TTL_MS = 5 * 60 * 1000; // 5 phút tự dọn nếu app sập nguồn / mất mạng ngang
   private activeStreamViewers = new Map<string, Map<string, ActiveViewerEntry>>();
+  private publishedCameraStreams = new Map<string, number>();
   private viewerSweepTimer?: ReturnType<typeof setInterval>;
+
+  public markCameraStreamPublished(hardwareId: string, published: boolean) {
+    const key = hardwareId.trim().toLowerCase();
+    if (!key) return;
+    if (published) {
+      this.publishedCameraStreams.set(key, Date.now());
+    } else {
+      this.publishedCameraStreams.delete(key);
+    }
+  }
 
   constructor(
     private blackboxService: BlackboxService,
@@ -371,6 +382,9 @@ export class CommandService {
       }
 
       if (isMeterStart || isCamStart) {
+        const hadOtherActiveViewer = Boolean(
+          viewers && Array.from(viewers.keys()).some((k) => k !== viewerKey)
+        );
         const wasActive = Boolean(viewers && viewers.size > 0);
         if (!viewers) {
           viewers = new Map<string, ActiveViewerEntry>();
@@ -390,7 +404,18 @@ export class CommandService {
         const lastHbMs = currentState?.lastHeartbeat ? new Date(currentState.lastHeartbeat).getTime() : 0;
         const recentlyAlive = Boolean(currentState?.isOnline && lastHbMs > 0 && now - lastHbMs < 60000);
         const forceUpdateFlash = Boolean(isCamStart && req.params?.forceUpdateFlash === true);
-        if (wasActive && recentlyAlive && !forceUpdateFlash) {
+        const forceDispatch = Boolean(req.params?.forceDispatch === true);
+        const hwLowerKey = req.hardwareId.trim().toLowerCase();
+        const publishedAt = this.publishedCameraStreams.get(hwLowerKey) || 0;
+        const isCamStreamActuallyPublished = publishedAt > 0 && now - publishedAt < 10 * 60 * 1000;
+
+        // Với Camera: CHỈ tái sử dụng luồng nếu CÓ NGƯỜI XEM KHÁC đang xem VÀ MediaMTX thực sự đã xác nhận luồng đang phát (on_publish).
+        // Cùng 1 người vào lại / retry / luồng chưa publish -> LUÔN gửi lại {"cmd":13,"flash_led":0|1} xuống mạch để tránh kẹt không mở cam!
+        const shouldReuseExistingStream = isCamStart
+          ? (hadOtherActiveViewer && isCamStreamActuallyPublished && !forceUpdateFlash && !forceDispatch)
+          : (wasActive && recentlyAlive && !forceDispatch);
+
+        if (shouldReuseExistingStream) {
           const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
           console.log(
             `[CommandService] 👥 [${req.hardwareId}] Viewer ${viewerKey} tham gia xem chung ${streamKind} (tổng ${activeViewerCount} người) -> tái sử dụng luồng đang chạy.`
@@ -445,20 +470,34 @@ export class CommandService {
       }
     }
 
+    // Nếu là sự kiện chụp màn hình từ phía Mobile App (đã chụp khung hình trực tiếp từ WebRTC và lưu vào kho ảnh):
+    // Chỉ ghi nhận vào Hộp đen kiểm toán (lịch sử thành viên) mà KHÔNG gửi gói MQTT thừa xuống mạch làm ảnh hưởng luồng đang phát.
+    if (isCamera && req.command === 'TAKE_SNAPSHOT' && req.params?.clientCaptured === true) {
+      const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
+      this.blackboxService.logCommand({
+        hardwareId: req.hardwareId,
+        actorId: req.actorId,
+        actorRole: req.actorRole,
+        actorIp: req.actorIp,
+        actionType: 'CMD_TAKE_SNAPSHOT',
+        payloadSent: {
+          source: 'MOBILE_WEBRTC_GALLERY',
+          fileName: req.params?.fileName,
+        },
+        ackStatus: 'SUCCESS',
+        latencyMs,
+      });
+      return {
+        success: true,
+        ackStatus: 'SUCCESS',
+        latencyMs,
+        message: 'Đã lưu nhật ký chụp ảnh màn hình.',
+        skippedHardwareDispatch: true,
+      };
+    }
+
     let rawAckPayload: string | undefined;
     if (this.mqttGateway) {
-      const configuredMediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
-      const configuredRtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
-      if (isCamera && (canonicalAction === 'STREAM_START' || actionCode === '13') && configuredMediaHost) {
-        await this.mqttGateway.publishAction(
-          req.actorId,
-          req.hardwareId,
-          `rtsp:${configuredMediaHost}:${configuredRtspPort}`,
-          resolvedSpec?.downlinkTopic
-        );
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-
       const isRfLearn = canonicalAction === 'RF_SETUP' || req.command === 'RF_SETUP' || req.command === 'RF_PAIR_NEW' || req.command === '11';
       const isTelemetryToggle =
         isMeter &&

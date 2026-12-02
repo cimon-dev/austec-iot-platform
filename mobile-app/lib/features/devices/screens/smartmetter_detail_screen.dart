@@ -365,10 +365,6 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
 
                 // 4. LƯỚI THÔNG SỐ THỜI GIAN THỰC (ĐIỆN ÁP, DÒNG TẢI, CÔNG SUẤT)
                 _buildLiveMetricsSection(isDark, textCol, subCol),
-                const SizedBox(height: 14),
-
-                // 5. NGƯỠNG BẢO VỆ ĐANG ÁP DỤNG (LIÊN KẾT ĐẾN CÀI ĐẶT)
-                _buildThresholdsSummaryCard(isDark, textCol, subCol),
               ],
             ),
           ),
@@ -1112,124 +1108,6 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
               minHeight: 6.5,
               backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
               valueColor: AlwaysStoppedAnimation<Color>(accentColor),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildThresholdsSummaryCard(bool isDark, Color textCol, Color subCol) {
-    final cardBg = isDark ? const Color(0xFF131B2B) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF22304A) : const Color(0xFFE2E8F0);
-
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderCol, width: 1.1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.shield_outlined, color: AppTheme.brandBlue, size: 18),
-                  const SizedBox(width: 7),
-                  Text(
-                    "Ngưỡng bảo vệ đang áp dụng",
-                    style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-              if (_device.canConfig)
-                TextButton.icon(
-                  onPressed: _openSettings,
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.brandBlue,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: const Icon(Icons.tune_rounded, size: 15),
-                  label: const Text("Cài đặt", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _buildLimitPill(
-                  "Điện áp cao",
-                  "${_maxVoltage.toStringAsFixed(0)} V",
-                  isDark,
-                  textCol,
-                  subCol,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildLimitPill(
-                  "Điện áp thấp",
-                  "${_minVoltage.toStringAsFixed(0)} V",
-                  isDark,
-                  textCol,
-                  subCol,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _buildLimitPill(
-                  "Dòng tải tối đa",
-                  "${_maxCurrent.toStringAsFixed(1)} A",
-                  isDark,
-                  textCol,
-                  subCol,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildLimitPill(
-                  "Công suất tối đa",
-                  "${_maxPower.toStringAsFixed(0)} W",
-                  isDark,
-                  textCol,
-                  subCol,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLimitPill(String label, String val, bool isDark, Color textCol, Color subCol) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0D1422) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(color: subCol, fontSize: 10.5)),
-          const SizedBox(height: 2),
-          Text(
-            val,
-            style: AppTheme.tabular(
-              TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.w800),
             ),
           ),
         ],

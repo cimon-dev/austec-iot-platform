@@ -77,6 +77,7 @@ export class VerificationService {
     expiresInSeconds: number;
     cooldownSeconds: number;
     devConsoleMode: boolean;
+    providerMsgId?: string;
   }> {
     const { userId, identifier, purpose, channel, target, recipientName } = params;
     const cleanTarget = (target || '').trim();
@@ -113,6 +114,7 @@ export class VerificationService {
 
     // Gửi mã thực tế qua kênh đã chọn trước khi lưu
     let devConsoleMode = false;
+    let providerMsgId: string | undefined;
     if (channel === 'EMAIL') {
       const sendRes = await EmailOtpService.sendOtp({
         toEmail: cleanTarget,
@@ -130,6 +132,7 @@ export class VerificationService {
         trackingId: challengeId,
       });
       devConsoleMode = sendRes.devConsoleFallback;
+      providerMsgId = sendRes.msgId;
     } else {
       throw new Error('Kênh xác thực không hợp lệ (chỉ hỗ trợ EMAIL hoặc ZALO).');
     }
@@ -173,6 +176,7 @@ export class VerificationService {
       expiresInSeconds: expiresMinutes * 60,
       cooldownSeconds: 45,
       devConsoleMode,
+      ...(providerMsgId ? { providerMsgId } : {}),
     };
   }
 

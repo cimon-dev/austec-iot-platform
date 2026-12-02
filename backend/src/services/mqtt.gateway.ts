@@ -1723,7 +1723,7 @@ export class MqttGateway {
       : (upperHwId.startsWith('OCAM') || upperHwId.includes('SOCKET') || upperHwId.includes('OCAM') || upperHwId.startsWith('SMARTSW') || upperHwId.includes('SMARTSW'));
     const isCamera = regDev
       ? regDev.category === 'camera'
-      : (!isSocket && (upperHwId.startsWith('CAM') || upperHwId.includes('CAMERA') || upperHwId.includes('OV2640')));
+      : (!isSocket && (upperHwId.startsWith('WIFICAM') || upperHwId.startsWith('CAM') || upperHwId.includes('CAMERA') || upperHwId.includes('OV2640')));
     const isBms = regDev
       ? regDev.modelCode === 'SMART_BMS_PRO'
       : (!isSocket && !isCamera && upperHwId.includes('BMS'));
@@ -1732,12 +1732,15 @@ export class MqttGateway {
       : (!isSocket && !isCamera && !isBms && (upperHwId.startsWith('SMARTMETTER') || upperHwId.startsWith('SMARTMETER') || upperHwId.includes('METER') || upperHwId.includes('CONGTO')));
 
     const candidateTopics = new Set<string>();
-    const userPrefixes = new Set<string>([
-      'USR-330967',
-      '00000000-0000-0000-0000-000000000001',
-      'austec',
-      'amtuong',
-    ]);
+    // Với Camera: chỉ dùng đúng prefix thật của chủ sở hữu / người đang thao tác (tránh spam 00000000-..., USR-330967, amtuong...)
+    const userPrefixes = isCamera
+      ? new Set<string>()
+      : new Set<string>([
+          'USR-330967',
+          '00000000-0000-0000-0000-000000000001',
+          'austec',
+          'amtuong',
+        ]);
     if (userId && userId.trim()) userPrefixes.add(userId.trim());
 
     const addSubActionWithEeprom32 = (prefix?: string | null) => {
@@ -1836,11 +1839,12 @@ export class MqttGateway {
         candidateTopics.add(`${hwId}/sub/action`);
         candidateTopics.add(`${hwId}/set`);
       } else if (isCamera) {
-        candidateTopics.add(`devices/${hwId}/camera/cmd`);
-        candidateTopics.add(`devices/${hwId}/cmd`);
-        candidateTopics.add(`esp32/${hwId}/cmd`);
-        candidateTopics.add(`esp32/${hwId}/sub/action`);
-        candidateTopics.add(`${hwId}/cmd`);
+        // Chỉ fallback các topic cũ khi chưa có topic chuẩn {user}/{hwId}/sub/action từ Registry / DB
+        if (candidateTopics.size === 0) {
+          for (const p of userPrefixes) addSubActionWithEeprom32(p);
+          candidateTopics.add(`devices/${hwId}/camera/cmd`);
+          candidateTopics.add(`esp32/${hwId}/sub/action`);
+        }
       } else {
         candidateTopics.add(`USR-330967/${hwId}/sub/action`);
         candidateTopics.add(`USR-330967/${hwId.toLowerCase()}/sub/action`);

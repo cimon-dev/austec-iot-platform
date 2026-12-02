@@ -6,6 +6,7 @@ import '../../../core/constants/api_config.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
+import 'camera_history_screen.dart';
 
 class DeviceHistoryScreen extends StatefulWidget {
   final DeviceItem device;
@@ -153,6 +154,20 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final hwLower = widget.device.hardwareId.toLowerCase();
+    final modelLower = widget.device.modelCode.toLowerCase();
+    final isCamera = widget.device.category == DeviceCategory.camera ||
+        hwLower.startsWith('cam') ||
+        hwLower.startsWith('wificam') ||
+        (hwLower.contains('cam') && !hwLower.contains('ocam')) ||
+        modelLower.contains('camera');
+    if (isCamera) {
+      return CameraHistoryScreen(
+        device: widget.device,
+        initialTabIndex: widget.initialTabIndex,
+      );
+    }
+
     final isDark = AppTheme.isDarkMode;
     final bgCol = isDark ? AppTheme.background : AppTheme.lightBackground;
     final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;

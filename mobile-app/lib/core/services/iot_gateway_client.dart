@@ -1912,7 +1912,9 @@ class IoTGatewayClient {
             upperHwId.contains("CONGTO"));
     final isCamera = dynamicCat == DeviceCategory.camera ||
         device?.category == DeviceCategory.camera ||
-        upperHwId.startsWith("CAM");
+        upperHwId.startsWith("WIFICAM") ||
+        upperHwId.startsWith("CAM") ||
+        (upperHwId.contains("CAM") && !upperHwId.contains("OCAM"));
 
     String resolvedSocketAction = action;
     if (action == "TOGGLE_RELAY") {

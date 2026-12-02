@@ -4,13 +4,14 @@ import '../../../core/constants/app_theme.dart';
 import '../../../core/widgets/austec_ui.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/gallery_saver_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
+import '../../../core/utils/app_toast.dart';
 import '../../chat/models/conversation_item.dart';
 import '../../chat/screens/chat_room_screen.dart';
 import '../../cskh/domain/entities/chat_device_item.dart';
 import '../widgets/camera_webrtc_player.dart';
 import 'camera_landscape_fullscreen_viewer.dart';
-import 'camera_playback_screen.dart';
 import 'bms_landscape_screen.dart';
 import 'device_history_screen.dart';
 import 'device_settings_screen.dart';
@@ -28,9 +29,11 @@ class DeviceDetailScreen extends StatefulWidget {
 
 class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   final IoTGatewayClient _gateway = IoTGatewayClient();
+  final GlobalKey<CameraWebRtcPlayerState> _cameraPlayerKey = GlobalKey<CameraWebRtcPlayerState>();
   late DeviceItem _device;
   bool _isBusy = false;
-  bool _isStreamActive = true;
+  bool _isCapturingPhoto = false;
+  bool _showShutterFlash = false;
   int _streamReloadNonce = 0;
   StreamSubscription<DeviceItem>? _deviceUpdateSub;
 
@@ -45,14 +48,59 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         });
       }
     });
+    // CameraWebRtcPlayer tự động phát STREAM_START (kèm auto-retry nếu mạch chưa lên hình)
+    // tránh gửi trùng 2 lệnh STREAM_START song song gây xung đột.
+  }
 
-    if (_device.category == DeviceCategory.camera) {
-      if (_device.canViewCameraStream) {
-        if (!widget.isAlreadyStreaming) {
-          // Chỉ gửi mã 13 nếu chưa phát stream từ trước và trong khung giờ cho phép
-          _gateway.sendCommand(hardwareId: _device.hardwareId, action: "STREAM_START");
-        }
+  Future<void> _captureCameraScreenshot() async {
+    if (_isCapturingPhoto) return;
+    if (!_device.canViewCameraStream) {
+      AppToast.showWarning(_device.scheduleBlockedReason);
+      return;
+    }
+
+    setState(() => _isCapturingPhoto = true);
+    try {
+      final bytes = await _cameraPlayerKey.currentState?.captureFrameJpeg();
+      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        AppToast.showWarning("Luồng video chưa sẵn sàng. Vui lòng chờ camera hiển thị hình ảnh rồi chụp lại.");
+        return;
       }
+
+      // Hiệu ứng chớp màn trập ngắn để phản hồi trực quan
+      setState(() => _showShutterFlash = true);
+      Future.delayed(const Duration(milliseconds: 160), () {
+        if (mounted) setState(() => _showShutterFlash = false);
+      });
+
+      final now = DateTime.now();
+      final ts = "${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}";
+      final safeHw = _device.hardwareId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+      final fileName = "Austec_${safeHw}_$ts.jpg";
+
+      final saveRes = await GallerySaverService.saveJpeg(
+        bytes,
+        fileName: fileName,
+        album: 'Austec',
+      );
+      if (!mounted) return;
+
+      if (saveRes.success) {
+        AppToast.showSuccess("Đã lưu ảnh chụp vào kho ảnh thiết bị (${saveRes.savedPath ?? 'Pictures/Austec'})");
+        // Ghi nhật ký chụp ảnh lên Backend (không ảnh hưởng luồng phát hiện tại)
+        unawaited(
+          _gateway.sendCommand(
+            hardwareId: _device.hardwareId,
+            action: "TAKE_SNAPSHOT",
+            parameters: {'clientCaptured': true, 'fileName': fileName},
+          ),
+        );
+      } else {
+        AppToast.showError("Không thể lưu ảnh vào kho ảnh: ${saveRes.error ?? 'Lỗi hệ thống'}");
+      }
+    } finally {
+      if (mounted) setState(() => _isCapturingPhoto = false);
     }
   }
 
@@ -1058,11 +1106,18 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                       children: [
                         Positioned.fill(
                           child: CameraWebRtcPlayer(
+                            key: _cameraPlayerKey,
                             hardwareId: _device.hardwareId,
-                            isActive: _isStreamActive,
+                            isActive: true,
                             reloadNonce: _streamReloadNonce,
                           ),
                         ),
+                        if (_showShutterFlash)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: Container(color: Colors.white.withValues(alpha: 0.72)),
+                            ),
+                          ),
                         Positioned(
                           top: 10,
                           left: 10,
@@ -1094,81 +1149,31 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   ),
           ),
           const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.brandBlue,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    elevation: 0,
-                  ),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: const Text("Bật Stream", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  onPressed: () {
-                    _triggerAction("STREAM_START");
-                    setState(() {
-                      _isStreamActive = true;
-                      _streamReloadNonce++;
-                    });
-                  },
-                ),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.brandBlue,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: AppTheme.brandBlue.withValues(alpha: 0.55),
+                disabledForegroundColor: Colors.white70,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                elevation: 0,
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.dynamicTextSecondary,
-                    side: BorderSide(color: cardBorder),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  icon: const Icon(Icons.stop_rounded, size: 18),
-                  label: const Text("Dừng", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  onPressed: () {
-                    _triggerAction("STREAM_STOP");
-                    setState(() => _isStreamActive = false);
-                  },
-                ),
+              onPressed: _isCapturingPhoto ? null : _captureCameraScreenshot,
+              icon: _isCapturingPhoto
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                    )
+                  : const Icon(Icons.camera_alt_rounded, size: 20),
+              label: Text(
+                _isCapturingPhoto ? "Đang chụp & lưu vào kho ảnh..." : "Chụp màn hình",
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.cyanAccent,
-                    side: const BorderSide(color: AppTheme.cyanAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  icon: const Icon(Icons.camera_alt, size: 18),
-                  label: const Text("Chụp", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  onPressed: () => _triggerAction("TAKE_SNAPSHOT"),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.brandBlue,
-                    side: const BorderSide(color: AppTheme.brandBlue),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  icon: const Icon(Icons.video_library_rounded, size: 18),
-                  label: const Text("Xem lại", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => CameraPlaybackScreen(device: _device),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 12),
           _buildCameraFlashQuickBar(isDark, cardBorder, textCol),
@@ -1210,12 +1215,13 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         if (nextMode == 'OFF') _device.currentProperties['flash_led'] = 0;
       });
       await _gateway.updateDeviceProperties(_device.hardwareId, {'flash_mode': nextMode});
-      if (_isStreamActive && _device.canViewCameraStream) {
+      if (_device.canViewCameraStream) {
         await _gateway.sendCommand(
           hardwareId: _device.hardwareId,
           action: "STREAM_START",
           parameters: {
             'forceUpdateFlash': true,
+            'forceDispatch': true,
             if (nextMode == 'ON') 'flash_led': 1,
             if (nextMode == 'OFF') 'flash_led': 0,
           },

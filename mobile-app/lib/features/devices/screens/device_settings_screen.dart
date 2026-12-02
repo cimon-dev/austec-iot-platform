@@ -1349,6 +1349,8 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             hwLower.contains('congto'));
     final isCamera = widget.device.category == DeviceCategory.camera ||
         hwLower.startsWith('cam') ||
+        hwLower.startsWith('wificam') ||
+        (hwLower.contains('cam') && !hwLower.contains('ocam')) ||
         modelLower.contains('camera');
 
     return Scaffold(
@@ -2029,9 +2031,21 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 }
 
   // Chỉ giữ lại đúng 2 thuộc tính Mẫu thương phẩm: Khóa chốt an toàn (is_locked) & Khóa phím trẻ em (is_child_lock)
-  // Riêng Ổ cắm / Công tắc (lightSwitch): bỏ hoàn toàn cả 2 thuộc tính này
+  // Riêng Ổ cắm/Công tắc (lightSwitch), Công tơ điện tử (energyManage / SmartMetter) và Camera: bỏ hoàn toàn cả 2 thuộc tính này
   List<Map<String, dynamic>> _filteredModelProperties() {
-    if (widget.device.category == DeviceCategory.lightSwitch) {
+    final hwLower = widget.device.hardwareId.toLowerCase();
+    final modelLower = widget.device.modelCode.toLowerCase();
+    final isMeter = widget.device.category == DeviceCategory.energyManage ||
+        modelLower.contains('meter') ||
+        hwLower.contains('smartmetter') ||
+        hwLower.contains('smartmeter') ||
+        hwLower.contains('congto');
+    final isCam = widget.device.category == DeviceCategory.camera ||
+        hwLower.startsWith('cam') ||
+        hwLower.startsWith('wificam') ||
+        (hwLower.contains('cam') && !hwLower.contains('ocam')) ||
+        modelLower.contains('camera');
+    if (widget.device.category == DeviceCategory.lightSwitch || isMeter || isCam) {
       return const [];
     }
     return widget.device.assignedProperties.where((p) {

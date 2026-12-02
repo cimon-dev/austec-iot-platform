@@ -1674,6 +1674,9 @@ export class DeviceOperationsController {
       const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
         console.log(`[MediaMTX Hook] 🎥 Camera [${hwId}] BẮT ĐẦU phát luồng RTSP (${isPlaybackPath ? 'playback' : 'live'})!`);
+        if (!isPlaybackPath) {
+          this.commandService?.markCameraStreamPublished?.(hwId, true);
+        }
         if (this.client.getConnected()) {
           await this.client.query(
             `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
@@ -1710,6 +1713,9 @@ export class DeviceOperationsController {
       const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
         console.log(`[MediaMTX Hook] ⚠️ Camera [${hwId}] ĐÃ NGẮT luồng RTSP (${isPlaybackPath ? 'playback' : 'live'})!`);
+        if (!isPlaybackPath) {
+          this.commandService?.markCameraStreamPublished?.(hwId, false);
+        }
         if (this.client.getConnected()) {
           await this.client.query(
             `UPDATE device_instances
@@ -1834,7 +1840,9 @@ export class DeviceOperationsController {
   public async getDeviceHistory(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const hardwareId = req.params.hardwareId;
-      const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
+      const limit = Math.min(parseInt(req.query.limit as string) || 120, 300);
+      const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : '';
+      const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : '';
 
       if (!hardwareId) {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
@@ -1842,27 +1850,46 @@ export class DeviceOperationsController {
       }
 
       if (this.client.getConnected()) {
+        const params: any[] = [hardwareId];
+        const whereParts: string[] = ['LOWER(hardware_id) = LOWER($1)'];
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+          params.push(`${fromDate}T00:00:00`);
+          whereParts.push(`created_at >= $${params.length}`);
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+          params.push(`${toDate}T23:59:59.999`);
+          whereParts.push(`created_at <= $${params.length}`);
+        }
+        params.push(limit);
         const query = `
           SELECT id, hardware_id, actor_id, actor_role, actor_name, action_type, payload_sent, ack_status, latency_ms, crypto_signature, created_at
           FROM blackbox_logs
-          WHERE LOWER(hardware_id) = LOWER($1)
+          WHERE ${whereParts.join(' AND ')}
           ORDER BY id DESC
-          LIMIT $2
+          LIMIT $${params.length}
         `;
-        const result = await this.client.query(query, [hardwareId, limit]);
-        const logs = result.rows.map(r => ({
-          id: String(r.id),
-          hardwareId: r.hardware_id,
-          actionType: r.action_type || 'OPEN',
-          commandType: r.action_type || 'OPEN',
-          actorName: r.actor_name || (r.actor_role === 'ADMIN' ? 'Quản trị viên' : 'Chủ nhà'),
-          actorRole: r.actor_role || 'CUSTOMER',
-          timestamp: r.created_at || new Date().toISOString(),
-          createdAt: r.created_at || new Date().toISOString(),
-          ackStatus: r.ack_status || 'ACK_OK',
-          latencyMs: r.latency_ms || 45,
-          cryptoSignature: r.crypto_signature,
-        }));
+        const result = await this.client.query(query, params);
+        const logs = result.rows.map(r => {
+          let parsedPayload: any = r.payload_sent;
+          if (typeof parsedPayload === 'string') {
+            try { parsedPayload = JSON.parse(parsedPayload); } catch (_) {}
+          }
+          return {
+            id: String(r.id),
+            hardwareId: r.hardware_id,
+            actorId: r.actor_id || '',
+            actionType: r.action_type || 'OPEN',
+            commandType: r.action_type || 'OPEN',
+            actorName: r.actor_name || (r.actor_role === 'ADMIN' ? 'Quản trị viên' : 'Chủ nhà'),
+            actorRole: r.actor_role || 'CUSTOMER',
+            payloadSent: parsedPayload || {},
+            timestamp: r.created_at || new Date().toISOString(),
+            createdAt: r.created_at || new Date().toISOString(),
+            ackStatus: r.ack_status || 'ACK_OK',
+            latencyMs: r.latency_ms || 45,
+            cryptoSignature: r.crypto_signature,
+          };
+        });
         res.json({ success: true, logs, total: logs.length });
         return;
       }
