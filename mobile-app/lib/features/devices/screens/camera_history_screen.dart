@@ -17,7 +17,7 @@ class _CameraAuditEvent {
   final DateTime timestamp;
   final String actorId;
   final String actorName;
-  final String actionType; // STREAM_START, STREAM_STOP, PLAYBACK_START, PLAYBACK_STOP, TAKE_SNAPSHOT, OTHER
+  final String actionType;
   final String title;
   final String? detail;
 
@@ -32,12 +32,19 @@ class _CameraAuditEvent {
   });
 }
 
+class _DayInterval {
+  final int startSec; // 0..86400
+  final int endSec;   // 0..86400
+
+  const _DayInterval(this.startSec, this.endSec);
+}
+
 /// Màn hình Lịch Sử Camera chia làm 2 Tab chính:
-/// - Tab 0: Xem theo thời gian (Xoay ngang màn hình — Landscape SD Playback cmd 15 / cmd 16)
+/// - Tab 0: Xem theo thời gian (Xoay ngang toàn màn hình, thanh trượt liên tục 24h, 5 nút điều khiển, bộ đệm phiên tạm tự giải phóng khi đóng)
 /// - Tab 1: Lịch sử xem của từng thành viên (Màn hình dọc — Lọc theo thành viên & khoảng thời gian)
 class CameraHistoryScreen extends StatefulWidget {
   final DeviceItem device;
-  final int initialTabIndex; // 0 = Xem theo thời gian (Landscape), 1 = Lịch sử thành viên (Portrait)
+  final int initialTabIndex;
 
   const CameraHistoryScreen({
     super.key,
@@ -53,22 +60,33 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   final IoTGatewayClient _gateway = IoTGatewayClient();
   final GlobalKey<CameraWebRtcPlayerState> _playbackPlayerKey = GlobalKey<CameraWebRtcPlayerState>();
 
+  static const int _secondsInDay = 24 * 3600;
+  static const int _windowHalfSec = 30 * 60; // ±30 phút mỗi lần tải từ mạch (ẩn hoàn toàn với người dùng)
+  static const int _edgePrefetchSec = 5 * 60; // Chạm vùng 5 phút đầu/cuối cửa sổ sẽ tự gọi tải tiếp
+
   late int _activeTab;
 
-  // ===== TAB 0: XEM THEO THỜI GIAN (LANDSCAPE SD PLAYBACK) =====
+  // ===== TAB 0: XEM THEO THỜI GIAN (24H TIMELINE + SESSION CACHE) =====
   late DateTime _selectedDate;
-  late TimeOfDay _anchorTime;
-  double _timelineOffsetMin = 0.0; // -30 -> +30 quanh anchor
+  late int _cursorSecOfDay; // 0..86399
   bool _isPlaybackLoading = false;
   bool _isPlaybackActive = false;
-  bool _showSidePanel = true;
+  bool _isPaused = false;
+  bool _isScrubbing = false;
+  bool _isPlayingFromCache = false;
   bool _isCapturing = false;
   bool _showShutterFlash = false;
   int _reloadNonce = 0;
   String? _playbackError;
-  int _selectedFileIdx = -1;
-  List<Map<String, dynamic>> _segments = [];
-  StreamSubscription<DeviceItem>? _deviceSub;
+
+  // Cửa sổ hiện tại đã tải từ mạch & danh sách khoảng đã nạp trong phiên (theo từng ngày YYYY-MM-DD)
+  int? _activeWindowStartSec;
+  int? _activeWindowEndSec;
+  final Map<String, List<_DayInterval>> _loadedWindowsByDate = {};
+  List<_DayInterval> _cachedIntervalsToday = [];
+
+  Timer? _playheadTimer;
+  int _lastPrefetchTriggerSec = -99999;
 
   // ===== TAB 1: LỊCH SỬ XEM CỦA TỪNG THÀNH VIÊN (PORTRAIT) =====
   bool _isLogsLoading = false;
@@ -85,20 +103,12 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
 
     final now = DateTime.now();
     _selectedDate = DateTime(now.year, now.month, now.day);
-    _anchorTime = TimeOfDay(hour: now.hour, minute: now.minute);
+    // Mặc định bắt đầu lùi 5 phút so với hiện tại để có dữ liệu xem lại ngay
+    final initialSec = (now.hour * 3600 + now.minute * 60 + now.second - 300).clamp(0, _secondsInDay - 1);
+    _cursorSecOfDay = initialSec;
 
     _applyOrientationForTab(_activeTab);
-
-    _deviceSub = _gateway.onDeviceUpdated.listen((updated) {
-      if (updated.hardwareId.toLowerCase() == widget.device.hardwareId.toLowerCase() && mounted) {
-        final rawFiles = updated.currentProperties['playback_files'];
-        if (rawFiles is List && _segments.isEmpty) {
-          setState(() {
-            _segments = _parseSegments(rawFiles);
-          });
-        }
-      }
-    });
+    _startPlayheadTicker();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!widget.device.canViewHistory) {
@@ -108,7 +118,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       }
       _fetchMemberLogs();
       if (_activeTab == 0) {
-        _requestPlaybackWindow();
+        _requestPlaybackWindowAt(_cursorSecOfDay);
       }
     });
   }
@@ -116,7 +126,11 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _deviceSub?.cancel();
+    _playheadTimer?.cancel();
+    _loadedWindowsByDate.clear();
+    _cachedIntervalsToday.clear();
+    // Giải phóng bộ đệm phiên tạm & đóng phiên xem lại trên mạch
+    unawaited(_playbackPlayerKey.currentState?.clearSessionCache());
     if (_isPlaybackActive) {
       unawaited(
         _gateway.sendCommand(
@@ -125,7 +139,6 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
         ),
       );
     }
-    // Luôn trả lại màn hình dọc khi thoát
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -147,9 +160,99 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
           ),
         );
       }
-    } else if (state == AppLifecycleState.resumed && _activeTab == 0 && _isPlaybackActive) {
-      unawaited(_requestPlaybackWindow(silent: true));
+    } else if (state == AppLifecycleState.resumed && _activeTab == 0 && _isPlaybackActive && !_isPaused) {
+      unawaited(_requestPlaybackWindowAt(_cursorSecOfDay, silent: true));
     }
+  }
+
+  void _startPlayheadTicker() {
+    _playheadTimer?.cancel();
+    _playheadTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _activeTab != 0 || !_isPlaybackActive || _isPaused || _isScrubbing || _isPlaybackLoading) {
+        return;
+      }
+      final maxSec = _maxAllowedSecForSelectedDate();
+      if (_cursorSecOfDay >= maxSec) return;
+
+      final nextSec = (_cursorSecOfDay + 1).clamp(0, maxSec);
+      setState(() {
+        _cursorSecOfDay = nextSec;
+      });
+
+      // Nếu đang phát gần chạm mép 5 phút cuối của cửa sổ hiện tại -> tự động gọi tải nối tiếp xuống mạch
+      if (_activeWindowEndSec != null &&
+          nextSec >= (_activeWindowEndSec! - _edgePrefetchSec) &&
+          nextSec < maxSec - 30 &&
+          (nextSec - _lastPrefetchTriggerSec).abs() > 180) {
+        _lastPrefetchTriggerSec = nextSec;
+        unawaited(_requestPlaybackWindowAt(nextSec, silent: true));
+      }
+    });
+  }
+
+  int _maxAllowedSecForSelectedDate() {
+    final now = DateTime.now();
+    final isToday = _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
+    if (isToday) {
+      return (now.hour * 3600 + now.minute * 60 + now.second).clamp(0, _secondsInDay - 1);
+    }
+    return _secondsInDay - 1;
+  }
+
+  int _epochSecFor(DateTime day, int secOfDay) {
+    final dt = DateTime(day.year, day.month, day.day).add(Duration(seconds: secOfDay));
+    return dt.millisecondsSinceEpoch ~/ 1000;
+  }
+
+  void _refreshCachedIntervalsForSelectedDay() {
+    final rawRanges = _playbackPlayerKey.currentState?.cachedRangesSec ?? const [];
+    final dayStartEpoch = _epochSecFor(_selectedDate, 0);
+    final dayEndEpoch = dayStartEpoch + _secondsInDay;
+    final list = <_DayInterval>[];
+    for (final r in rawRanges) {
+      if (r.length < 2) continue;
+      final s = r[0];
+      final e = r[1];
+      if (e <= dayStartEpoch || s >= dayEndEpoch) continue;
+      list.add(
+        _DayInterval(
+          (s - dayStartEpoch).clamp(0, _secondsInDay),
+          (e - dayStartEpoch).clamp(0, _secondsInDay),
+        ),
+      );
+    }
+    if (mounted) {
+      setState(() {
+        _cachedIntervalsToday = _mergeIntervals(list);
+      });
+    }
+  }
+
+  List<_DayInterval> _mergeIntervals(List<_DayInterval> input) {
+    if (input.isEmpty) return const [];
+    final sorted = List<_DayInterval>.from(input)..sort((a, b) => a.startSec.compareTo(b.startSec));
+    final merged = <_DayInterval>[sorted.first];
+    for (int i = 1; i < sorted.length; i++) {
+      final cur = sorted[i];
+      final last = merged.last;
+      if (cur.startSec <= last.endSec + 15) {
+        merged[merged.length - 1] = _DayInterval(
+          last.startSec,
+          cur.endSec > last.endSec ? cur.endSec : last.endSec,
+        );
+      } else {
+        merged.add(cur);
+      }
+    }
+    return merged;
+  }
+
+  void _recordLoadedWindow(String dateKey, int startSec, int endSec) {
+    final existing = List<_DayInterval>.from(_loadedWindowsByDate[dateKey] ?? const []);
+    existing.add(_DayInterval(startSec.clamp(0, _secondsInDay), endSec.clamp(0, _secondsInDay)));
+    _loadedWindowsByDate[dateKey] = _mergeIntervals(existing);
   }
 
   void _applyOrientationForTab(int tabIndex) {
@@ -170,19 +273,28 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
 
   void _switchTab(int nextTab) {
     if (nextTab == _activeTab) return;
-    if (_activeTab == 0 && _isPlaybackActive) {
-      unawaited(
-        _gateway.sendCommand(
-          hardwareId: widget.device.hardwareId,
-          action: "PLAYBACK_STOP",
-        ),
-      );
-      _isPlaybackActive = false;
+    if (_activeTab == 0) {
+      // Giải phóng bộ đệm phiên tạm & dừng luồng xem lại khi chuyển khỏi Tab Xem theo thời gian
+      unawaited(_playbackPlayerKey.currentState?.clearSessionCache());
+      _loadedWindowsByDate.clear();
+      _cachedIntervalsToday.clear();
+      _activeWindowStartSec = null;
+      _activeWindowEndSec = null;
+      _isPlayingFromCache = false;
+      if (_isPlaybackActive) {
+        unawaited(
+          _gateway.sendCommand(
+            hardwareId: widget.device.hardwareId,
+            action: "PLAYBACK_STOP",
+          ),
+        );
+        _isPlaybackActive = false;
+      }
     }
     setState(() => _activeTab = nextTab);
     _applyOrientationForTab(nextTab);
     if (nextTab == 0) {
-      _requestPlaybackWindow();
+      _requestPlaybackWindowAt(_cursorSecOfDay);
     } else {
       _fetchMemberLogs();
     }
@@ -194,79 +306,50 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   String _formatDateVn(DateTime d) =>
       "${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}";
 
-  String _formatTime(TimeOfDay t) =>
-      "${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}";
-
-  String _formatOffsetClock(int offsetMinutes) {
-    final base = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _anchorTime.hour,
-      _anchorTime.minute,
-    ).add(Duration(minutes: offsetMinutes));
-    return "${base.hour.toString().padLeft(2, '0')}:${base.minute.toString().padLeft(2, '0')}";
+  String _formatClockHms(int secOfDay) {
+    final clamped = secOfDay.clamp(0, _secondsInDay - 1);
+    final h = (clamped ~/ 3600).toString().padLeft(2, '0');
+    final m = ((clamped % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (clamped % 60).toString().padLeft(2, '0');
+    return "$h:$m:$s";
   }
 
-  List<Map<String, dynamic>> _parseSegments(List rawList) {
-    final out = <Map<String, dynamic>>[];
-    for (int i = 0; i < rawList.length; i++) {
-      final item = rawList[i];
-      if (item is String) {
-        final clean = item.trim();
-        final digits = clean.split('/').last.replaceAll(RegExp(r'[^0-9]'), '');
-        String label = clean;
-        String anchor = _formatTime(_anchorTime);
-        if (digits.length >= 4) {
-          final hh = digits.substring(0, 2);
-          final mm = digits.substring(2, 4);
-          anchor = "$hh:$mm";
-          final startMin = (int.tryParse(hh) ?? 0) * 60 + (int.tryParse(mm) ?? 0);
-          final endMin = (startMin + 5) % (24 * 60);
-          final eH = (endMin ~/ 60).toString().padLeft(2, '0');
-          final eM = (endMin % 60).toString().padLeft(2, '0');
-          label = "$hh:$mm – $eH:$eM";
-        }
-        out.add({'raw': clean, 'label': label, 'anchor': anchor});
-      } else if (item is Map) {
-        final rawFile = (item['file'] ?? item['name'] ?? '').toString();
-        final start = (item['start'] ?? '').toString();
-        final end = (item['end'] ?? '').toString();
-        String anchor = _formatTime(_anchorTime);
-        if (start.length >= 5 && start.contains(':')) {
-          anchor = start.substring(0, 5);
-        }
-        final label = (start.isNotEmpty && end.isNotEmpty)
-            ? "$start – $end"
-            : (rawFile.isNotEmpty ? rawFile : "Đoạn ${i + 1}");
-        out.add({'raw': rawFile, 'label': label, 'anchor': anchor});
-      }
-    }
-    return out;
+  String _formatClockHm(int secOfDay) {
+    final clamped = secOfDay.clamp(0, _secondsInDay - 1);
+    final h = (clamped ~/ 3600).toString().padLeft(2, '0');
+    final m = ((clamped % 3600) ~/ 60).toString().padLeft(2, '0');
+    return "$h:$m";
   }
 
-  Future<void> _requestPlaybackWindow({bool silent = false}) async {
+  /// Tải cửa sổ mới từ mạch quanh mốc targetSecOfDay (cmd 15)
+  Future<void> _requestPlaybackWindowAt(int targetSecOfDay, {bool silent = false}) async {
     if (_isPlaybackLoading) return;
     if (!widget.device.canViewCameraStream) {
       setState(() => _playbackError = widget.device.scheduleBlockedReason);
       return;
     }
 
+    final maxSec = _maxAllowedSecForSelectedDate();
+    final safeSec = targetSecOfDay.clamp(0, maxSec);
+    final dateStr = _formatDateApi(_selectedDate);
+    final anchorHm = _formatClockHm(safeSec);
+    final originEpoch = _epochSecFor(_selectedDate, safeSec);
+
     setState(() {
+      _cursorSecOfDay = safeSec;
       _isPlaybackLoading = true;
+      _isPlayingFromCache = false;
       _playbackError = null;
-      _timelineOffsetMin = 0.0;
     });
 
-    final dateStr = _formatDateApi(_selectedDate);
-    final anchorStr = _formatTime(_anchorTime);
+    await _playbackPlayerKey.currentState?.exitCachedReplayToLive();
 
     final res = await _gateway.sendCommand(
       hardwareId: widget.device.hardwareId,
       action: "PLAYBACK_START",
       parameters: {
         'date': dateStr,
-        'anchor': anchorStr,
+        'anchor': anchorHm,
         'window_min': 30,
       },
     );
@@ -277,64 +360,105 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
         _isPlaybackLoading = false;
         _playbackError = res.message.isNotEmpty
             ? res.message
-            : "Camera chưa phản hồi lệnh xem lại thẻ SD (cmd 15).";
+            : "Camera chưa phản hồi yêu cầu xem lại lịch sử.";
       });
       if (!silent) AppToast.showError(_playbackError!);
       return;
     }
 
-    final rawFiles = res.playbackData?['files'] ?? widget.device.currentProperties['playback_files'];
-    final parsed = rawFiles is List ? _parseSegments(rawFiles) : <Map<String, dynamic>>[];
+    final winStart = (safeSec - _windowHalfSec).clamp(0, _secondsInDay);
+    final winEnd = (safeSec + _windowHalfSec).clamp(0, maxSec);
+    _recordLoadedWindow(dateStr, winStart, winEnd);
 
     setState(() {
       _isPlaybackLoading = false;
       _isPlaybackActive = true;
+      _isPaused = false;
+      _activeWindowStartSec = winStart;
+      _activeWindowEndSec = winEnd;
       _reloadNonce++;
-      _segments = parsed;
-      _selectedFileIdx = parsed.indexWhere((s) => s['anchor'] == anchorStr);
-      if (_selectedFileIdx < 0 && parsed.isNotEmpty) {
-        _selectedFileIdx = 0;
-      }
     });
+
+    unawaited(_playbackPlayerKey.currentState?.syncPlaybackOrigin(originEpoch));
   }
 
-  Future<void> _shiftAnchorMinutes(int deltaMinutes) async {
-    final baseDt = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _anchorTime.hour,
-      _anchorTime.minute,
-    ).add(Duration(minutes: deltaMinutes));
+  /// Tua tới một mốc thời gian bất kỳ trong ngày:
+  /// 1. Ưu tiên kiểm tra bộ đệm phiên tạm -> HIT phát ngay tức thì, không phải chờ load lại từ mạch!
+  /// 2. Nếu chưa đệm, hoặc người dùng đi tới ngoài cửa sổ hiện tại / chạm vùng biên 5 phút đầu-cuối -> gọi mạch tải dữ liệu mới.
+  Future<void> _seekToSecOfDay(int targetSec) async {
+    final maxSec = _maxAllowedSecForSelectedDate();
+    final clamped = targetSec.clamp(0, maxSec);
+    final targetEpoch = _epochSecFor(_selectedDate, clamped);
 
     setState(() {
-      _selectedDate = DateTime(baseDt.year, baseDt.month, baseDt.day);
-      _anchorTime = TimeOfDay(hour: baseDt.hour, minute: baseDt.minute);
+      _cursorSecOfDay = clamped;
     });
-    await _requestPlaybackWindow();
+
+    // 1. Thử phát ngay từ bộ nhớ đệm phiên (0 độ trễ, không cần gọi mạch)
+    final cacheHit = await _playbackPlayerKey.currentState?.trySeekCachedTimestamp(targetEpoch) ?? false;
+    if (!mounted) return;
+    if (cacheHit) {
+      setState(() {
+        _isPlayingFromCache = true;
+        _isPlaybackLoading = false;
+        _playbackError = null;
+      });
+      return;
+    }
+
+    // 2. Chưa có trong đệm -> kiểm tra biên cửa sổ 5 phút hoặc vượt ngoài cửa sổ -> gọi mạch tải
+    final outsideCurrentWindow = _activeWindowStartSec == null ||
+        _activeWindowEndSec == null ||
+        clamped < _activeWindowStartSec! ||
+        clamped > _activeWindowEndSec!;
+    final nearWindowBoundary = _activeWindowStartSec != null &&
+        _activeWindowEndSec != null &&
+        (clamped <= _activeWindowStartSec! + _edgePrefetchSec ||
+            clamped >= _activeWindowEndSec! - _edgePrefetchSec);
+
+    if (outsideCurrentWindow || nearWindowBoundary || !_isPlaybackActive || _isPlayingFromCache) {
+      await _requestPlaybackWindowAt(clamped);
+    } else {
+      // Mốc nằm trong cửa sổ nhưng chưa được đệm cục bộ -> yêu cầu mạch nhảy tới đúng mốc đó
+      await _requestPlaybackWindowAt(clamped);
+    }
+  }
+
+  Future<void> _seekBySeconds(int deltaSec) async {
+    await _seekToSecOfDay(_cursorSecOfDay + deltaSec);
+  }
+
+  Future<void> _togglePausePlay() async {
+    if (!_isPlaybackActive) {
+      await _requestPlaybackWindowAt(_cursorSecOfDay);
+      return;
+    }
+    final nextPaused = !_isPaused;
+    setState(() => _isPaused = nextPaused);
+    await _playbackPlayerKey.currentState?.setPlaybackPaused(nextPaused);
   }
 
   Future<void> _pickPlaybackDate() async {
+    final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate,
       firstDate: DateTime(2025),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
+      lastDate: DateTime(now.year, now.month, now.day),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedDate = DateTime(picked.year, picked.month, picked.day));
-      await _requestPlaybackWindow();
-    }
-  }
-
-  Future<void> _pickPlaybackTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _anchorTime,
-    );
-    if (picked != null && mounted) {
-      setState(() => _anchorTime = picked);
-      await _requestPlaybackWindow();
+      final isPickedToday = picked.year == now.year && picked.month == now.month && picked.day == now.day;
+      final nextSec = isPickedToday
+          ? _cursorSecOfDay.clamp(0, now.hour * 3600 + now.minute * 60 + now.second)
+          : _cursorSecOfDay;
+      setState(() {
+        _selectedDate = DateTime(picked.year, picked.month, picked.day);
+        _cursorSecOfDay = nextSec;
+        _activeWindowStartSec = null;
+        _activeWindowEndSec = null;
+      });
+      _refreshCachedIntervalsForSelectedDay();
+      await _seekToSecOfDay(nextSec);
     }
   }
 
@@ -345,7 +469,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       final bytes = await _playbackPlayerKey.currentState?.captureFrameJpeg();
       if (!mounted) return;
       if (bytes == null || bytes.isEmpty) {
-        AppToast.showWarning("Video xem lại chưa lên khung hình, vui lòng chờ rồi chụp lại.");
+        AppToast.showWarning("Video chưa lên khung hình, vui lòng chờ rồi chụp lại.");
         return;
       }
       setState(() => _showShutterFlash = true);
@@ -428,7 +552,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
 
             if (rawAct.contains('PLAYBACK_START') || rawAct.contains('SD_PLAYBACK') || rawAct == 'CMD_15' || rawAct == '15') {
               normType = 'PLAYBACK_START';
-              title = 'Xem lại video thẻ SD';
+              title = 'Xem lại video lịch sử';
               final pDate = payloadParams['date']?.toString();
               final pAnchor = payloadParams['anchor']?.toString();
               if (pDate != null && pDate.isNotEmpty) {
@@ -436,7 +560,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
               }
             } else if (rawAct.contains('PLAYBACK_STOP') || rawAct == 'CMD_16' || rawAct == '16') {
               normType = 'PLAYBACK_STOP';
-              title = 'Đóng phiên xem lại thẻ SD';
+              title = 'Đóng phiên xem lại';
             } else if (rawAct.contains('SNAPSHOT') || rawAct.contains('CAPTURE')) {
               normType = 'TAKE_SNAPSHOT';
               title = 'Chụp ảnh màn hình';
@@ -457,12 +581,15 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                 detail = 'Đèn Flash: Tắt';
               }
             } else {
-              // Bỏ qua các bản ghi không liên quan (nếu có) hoặc hiển thị gọn
               title = 'Tương tác Camera ($rawAct)';
             }
 
-            final rawTime = (item['timestamp'] ?? item['createdAt'] ?? DateTime.now().toIso8601String()).toString();
-            final dt = (DateTime.tryParse(rawTime) ?? DateTime.now()).toLocal();
+            final rawTime = (item['timestamp'] ?? item['createdAt'] ?? DateTime.now().toIso8601String()).toString().trim();
+            // Hỗ trợ cả '2026-12-02 08:43:58+00' lẫn ISO '2026-12-02T08:43:58Z'
+            final normalizedTime = rawTime.contains(' ') && !rawTime.contains('T')
+                ? rawTime.replaceFirst(' ', 'T')
+                : rawTime;
+            final dt = (DateTime.tryParse(normalizedTime) ?? DateTime.now()).toLocal();
             final actorName = (item['actorName'] ?? AuthService().currentUser?.fullName ?? 'Thành viên').toString().trim();
 
             parsed.add(
@@ -481,7 +608,6 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
           if (mounted) {
             setState(() {
               _allLogs = parsed;
-              // Nếu thành viên đang chọn không còn trong danh sách -> reset về Tất cả
               if (_selectedMember != '__ALL__' && !parsed.any((e) => e.actorName == _selectedMember)) {
                 _selectedMember = '__ALL__';
               }
@@ -552,35 +678,32 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   }
 
   // ===========================================================================
-  // TAB 0: XEM THEO THỜI GIAN — XOAY NGANG (LANDSCAPE CCTV / NVR STYLE)
+  // TAB 0: XEM THEO THỜI GIAN — TOÀN CHIỀU NGANG + THANH TRƯỢT 24H + 5 NÚT
   // ===========================================================================
   Widget _buildLandscapePlaybackScaffold() {
     final dateLabel = _formatDateVn(_selectedDate);
-    final anchorLabel = _formatTime(_anchorTime);
-    final now = DateTime.now();
-    final isToday = _selectedDate.year == now.year && _selectedDate.month == now.month && _selectedDate.day == now.day;
-    final yesterday = now.subtract(const Duration(days: 1));
-    final isYesterday = _selectedDate.year == yesterday.year &&
-        _selectedDate.month == yesterday.month &&
-        _selectedDate.day == yesterday.day;
+    final clockLabel = _formatClockHms(_cursorSecOfDay);
+    final dateKey = _formatDateApi(_selectedDate);
+    final loadedWindows = _loadedWindowsByDate[dateKey] ?? const <_DayInterval>[];
+    final maxAllowedSec = _maxAllowedSecForSelectedDate();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF070B12),
+      backgroundColor: const Color(0xFF060A11),
       body: SafeArea(
         child: Column(
           children: [
-            // 1. TOP BAR GỌN GÀNG CHO CHẾ ĐỘ NGANG
+            // 1. THANH TRÊN CÙNG GỌN GÀNG (Tên cam + 2 Tab + Chọn ngày + Chụp ảnh + Làm mới)
             Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: const BoxDecoration(
-                color: Color(0xFF0E1525),
-                border: Border(bottom: BorderSide(color: Color(0xFF1F2B42), width: 1)),
+                color: Color(0xFF0D1424),
+                border: Border(bottom: BorderSide(color: Color(0xFF1D2940), width: 1)),
               ),
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
+                    icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 17),
                     tooltip: 'Quay lại',
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -590,18 +713,18 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                       widget.device.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.bold),
+                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
 
-                  // 2-Tab Switcher gọn giữa thanh ngang
+                  // 2-Tab Switcher
                   Container(
-                    padding: const EdgeInsets.all(3),
+                    padding: const EdgeInsets.all(2.5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF162033),
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: const Color(0xFF283855)),
+                      color: const Color(0xFF152035),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF263654)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -612,7 +735,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                           selected: true,
                           onTap: () => _switchTab(0),
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 3),
                         _buildTopTabPill(
                           label: 'Lịch sử thành viên',
                           icon: Icons.people_outline_rounded,
@@ -625,429 +748,380 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
 
                   const Spacer(),
 
-                  IconButton(
-                    tooltip: _showSidePanel ? 'Ẩn bảng điều khiển (xem rộng)' : 'Hiện bảng chọn giờ',
-                    icon: Icon(
-                      _showSidePanel ? Icons.fullscreen_rounded : Icons.tune_rounded,
-                      color: AppTheme.cyanAccent,
-                      size: 20,
+                  // Nút chọn ngày gọn trên thanh trên cùng
+                  InkWell(
+                    onTap: _isPlaybackLoading ? null : _pickPlaybackDate,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF152035),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF2B3D5E)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.calendar_today_rounded, color: AppTheme.cyanAccent, size: 13),
+                          const SizedBox(width: 5),
+                          Text(
+                            dateLabel,
+                            style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
                     ),
-                    onPressed: () => setState(() => _showSidePanel = !_showSidePanel),
                   ),
+                  const SizedBox(width: 6),
+
+                  // Nút Chụp ảnh nhanh
+                  InkWell(
+                    onTap: _isCapturing ? null : _capturePlaybackScreenshot,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF152035),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF2B3D5E)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _isCapturing
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 14),
+                          const SizedBox(width: 5),
+                          const Text(
+                            'Chụp ảnh',
+                            style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                   IconButton(
                     tooltip: 'Tải lại mốc giờ hiện tại',
-                    icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 19),
-                    onPressed: _isPlaybackLoading ? null : () => _requestPlaybackWindow(),
+                    icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 18),
+                    onPressed: _isPlaybackLoading ? null : () => _requestPlaybackWindowAt(_cursorSecOfDay),
                   ),
                 ],
               ),
             ),
 
-            // 2. KHU VỰC CHÍNH: VIDEO BÊN TRÁI + BẢNG ĐIỀU KHIỂN THỜI GIAN BÊN PHẢI
+            // 2. KHUNG VIDEO FULL 100% CHIỀU NGANG (KHÔNG CÒN KHỐI BÊN PHẢI)
             Expanded(
-              child: Row(
-                children: [
-                  // KHUNG VIDEO PLAYBACK
-                  Expanded(
-                    child: Container(
-                      color: Colors.black,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (_isPlaybackActive)
-                            CameraWebRtcPlayer(
-                              key: _playbackPlayerKey,
-                              hardwareId: widget.device.hardwareId,
-                              isActive: _isPlaybackActive,
-                              isPlayback: true,
-                              reloadNonce: _reloadNonce,
-                            )
-                          else
-                            Center(
-                              child: _isPlaybackLoading
-                                  ? const Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        CircularProgressIndicator(color: AppTheme.brandBlue),
-                                        SizedBox(height: 10),
-                                        Text(
-                                          'Đang tải video từ thẻ nhớ SD...',
-                                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                                        ),
-                                      ],
-                                    )
-                                  : Padding(
-                                      padding: const EdgeInsets.all(24),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.sd_card_outlined, color: Colors.white38, size: 36),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            _playbackError ?? 'Chọn ngày và mốc giờ ở bảng bên phải để xem lại video từ thẻ SD',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                            ),
-
-                          if (_showShutterFlash)
-                            IgnorePointer(
-                              child: Container(color: Colors.white.withValues(alpha: 0.7)),
-                            ),
-
-                          // Badge ngày giờ đang phát ở góc trên trái
-                          Positioned(
-                            top: 10,
-                            left: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(7),
-                                border: Border.all(color: AppTheme.brandBlue.withValues(alpha: 0.7)),
-                              ),
-                              child: Row(
+              child: Container(
+                width: double.infinity,
+                color: Colors.black,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (_isPlaybackActive)
+                      CameraWebRtcPlayer(
+                        key: _playbackPlayerKey,
+                        hardwareId: widget.device.hardwareId,
+                        isActive: _isPlaybackActive,
+                        isPlayback: true,
+                        reloadNonce: _reloadNonce,
+                        playbackOriginEpochSec: _epochSecFor(_selectedDate, _cursorSecOfDay),
+                        onVideoPlaying: () {
+                          unawaited(
+                            _playbackPlayerKey.currentState
+                                ?.syncPlaybackOrigin(_epochSecFor(_selectedDate, _cursorSecOfDay)),
+                          );
+                        },
+                        onSessionCacheUpdated: _refreshCachedIntervalsForSelectedDay,
+                      )
+                    else
+                      Center(
+                        child: _isPlaybackLoading
+                            ? const Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(Icons.history_toggle_off_rounded, color: AppTheme.cyanAccent, size: 13),
-                                  const SizedBox(width: 5),
+                                  CircularProgressIndicator(color: AppTheme.brandBlue),
+                                  SizedBox(height: 10),
                                   Text(
-                                    'SD PLAYBACK • $dateLabel  $anchorLabel',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.bold,
-                                      fontFamily: 'monospace',
-                                    ),
+                                    'Đang tải video lịch sử...',
+                                    style: TextStyle(color: Colors.white70, fontSize: 12),
                                   ),
                                 ],
-                              ),
-                            ),
-                          ),
-
-                          // Nút Chụp màn hình trực tiếp khi xem lại SD
-                          if (_isPlaybackActive)
-                            Positioned(
-                              top: 10,
-                              right: 10,
-                              child: InkWell(
-                                onTap: _isCapturing ? null : _capturePlaybackScreenshot,
-                                borderRadius: BorderRadius.circular(20),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.72),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: Colors.white24),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _isCapturing
-                                          ? const SizedBox(
-                                              width: 14,
-                                              height: 14,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 15),
-                                      const SizedBox(width: 5),
-                                      const Text(
-                                        'Chụp ảnh',
-                                        style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                                      ),
-                                    ],
-                                  ),
+                              )
+                            : Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.videocam_off_outlined, color: Colors.white38, size: 36),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      _playbackError ?? 'Vuốt thanh thời gian bên dưới để chọn thời điểm xem lại',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
+                      ),
 
-                          if (_isPlaybackLoading && _isPlaybackActive)
-                            const Positioned(
-                              bottom: 12,
-                              right: 12,
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
+                    if (_showShutterFlash)
+                      IgnorePointer(
+                        child: Container(color: Colors.white.withValues(alpha: 0.7)),
+                      ),
+
+                    // Nhãn thời gian gọn ở góc trên trái
+                    Positioned(
+                      top: 10,
+                      left: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.68),
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isPaused
+                                  ? Icons.pause_circle_filled_rounded
+                                  : (_isPlayingFromCache ? Icons.bolt_rounded : Icons.fiber_manual_record_rounded),
+                              color: _isPaused
+                                  ? AppTheme.amberWarning
+                                  : (_isPlayingFromCache ? AppTheme.cyanAccent : AppTheme.emeraldSuccess),
+                              size: 12,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '$dateLabel  •  $clockLabel',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                            if (_isPlayingFromCache) ...[
+                              const SizedBox(width: 6),
+                              const Text(
+                                'ĐÃ ĐỆM',
+                                style: TextStyle(color: AppTheme.cyanAccent, fontSize: 9.5, fontWeight: FontWeight.w800),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    if (_isPlaybackLoading && _isPlaybackActive)
+                      Positioned(
+                        top: 10,
+                        right: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 13,
+                                height: 13,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // BẢNG ĐIỀU KHIỂN THỜI GIAN & DANH SÁCH ĐOẠN GHI BÊN PHẢI
-                  if (_showSidePanel)
-                    Container(
-                      width: 248,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF0E1525),
-                        border: Border(left: BorderSide(color: Color(0xFF1F2B42), width: 1)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // Chọn ngày + Hôm nay / Hôm qua
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: InkWell(
-                                        onTap: _isPlaybackLoading ? null : _pickPlaybackDate,
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF162033),
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(color: const Color(0xFF283855)),
-                                          ),
-                                          child: Row(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(Icons.calendar_today_rounded, size: 13, color: AppTheme.cyanAccent),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                dateLabel,
-                                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    InkWell(
-                                      onTap: _isPlaybackLoading ? null : _pickPlaybackTime,
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.brandBlue.withValues(alpha: 0.22),
-                                          borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: AppTheme.brandBlue),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            const Icon(Icons.access_time_rounded, size: 13, color: Colors.white),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              anchorLabel,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w800,
-                                                fontFamily: 'monospace',
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _buildQuickMiniBtn(
-                                        label: 'Hôm nay',
-                                        active: isToday,
-                                        onTap: () {
-                                          final n = DateTime.now();
-                                          setState(() => _selectedDate = DateTime(n.year, n.month, n.day));
-                                          _requestPlaybackWindow();
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: _buildQuickMiniBtn(
-                                        label: 'Hôm qua',
-                                        active: isYesterday,
-                                        onTap: () {
-                                          final y = DateTime.now().subtract(const Duration(days: 1));
-                                          setState(() => _selectedDate = DateTime(y.year, y.month, y.day));
-                                          _requestPlaybackWindow();
-                                        },
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                // Bước nhảy nhanh -30p / -5p / +5p / +30p
-                                Row(
-                                  children: [
-                                    Expanded(child: _buildQuickMiniBtn(label: '-30p', onTap: () => _shiftAnchorMinutes(-30))),
-                                    const SizedBox(width: 4),
-                                    Expanded(child: _buildQuickMiniBtn(label: '-5p', onTap: () => _shiftAnchorMinutes(-5))),
-                                    const SizedBox(width: 4),
-                                    Expanded(child: _buildQuickMiniBtn(label: '+5p', onTap: () => _shiftAnchorMinutes(5))),
-                                    const SizedBox(width: 4),
-                                    Expanded(child: _buildQuickMiniBtn(label: '+30p', onTap: () => _shiftAnchorMinutes(30))),
-                                  ],
-                                ),
-                              ],
-                            ),
+                              SizedBox(width: 6),
+                              Text(
+                                'Đang tải dữ liệu...',
+                                style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                              ),
+                            ],
                           ),
-                          const Divider(height: 1, color: Color(0xFF1F2B42)),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text(
-                                  'ĐOẠN VIDEO (±30 PHÚT)',
-                                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4),
-                                ),
-                                Text(
-                                  '${_segments.length} đoạn',
-                                  style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: _segments.isEmpty
-                                ? Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Text(
-                                        _isPlaybackLoading
-                                            ? 'Đang lấy danh sách đoạn...'
-                                            : 'Chưa có danh sách đoạn 5 phút từ thẻ SD cho khung giờ này.',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, height: 1.35),
-                                      ),
-                                    ),
-                                  )
-                                : ListView.separated(
-                                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-                                    itemCount: _segments.length,
-                                    separatorBuilder: (_, __) => const SizedBox(height: 5),
-                                    itemBuilder: (ctx, i) {
-                                      final seg = _segments[i];
-                                      final isSel = i == _selectedFileIdx;
-                                      return InkWell(
-                                        onTap: () {
-                                          final anchor = (seg['anchor'] ?? '').toString();
-                                          final parts = anchor.split(':');
-                                          if (parts.length == 2) {
-                                            final hh = int.tryParse(parts[0]) ?? _anchorTime.hour;
-                                            final mm = int.tryParse(parts[1]) ?? _anchorTime.minute;
-                                            setState(() {
-                                              _selectedFileIdx = i;
-                                              _anchorTime = TimeOfDay(hour: hh, minute: mm);
-                                            });
-                                            _requestPlaybackWindow();
-                                          }
-                                        },
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                          decoration: BoxDecoration(
-                                            color: isSel ? AppTheme.brandBlue : const Color(0xFF162033),
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color: isSel ? AppTheme.brandBlue : const Color(0xFF283855),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Icon(
-                                                isSel ? Icons.play_arrow_rounded : Icons.movie_outlined,
-                                                size: 14,
-                                                color: isSel ? Colors.white : AppTheme.cyanAccent,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Text(
-                                                  (seg['label'] ?? '').toString(),
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: isSel ? Colors.white : Colors.white70,
-                                                    fontSize: 11.5,
-                                                    fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                                                    fontFamily: 'monospace',
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
 
-            // 3. THANH TIMELINE TRƯỢT NGANG CỬA SỔ 60 PHÚT Ở CẠNH DƯỚI
+            // 3. KHỐI ĐIỀU KHIỂN DƯỚI CÙNG: 5 NÚT THAO TÁC + THANH TRƯỢT LIÊN TỤC 24 GIỜ
             Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: const BoxDecoration(
-                color: Color(0xFF0E1525),
-                border: Border(top: BorderSide(color: Color(0xFF1F2B42), width: 1)),
+                color: Color(0xFF0D1424),
+                border: Border(top: BorderSide(color: Color(0xFF1D2940), width: 1)),
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _formatOffsetClock(-30),
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5, fontFamily: 'monospace'),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        activeTrackColor: AppTheme.brandBlue,
-                        inactiveTrackColor: const Color(0xFF23324D),
-                        thumbColor: AppTheme.cyanAccent,
-                        overlayColor: AppTheme.cyanAccent.withValues(alpha: 0.2),
-                        trackHeight: 4,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                      ),
-                      child: Slider(
-                        value: _timelineOffsetMin.clamp(-30.0, 30.0),
-                        min: -30,
-                        max: 30,
-                        divisions: 12, // Bước 5 phút
-                        label: _formatOffsetClock(_timelineOffsetMin.round()),
-                        onChanged: _isPlaybackLoading
-                            ? null
-                            : (val) => setState(() => _timelineOffsetMin = val),
-                        onChangeEnd: _isPlaybackLoading
-                            ? null
-                            : (val) {
-                                final delta = val.round();
-                                if (delta != 0) {
-                                  _shiftAnchorMinutes(delta);
-                                }
-                              },
+                  // HÀNG 1: 5 NÚT THAO TÁC (-1' | -10s | DỪNG/PHÁT | +10s | +1')
+                  SizedBox(
+                    height: 44,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          // Đồng hồ thời gian đang trỏ
+                          SizedBox(
+                            width: 82,
+                            child: Text(
+                              clockLabel,
+                              style: const TextStyle(
+                                color: AppTheme.cyanAccent,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ),
+
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _buildTransportBtn(
+                                  icon: Icons.fast_rewind_rounded,
+                                  label: "-1'",
+                                  tooltip: "Lùi 1 phút",
+                                  onTap: () => _seekBySeconds(-60),
+                                ),
+                                const SizedBox(width: 8),
+                                _buildTransportBtn(
+                                  icon: Icons.replay_10_rounded,
+                                  label: "-10s",
+                                  tooltip: "Lùi 10 giây",
+                                  onTap: () => _seekBySeconds(-10),
+                                ),
+                                const SizedBox(width: 12),
+                                // Nút Dừng / Tiếp tục nổi bật chính giữa
+                                InkWell(
+                                  onTap: _togglePausePlay,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.brandBlue,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppTheme.brandBlue.withValues(alpha: 0.45),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                    child: Icon(
+                                      _isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                                      color: Colors.white,
+                                      size: 22,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                _buildTransportBtn(
+                                  icon: Icons.forward_10_rounded,
+                                  label: "+10s",
+                                  tooltip: "Tiến 10 giây",
+                                  onTap: () => _seekBySeconds(10),
+                                ),
+                                const SizedBox(width: 8),
+                                _buildTransportBtn(
+                                  icon: Icons.fast_forward_rounded,
+                                  label: "+1'",
+                                  tooltip: "Tiến 1 phút",
+                                  onTap: () => _seekBySeconds(60),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          SizedBox(
+                            width: 82,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                _isScrubbing
+                                    ? 'Thả để xem'
+                                    : (_isPaused ? 'Tạm dừng' : 'Vuốt 24h'),
+                                style: TextStyle(
+                                  color: _isScrubbing ? AppTheme.cyanAccent : const Color(0xFF94A3B8),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _formatOffsetClock(30),
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5, fontFamily: 'monospace'),
+
+                  // HÀNG 2: THANH TRƯỢT DÀI 24 GIỜ (00:00 -> 24:00, VUỐT NGANG MƯỢT)
+                  _Timeline24hScrubber(
+                    currentSecOfDay: _cursorSecOfDay,
+                    maxAllowedSec: maxAllowedSec,
+                    loadedWindows: loadedWindows,
+                    cachedIntervals: _cachedIntervalsToday,
+                    onScrubStart: () {
+                      setState(() => _isScrubbing = true);
+                    },
+                    onScrubUpdate: (nextSec) {
+                      setState(() => _cursorSecOfDay = nextSec);
+                    },
+                    onScrubEnd: (finalSec) {
+                      setState(() => _isScrubbing = false);
+                      _seekToSecOfDay(finalSec);
+                    },
                   ),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTransportBtn({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFF152035),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFF283A5C)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white, size: 16),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1061,57 +1135,27 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
         decoration: BoxDecoration(
           color: selected ? AppTheme.brandBlue : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13.5, color: selected ? Colors.white : Colors.white60),
-            const SizedBox(width: 5),
+            Icon(icon, size: 13, color: selected ? Colors.white : Colors.white60),
+            const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
                 color: selected ? Colors.white : Colors.white70,
-                fontSize: 11.5,
+                fontSize: 11,
                 fontWeight: selected ? FontWeight.bold : FontWeight.w500,
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickMiniBtn({
-    required String label,
-    bool active = false,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: _isPlaybackLoading ? null : onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active ? AppTheme.brandBlue.withValues(alpha: 0.28) : const Color(0xFF162033),
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: active ? AppTheme.brandBlue : const Color(0xFF283855),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.white : Colors.white70,
-            fontSize: 10.5,
-            fontWeight: FontWeight.bold,
-          ),
         ),
       ),
     );
@@ -1128,7 +1172,6 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
     final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
     final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
 
-    // Tính danh sách thành viên + số lượt của từng thành viên (theo bộ lọc thời gian hiện tại)
     final Map<String, int> memberCounts = {};
     final logsInTimeRange = _allLogs.where((ev) {
       final now = DateTime.now();
@@ -1347,7 +1390,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
               children: [
                 _buildKpi('Xem trực tiếp', liveViews, AppTheme.emeraldSuccess, Icons.videocam_rounded),
                 Container(width: 1, height: 24, color: borderCol),
-                _buildKpi('Xem lại SD', sdPlaybacks, AppTheme.brandBlue, Icons.history_toggle_off_rounded),
+                _buildKpi('Xem lại', sdPlaybacks, AppTheme.brandBlue, Icons.history_toggle_off_rounded),
                 Container(width: 1, height: 24, color: borderCol),
                 _buildKpi('Chụp ảnh', snapshots, AppTheme.cyanAccent, Icons.camera_alt_rounded),
               ],
@@ -1633,3 +1676,191 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
   }
 }
 
+/// Thanh trượt thời gian liên tục 24 giờ (00:00 -> 24:00) giống đầu ghi NVR / Ezviz:
+/// Vuốt trái/phải để di chuyển mượt toàn bộ 24 giờ dưới kim đỏ/xanh cố định ở chính giữa.
+class _Timeline24hScrubber extends StatefulWidget {
+  final int currentSecOfDay;
+  final int maxAllowedSec;
+  final List<_DayInterval> loadedWindows;
+  final List<_DayInterval> cachedIntervals;
+  final VoidCallback onScrubStart;
+  final ValueChanged<int> onScrubUpdate;
+  final ValueChanged<int> onScrubEnd;
+
+  const _Timeline24hScrubber({
+    required this.currentSecOfDay,
+    required this.maxAllowedSec,
+    required this.loadedWindows,
+    required this.cachedIntervals,
+    required this.onScrubStart,
+    required this.onScrubUpdate,
+    required this.onScrubEnd,
+  });
+
+  @override
+  State<_Timeline24hScrubber> createState() => _Timeline24hScrubberState();
+}
+
+class _Timeline24hScrubberState extends State<_Timeline24hScrubber> {
+  static const double _pxPerHour = 144.0; // 24 giờ = 3456px, hiển thị ~5 giờ trên 1 màn ngang
+  static const double _pxPerSec = _pxPerHour / 3600.0;
+
+  double _dragAccumSec = 0.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) {
+        _dragAccumSec = widget.currentSecOfDay.toDouble();
+        widget.onScrubStart();
+      },
+      onHorizontalDragUpdate: (details) {
+        // Kéo sang trái (dx < 0) -> tiến về tương lai (tăng giờ); kéo sang phải (dx > 0) -> lùi về quá khứ
+        _dragAccumSec -= details.delta.dx / _pxPerSec;
+        _dragAccumSec = _dragAccumSec.clamp(0.0, widget.maxAllowedSec.toDouble());
+        widget.onScrubUpdate(_dragAccumSec.round());
+      },
+      onHorizontalDragEnd: (_) {
+        widget.onScrubEnd(_dragAccumSec.round().clamp(0, widget.maxAllowedSec));
+      },
+      child: SizedBox(
+        height: 50,
+        width: double.infinity,
+        child: CustomPaint(
+          painter: _Timeline24hPainter(
+            currentSecOfDay: widget.currentSecOfDay,
+            maxAllowedSec: widget.maxAllowedSec,
+            loadedWindows: widget.loadedWindows,
+            cachedIntervals: widget.cachedIntervals,
+            pxPerSec: _pxPerSec,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Timeline24hPainter extends CustomPainter {
+  final int currentSecOfDay;
+  final int maxAllowedSec;
+  final List<_DayInterval> loadedWindows;
+  final List<_DayInterval> cachedIntervals;
+  final double pxPerSec;
+
+  _Timeline24hPainter({
+    required this.currentSecOfDay,
+    required this.maxAllowedSec,
+    required this.loadedWindows,
+    required this.cachedIntervals,
+    required this.pxPerSec,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centerX = size.width / 2.0;
+    const int secondsInDay = 24 * 3600;
+
+    // 1. Nền thước 24h
+    final bgPaint = Paint()..color = const Color(0xFF080D18);
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), bgPaint);
+
+    double secToX(int sec) => centerX + (sec - currentSecOfDay) * pxPerSec;
+
+    // 2. Vùng ngoài phạm vi 00:00..24:00 hoặc sau thời điểm hiện tại (làm tối mờ)
+    final dimPaint = Paint()..color = const Color(0xFF04060B);
+    final x0 = secToX(0);
+    if (x0 > 0) {
+      canvas.drawRect(Rect.fromLTWH(0, 0, x0, size.height), dimPaint);
+    }
+    final xMax = secToX(maxAllowedSec);
+    if (xMax < size.width) {
+      canvas.drawRect(Rect.fromLTWH(xMax.clamp(0.0, size.width), 0, size.width - xMax.clamp(0.0, size.width), size.height), dimPaint);
+    }
+
+    // 3. Dải màu xanh dương dịu cho vùng dữ liệu đã tải trong phiên (liên tục, không chia đoạn 5p)
+    final loadedPaint = Paint()..color = AppTheme.brandBlue.withValues(alpha: 0.30);
+    for (final w in loadedWindows) {
+      final lx = secToX(w.startSec).clamp(0.0, size.width);
+      final rx = secToX(w.endSec).clamp(0.0, size.width);
+      if (rx > lx) {
+        canvas.drawRect(Rect.fromLTWH(lx, 6, rx - lx, 22), loadedPaint);
+      }
+    }
+
+    // 4. Dải màu xanh ngọc nổi cho đoạn đã đệm sẵn trong phiên (tua lại phát ngay tức thì)
+    final cachedPaint = Paint()..color = AppTheme.cyanAccent.withValues(alpha: 0.55);
+    for (final c in cachedIntervals) {
+      final lx = secToX(c.startSec).clamp(0.0, size.width);
+      final rx = secToX(c.endSec).clamp(0.0, size.width);
+      if (rx > lx) {
+        canvas.drawRect(Rect.fromLTWH(lx, 22, rx - lx, 6), cachedPaint);
+      }
+    }
+
+    // Đường kẻ chia trên vùng nhãn giờ
+    final baselinePaint = Paint()
+      ..color = const Color(0xFF23324D)
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, 28), Offset(size.width, 28), baselinePaint);
+
+    // 5. Vẽ vạch chia 15 phút & vạch giờ + nhãn HH:00 (chỉ vẽ trong khung nhìn thực tế để đạt 60fps)
+    final visibleStartSec = ((currentSecOfDay - centerX / pxPerSec).floor()).clamp(0, secondsInDay);
+    final visibleEndSec = ((currentSecOfDay + centerX / pxPerSec).ceil()).clamp(0, secondsInDay);
+    final firstQuarter = (visibleStartSec ~/ 900) * 900;
+
+    final hourTickPaint = Paint()
+      ..color = const Color(0xFF94A3B8)
+      ..strokeWidth = 1.2;
+    final subTickPaint = Paint()
+      ..color = const Color(0xFF334155)
+      ..strokeWidth = 1.0;
+
+    for (int s = firstQuarter; s <= visibleEndSec; s += 900) {
+      if (s < 0 || s > secondsInDay) continue;
+      final x = secToX(s);
+      final isHour = s % 3600 == 0;
+      if (isHour) {
+        canvas.drawLine(Offset(x, 12), Offset(x, 28), hourTickPaint);
+        final hour = s ~/ 3600;
+        final label = '${hour.toString().padLeft(2, '0')}:00';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: const TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: 'monospace',
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(x - tp.width / 2, 32));
+      } else {
+        canvas.drawLine(Offset(x, 20), Offset(x, 28), subTickPaint);
+      }
+    }
+
+    // 6. Kim chỉ thị chính giữa (Playhead cố định)
+    final needlePaint = Paint()
+      ..color = AppTheme.cyanAccent
+      ..strokeWidth = 2.0;
+    canvas.drawLine(Offset(centerX, 0), Offset(centerX, size.height), needlePaint);
+
+    final triPath = Path()
+      ..moveTo(centerX - 6, 0)
+      ..lineTo(centerX + 6, 0)
+      ..lineTo(centerX, 7)
+      ..close();
+    canvas.drawPath(triPath, Paint()..color = AppTheme.cyanAccent);
+  }
+
+  @override
+  bool shouldRepaint(covariant _Timeline24hPainter oldDelegate) {
+    return oldDelegate.currentSecOfDay != currentSecOfDay ||
+        oldDelegate.maxAllowedSec != maxAllowedSec ||
+        oldDelegate.loadedWindows.length != loadedWindows.length ||
+        oldDelegate.cachedIntervals.length != cachedIntervals.length;
+  }
+}

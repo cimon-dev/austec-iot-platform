@@ -1852,13 +1852,15 @@ export class DeviceOperationsController {
       if (this.client.getConnected()) {
         const params: any[] = [hardwareId];
         const whereParts: string[] = ['LOWER(hardware_id) = LOWER($1)'];
+        // created_at lưu dạng VARCHAR ('2026-12-02 08:43:58+00' có dấu cách thay vì 'T'), nên so sánh theo timestamptz giờ VN (+07:00)
+        const safeTsExpr = `(CASE WHEN created_at ~ '^\\d{4}-\\d{2}-\\d{2}' THEN created_at::timestamptz ELSE NULL END)`;
         if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
-          params.push(`${fromDate}T00:00:00`);
-          whereParts.push(`created_at >= $${params.length}`);
+          params.push(`${fromDate}T00:00:00+07:00`);
+          whereParts.push(`${safeTsExpr} >= $${params.length}::timestamptz`);
         }
         if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
-          params.push(`${toDate}T23:59:59.999`);
-          whereParts.push(`created_at <= $${params.length}`);
+          params.push(`${toDate}T23:59:59.999+07:00`);
+          whereParts.push(`${safeTsExpr} <= $${params.length}::timestamptz`);
         }
         params.push(limit);
         const query = `
