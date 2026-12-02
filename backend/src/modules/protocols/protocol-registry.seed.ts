@@ -352,7 +352,7 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
     modelCode: 'AI_CAMERA_360',
     enabled: true,
     description: 'Đồng bộ quy chuẩn ghép nối BLE, ping 295 & lệnh MQTT {user}/{hwId}/sub/action ↔ pub/action; luồng video RTSP / MediaMTX giữ nguyên.',
-    matchPrefixes: ['CAM', 'ESP32-CAM', 'CAMERA', 'OV2640'],
+    matchPrefixes: ['WIFICAM', 'CAM', 'ESP32-CAM', 'CAMERA', 'OV2640'],
     excludePrefixes: ['ocam', 'socket', 'smartsw'],
     pairing: { ...UNIFIED_PAIRING_BLE },
     control: {
