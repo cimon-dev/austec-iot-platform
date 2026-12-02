@@ -10,6 +10,7 @@ import '../../chat/screens/chat_room_screen.dart';
 import '../../cskh/domain/entities/chat_device_item.dart';
 import '../widgets/camera_webrtc_player.dart';
 import 'camera_landscape_fullscreen_viewer.dart';
+import 'camera_playback_screen.dart';
 import 'bms_landscape_screen.dart';
 import 'device_history_screen.dart';
 import 'device_settings_screen.dart';
@@ -1145,6 +1146,26 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   icon: const Icon(Icons.camera_alt, size: 18),
                   label: const Text("Chụp", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   onPressed: () => _triggerAction("TAKE_SNAPSHOT"),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.brandBlue,
+                    side: const BorderSide(color: AppTheme.brandBlue),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.video_library_rounded, size: 18),
+                  label: const Text("Xem lại", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => CameraPlaybackScreen(device: _device),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],

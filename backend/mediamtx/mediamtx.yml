@@ -38,3 +38,13 @@ paths:
   "~^live/(.+)$":
     runOnOnline: 'sh -c "wget -qO- --post-data=\"\" \"${MEDIAMTX_HOOK_BASE_URL}/publish?path=${MTX_PATH}\" >/dev/null 2>&1"'
     runOnOffline: 'sh -c "wget -qO- --post-data=\"\" \"${MEDIAMTX_HOOK_BASE_URL}/unpublish?path=${MTX_PATH}\" >/dev/null 2>&1"'
+
+  # Kênh xem lại lịch sử từ thẻ SD (ESP32-CAM đẩy MJPEG RTSP vào raw_playback/<hardwareId> khi nhận cmd 15)
+  # MediaMTX tự chuyển mã sang H.264 Low-Latency ở playback/<hardwareId> cho Mobile App
+  "~^raw_playback/(.+)$":
+    runOnAvailable: 'ffmpeg -loglevel warning -rtsp_transport tcp -use_wallclock_as_timestamps 1 -fflags +nobuffer+genpts+discardcorrupt -flags low_delay -analyzeduration 100000 -probesize 32768 -thread_queue_size 1024 -i rtsp://127.0.0.1:8554/$MTX_PATH -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -r 15 -g 12 -keyint_min 6 -b:v 650k -maxrate 900k -bufsize 300k -pkt_size 1300 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/playback/$G1'
+    runOnAvailableRestart: true
+
+  "~^playback/(.+)$":
+    runOnOnline: 'sh -c "wget -qO- --post-data=\"\" \"${MEDIAMTX_HOOK_BASE_URL}/publish?path=${MTX_PATH}\" >/dev/null 2>&1"'
+    runOnOffline: 'sh -c "wget -qO- --post-data=\"\" \"${MEDIAMTX_HOOK_BASE_URL}/unpublish?path=${MTX_PATH}\" >/dev/null 2>&1"'

@@ -15,6 +15,7 @@ import '../../../core/services/iot_gateway_client.dart';
 class CameraWebRtcPlayer extends StatefulWidget {
   final String hardwareId;
   final bool isActive;
+  final bool isPlayback;
   final int reloadNonce;
   final ValueChanged<Map<String, dynamic>>? onStreamInfoLoaded;
 
@@ -22,6 +23,7 @@ class CameraWebRtcPlayer extends StatefulWidget {
     super.key,
     required this.hardwareId,
     this.isActive = true,
+    this.isPlayback = false,
     this.reloadNonce = 0,
     this.onStreamInfoLoaded,
   });
@@ -82,12 +84,14 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       return;
     }
 
-    final shouldReload = !oldWidget.isActive ||
+    final String cacheKey = widget.isPlayback ? 'playback_${widget.hardwareId}' : widget.hardwareId;
+    final bool shouldReload = !oldWidget.isActive ||
         oldWidget.hardwareId != widget.hardwareId ||
+        oldWidget.isPlayback != widget.isPlayback ||
         oldWidget.reloadNonce != widget.reloadNonce;
     if (shouldReload) {
       if (oldWidget.reloadNonce != widget.reloadNonce) {
-        CameraWebRtcPlayer.clearCacheFor(widget.hardwareId);
+        CameraWebRtcPlayer.clearCacheFor(cacheKey);
       }
       _resolveAndLoadStream();
     }
@@ -111,26 +115,33 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       _errorMessage = null;
     });
 
-    // Tự động kích hoạt luồng camera (gửi lệnh 13 STREAM_START)
-    try {
-      IoTGatewayClient().sendCommand(hardwareId: widget.hardwareId, action: "STREAM_START");
-    } catch (_) {}
+    // Tự động kích hoạt luồng camera (chỉ gửi lệnh 13 STREAM_START khi xem trực tiếp, không gửi khi xem lại playback)
+    if (!widget.isPlayback) {
+      try {
+        IoTGatewayClient().sendCommand(hardwareId: widget.hardwareId, action: "STREAM_START");
+      } catch (_) {}
+    }
 
     String rawWebRtcUrl = '';
+    final String cacheKey = widget.isPlayback ? 'playback_${widget.hardwareId}' : widget.hardwareId;
+    final String apiPath = widget.isPlayback
+        ? '/api/devices/${widget.hardwareId}/camera/playback-stream'
+        : '/api/devices/${widget.hardwareId}/camera/stream';
+    final String mediaSubPath = widget.isPlayback ? 'playback/${widget.hardwareId}' : 'live/${widget.hardwareId}';
 
-    final cachedEndpoints = CameraWebRtcPlayer._cachedStreamEndpoints[widget.hardwareId];
+    final cachedEndpoints = CameraWebRtcPlayer._cachedStreamEndpoints[cacheKey];
     if (cachedEndpoints != null && cachedEndpoints['webrtc'] != null) {
       rawWebRtcUrl = cachedEndpoints['webrtc']?.toString().trim() ?? '';
     } else {
       // 1. Luôn ưu tiên lấy cấu hình stream động từ Backend Render (đảm bảo luôn khớp IP VPS MediaMTX mới nhất)
       try {
-        final response = await ApiClient().get('/api/devices/${widget.hardwareId}/camera/stream');
+        final response = await ApiClient().get(apiPath);
         if (response.success && response.data is Map) {
           final data = Map<String, dynamic>.from(response.data as Map);
           final rawEndpoints = data['endpoints'];
           if (rawEndpoints is Map) {
             final endpoints = Map<String, dynamic>.from(rawEndpoints);
-            CameraWebRtcPlayer._cachedStreamEndpoints[widget.hardwareId] = endpoints;
+            CameraWebRtcPlayer._cachedStreamEndpoints[cacheKey] = endpoints;
             widget.onStreamInfoLoaded?.call(data);
             rawWebRtcUrl = endpoints['webrtc']?.toString().trim() ?? '';
           }
@@ -141,17 +152,17 @@ class _CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       if (rawWebRtcUrl.isEmpty) {
         final directMediaBase = ApiConfig.resolvedMediaMtxBaseUrl;
         if (directMediaBase != null) {
-          rawWebRtcUrl = '$directMediaBase/live/${widget.hardwareId}';
+          rawWebRtcUrl = '$directMediaBase/$mediaSubPath';
           final directUri = Uri.tryParse(rawWebRtcUrl);
           final mediaHost = directUri?.host ?? '';
           final epData = {
             'webrtc': rawWebRtcUrl,
             if (mediaHost.isNotEmpty) ...{
-              'rtsp': 'rtsp://$mediaHost:${ApiConfig.defaultMediaMtxRtspPort}/live/${widget.hardwareId}',
-              'hls': 'http://$mediaHost:${ApiConfig.defaultMediaMtxHlsPort}/live/${widget.hardwareId}/index.m3u8',
+              'rtsp': 'rtsp://$mediaHost:${ApiConfig.defaultMediaMtxRtspPort}/$mediaSubPath',
+              'hls': 'http://$mediaHost:${ApiConfig.defaultMediaMtxHlsPort}/$mediaSubPath/index.m3u8',
             },
           };
-          CameraWebRtcPlayer._cachedStreamEndpoints[widget.hardwareId] = epData;
+          CameraWebRtcPlayer._cachedStreamEndpoints[cacheKey] = epData;
           widget.onStreamInfoLoaded?.call({
             'success': true,
             'hardwareId': widget.hardwareId,

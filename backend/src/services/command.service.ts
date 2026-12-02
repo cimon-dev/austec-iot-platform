@@ -31,6 +31,7 @@ export interface CommandResponse {
   resolvedModelCode?: string;
   activeViewerCount?: number;
   skippedHardwareDispatch?: boolean;
+  playbackData?: Record<string, any>;
 }
 
 type StreamKind = 'METER_TELEMETRY' | 'CAMERA_STREAM';
@@ -260,6 +261,16 @@ export class CommandService {
           actionCode = '13';
         } else if (req.command === 'STREAM_STOP' || req.command === 'STOP_STREAM' || req.command === '14') {
           actionCode = '14';
+        } else if (req.command === 'PLAYBACK_START' || req.command === 'CAMERA_PLAYBACK_START' || req.command === 'SD_PLAYBACK' || req.command === '15') {
+          const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
+          actionCode = JSON.stringify({
+            cmd: 15,
+            date: String(req.params?.date || vnNow.toISOString().slice(0, 10)).trim(),
+            anchor: String(req.params?.anchor || `${String(vnNow.getUTCHours()).padStart(2, '0')}:${String(vnNow.getUTCMinutes()).padStart(2, '0')}`).trim(),
+            window_min: Number(req.params?.window_min ?? req.params?.windowMin ?? 30) || 30,
+          });
+        } else if (req.command === 'PLAYBACK_STOP' || req.command === 'CAMERA_PLAYBACK_STOP' || req.command === 'SD_PLAYBACK_STOP' || req.command === '16') {
+          actionCode = '16';
         }
       } else {
         const actionMap: Record<string, string> = {
@@ -616,6 +627,7 @@ export class CommandService {
 
     let learnedRfId: string | undefined;
     let deletedRfId: string | number | undefined;
+    let playbackData: Record<string, any> | undefined;
     if (rawAckPayload && rawAckPayload.trim().startsWith('{') && rawAckPayload.trim().endsWith('}')) {
       try {
         const parsedAck = JSON.parse(rawAckPayload.trim());
@@ -625,6 +637,8 @@ export class CommandService {
           learnedRfId = String(ackRfId).trim();
         } else if (ackCmd === 12 && ackRfId !== undefined && ackRfId !== null) {
           deletedRfId = (String(ackRfId).trim() === '12' || ackRfId === 12) ? 12 : String(ackRfId).trim();
+        } else if (ackCmd === 15) {
+          playbackData = parsedAck;
         }
       } catch (_) {}
     }
@@ -637,6 +651,7 @@ export class CommandService {
       ackPayload: rawAckPayload,
       learnedRfId,
       deletedRfId,
+      ...(playbackData ? { playbackData } : {}),
       deviceState: updatedProperties,
       resolvedActionCode: actionCode,
       resolvedCanonicalAction: canonicalAction,

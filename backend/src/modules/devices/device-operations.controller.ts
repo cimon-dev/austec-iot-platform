@@ -1097,6 +1097,8 @@ export class DeviceOperationsController {
         command === 'STREAM_START' ||
         command === 'STREAM_STOP' ||
         command === 'TAKE_SNAPSHOT' ||
+        cmdPreUpper === 'PLAYBACK_START' ||
+        cmdPreUpper === 'PLAYBACK_STOP' ||
         cmdPreUpper === 'START_TELEMETRY' ||
         cmdPreUpper === 'STOP_TELEMETRY';
       let dbCurrentProps: Record<string, any> | undefined;
@@ -1273,7 +1275,29 @@ export class DeviceOperationsController {
             );
           }
         } else if (isCam) {
-          if (!result.skippedHardwareDispatch) {
+          if (canonicalCmd === 'PLAYBACK_START' || command === '15') {
+            const pbPatch: Record<string, any> = {
+              is_playback: true,
+              ...(result.playbackData?.date !== undefined ? { playback_date: String(result.playbackData.date) } : {}),
+              ...(result.playbackData?.anchor !== undefined ? { playback_anchor: String(result.playbackData.anchor) } : {}),
+              ...(Array.isArray(result.playbackData?.files) ? { playback_files: result.playbackData.files } : {}),
+            };
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+              [JSON.stringify(pbPatch), hardwareId]
+            );
+          } else if (canonicalCmd === 'PLAYBACK_STOP' || command === '16') {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || '{"is_playback":false}'::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId]
+            );
+          } else if (!result.skippedHardwareDispatch) {
             const isStreaming = canonicalCmd === 'STREAM_START' || command === '13' || command === 'STREAM_START';
             let resolvedFlashLed: number | undefined;
             if (isStreaming && result.resolvedActionCode && result.resolvedActionCode.startsWith('{')) {
@@ -1573,6 +1597,53 @@ export class DeviceOperationsController {
         fpsTarget: 20,
         latencyMs: 250
       }
+    });
+  }
+
+  /**
+   * GET /api/devices/:hardwareId/camera/playback-stream
+   * Lấy thông tin URL phát luồng Xem lại lịch sử từ thẻ SD (MediaMTX raw_playback/<hwId> -> playback/<hwId>)
+   */
+  @Get('/:hardwareId/camera/playback-stream')
+  public async getCameraPlaybackStream(req: Request, res: Response): Promise<void> {
+    const rawHwId = req.params.hardwareId;
+    const cleanId = (Array.isArray(rawHwId) ? rawHwId[0] : rawHwId || '').trim();
+    const mediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
+    if (!mediaHost) {
+      res.status(500).json({
+        success: false,
+        message: 'Chưa cấu hình MEDIAMTX_HOST trong file .env.',
+      });
+      return;
+    }
+    const rtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
+    const webrtcPort = (process.env.STREAM_SERVER_PORT_WEBRTC || '8889').trim();
+    const hlsPort = (process.env.STREAM_SERVER_PORT_HLS || '8888').trim();
+    const isOnline = (await this.mqttGateway?.isHardwareOnline(cleanId)) ?? true;
+
+    const webrtcUrl = `http://${mediaHost}:${webrtcPort}/playback/${cleanId}`;
+    const rtspUrl = `rtsp://${mediaHost}:${rtspPort}/playback/${cleanId}`;
+    const rawRtspPushUrl = `rtsp://${mediaHost}:${rtspPort}/raw_playback/${cleanId}`;
+    const hlsUrl = `http://${mediaHost}:${hlsPort}/playback/${cleanId}/index.m3u8`;
+
+    res.json({
+      success: true,
+      hardwareId: cleanId,
+      streamType: 'webrtc',
+      mediaHost,
+      isOnline,
+      endpoints: {
+        webrtc: webrtcUrl,
+        rtsp: rtspUrl,
+        rawRtspPush: rawRtspPushUrl,
+        hls: hlsUrl,
+      },
+      playback: {
+        preferred: 'webrtc',
+        url: webrtcUrl,
+        fpsTarget: 15,
+        latencyMs: 350,
+      },
     });
   }
 

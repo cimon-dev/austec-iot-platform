@@ -1136,22 +1136,14 @@ export class MqttGateway {
 
         if (isCameraAct) {
           const isStreaming = canonAction === 'STREAM_START' || actionVal === '13';
+          const isPlaybackStart = canonAction === 'PLAYBACK_START' || actionVal === '15';
+          const isPlaybackStop = canonAction === 'PLAYBACK_STOP' || actionVal === '16';
           const ackFlashLed =
             parsedActionJson?.flash_led !== undefined
               ? (Number(parsedActionJson.flash_led) === 1 ? 1 : 0)
               : (actionVal === '14' || canonAction === 'STREAM_STOP' ? 0 : undefined);
           console.log(`[MQTT Gateway] 📷 [${hwId}] Camera phản hồi trên pub/action: ${cleanPayload}`);
           const existingCamCache = await this.hotCache.getDeviceState(hwId);
-          const camProps: Record<string, any> = {
-            ...(existingCamCache?.currentProperties || {}),
-            isOnline: true,
-            ownerId: user,
-            lastAction: actionVal,
-            ...(canonAction === 'STREAM_START' || canonAction === 'STREAM_STOP' || actionVal === '13' || actionVal === '14'
-              ? { is_streaming: isStreaming }
-              : {}),
-            ...(ackFlashLed !== undefined ? { flash_led: ackFlashLed } : {}),
-          };
           const patchProps: Record<string, any> = {
             isOnline: true,
             ownerId: user,
@@ -1160,6 +1152,19 @@ export class MqttGateway {
               ? { is_streaming: isStreaming }
               : {}),
             ...(ackFlashLed !== undefined ? { flash_led: ackFlashLed } : {}),
+            ...(isPlaybackStart
+              ? {
+                  is_playback: true,
+                  ...(parsedActionJson?.date !== undefined ? { playback_date: String(parsedActionJson.date) } : {}),
+                  ...(parsedActionJson?.anchor !== undefined ? { playback_anchor: String(parsedActionJson.anchor) } : {}),
+                  ...(Array.isArray(parsedActionJson?.files) ? { playback_files: parsedActionJson.files } : {}),
+                }
+              : {}),
+            ...(isPlaybackStop ? { is_playback: false } : {}),
+          };
+          const camProps: Record<string, any> = {
+            ...(existingCamCache?.currentProperties || {}),
+            ...patchProps,
           };
           const camStateObj = { isOnline: true, currentProperties: camProps, lastHeartbeat: new Date().toISOString() };
           await this.hotCache.setDeviceState(hwId, camStateObj);

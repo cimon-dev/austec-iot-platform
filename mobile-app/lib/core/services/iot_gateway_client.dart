@@ -18,6 +18,8 @@ class CommandResult {
   final String? learnedRfId;
   final dynamic deletedRfId;
   final List<Map<String, dynamic>>? rfRemotes;
+  final String? ackPayload;
+  final Map<String, dynamic>? playbackData;
 
   CommandResult({
     required this.success,
@@ -27,6 +29,8 @@ class CommandResult {
     this.learnedRfId,
     this.deletedRfId,
     this.rfRemotes,
+    this.ackPayload,
+    this.playbackData,
   });
 }
 
@@ -1831,6 +1835,8 @@ class IoTGatewayClient {
     dynamic deletedRfIdFromServer;
     List<Map<String, dynamic>>? rfRemotesFromServer;
     bool? childLockFromServer;
+    String? ackPayloadFromServer;
+    Map<String, dynamic>? playbackDataFromServer;
 
     final device = findByHardwareId(hardwareId);
     if (device != null) {
@@ -2153,6 +2159,12 @@ class IoTGatewayClient {
             childLockFromServer = data['is_child_lock'] as bool;
           } else if (innerResult?['is_child_lock'] is bool) {
             childLockFromServer = innerResult!['is_child_lock'] as bool;
+          }
+          if (innerResult?['ackPayload'] != null) {
+            ackPayloadFromServer = innerResult!['ackPayload'].toString();
+          }
+          if (innerResult?['playbackData'] is Map) {
+            playbackDataFromServer = Map<String, dynamic>.from(innerResult!['playbackData'] as Map);
           }
           final bool outerOk = data['success'] == true;
           final bool innerOk =
@@ -2632,6 +2644,44 @@ class IoTGatewayClient {
           learnedRfId: learnedRfIdFromServer,
           deletedRfId: deletedRfIdFromServer ?? parameters?['rfId'],
           rfRemotes: currentRemotes,
+        );
+      } else if (action == "PLAYBACK_START" ||
+          action == "CAMERA_PLAYBACK_START" ||
+          action == "SD_PLAYBACK" ||
+          (isCamera && action == "15")) {
+        if (playbackDataFromServer != null) {
+          device.currentProperties['is_playback'] = true;
+          if (playbackDataFromServer['date'] != null) {
+            device.currentProperties['playback_date'] = playbackDataFromServer['date'].toString();
+          }
+          if (playbackDataFromServer['anchor'] != null) {
+            device.currentProperties['playback_anchor'] = playbackDataFromServer['anchor'].toString();
+          }
+          if (playbackDataFromServer['files'] is List) {
+            device.currentProperties['playback_files'] = playbackDataFromServer['files'];
+          }
+          _deviceUpdateStream.add(device);
+        }
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã mở luồng xem lại lịch sử SD",
+          cryptoSignature: cryptoSig,
+          ackPayload: ackPayloadFromServer,
+          playbackData: playbackDataFromServer,
+        );
+      } else if (action == "PLAYBACK_STOP" ||
+          action == "CAMERA_PLAYBACK_STOP" ||
+          action == "SD_PLAYBACK_STOP" ||
+          (isCamera && action == "16")) {
+        device.currentProperties['is_playback'] = false;
+        _deviceUpdateStream.add(device);
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã đóng phiên xem lại lịch sử",
+          cryptoSignature: cryptoSig,
+          ackPayload: ackPayloadFromServer,
         );
       } else if (action == "STREAM_START" ||
           action == "TAKE_SNAPSHOT" ||

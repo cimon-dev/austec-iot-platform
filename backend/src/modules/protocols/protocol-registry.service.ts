@@ -341,6 +341,8 @@ const CANONICAL_ALIASES: Record<string, string[]> = {
   CONFIG_POWER_LIMIT: ['CONFIG_POWER_LIMIT', 'CONFIG_METER_LIMITS'],
   STREAM_START: ['STREAM_START', 'START_STREAM', 'TAKE_SNAPSHOT'],
   STREAM_STOP: ['STREAM_STOP', 'STOP_STREAM'],
+  PLAYBACK_START: ['PLAYBACK_START', 'CAMERA_PLAYBACK_START', 'SD_PLAYBACK'],
+  PLAYBACK_STOP: ['PLAYBACK_STOP', 'CAMERA_PLAYBACK_STOP', 'SD_PLAYBACK_STOP'],
   RESET_FACTORY: ['RESET_FACTORY', 'FACTORY_RESET'],
 };
 
@@ -854,6 +856,69 @@ export class ProtocolRegistryService {
         uplinkTopic: d.control.uplinkTopic,
         actionCode: '14',
         expectedAckCodes: ['14', '14/OK', '{"cmd":14}'],
+        timeoutMs: matchedRule?.timeoutMs || d.control.defaultTimeoutMs || 5000,
+        ackMode: d.control.ackMode,
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
+    }
+
+    // Xử lý lệnh Xem lại lịch sử từ thẻ SD Camera (cmd 15: mở/tua cửa sổ ±30p; cmd 16: đóng phiên playback)
+    if (
+      isCamera &&
+      (effectiveCmd === 'PLAYBACK_START' ||
+        effectiveCmd === 'CAMERA_PLAYBACK_START' ||
+        effectiveCmd === 'SD_PLAYBACK' ||
+        cmdTrim === '15' ||
+        matchedRule?.canonicalAction?.toUpperCase() === 'PLAYBACK_START')
+    ) {
+      const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
+      const defaultDate = vnNow.toISOString().slice(0, 10);
+      const defaultAnchor = `${String(vnNow.getUTCHours()).padStart(2, '0')}:${String(vnNow.getUTCMinutes()).padStart(2, '0')}`;
+      const dateStr = String(params?.date || defaultDate).trim();
+      const anchorStr = String(params?.anchor || defaultAnchor).trim();
+      const windowMin = Number(params?.window_min ?? params?.windowMin ?? 30) || 30;
+      const jsonCmd15 = JSON.stringify({
+        cmd: 15,
+        date: dateStr,
+        anchor: anchorStr,
+        window_min: windowMin,
+      });
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'PLAYBACK_START',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: jsonCmd15,
+        expectedAckCodes: ['15', '15/OK', '{"cmd":15}'],
+        timeoutMs: matchedRule?.timeoutMs || 6000,
+        ackMode: 'STRICT_2WAY_ACK',
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
+    }
+
+    if (
+      isCamera &&
+      (effectiveCmd === 'PLAYBACK_STOP' ||
+        effectiveCmd === 'CAMERA_PLAYBACK_STOP' ||
+        effectiveCmd === 'SD_PLAYBACK_STOP' ||
+        cmdTrim === '16' ||
+        matchedRule?.canonicalAction?.toUpperCase() === 'PLAYBACK_STOP')
+    ) {
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'PLAYBACK_STOP',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: '16',
+        expectedAckCodes: ['16', '16/OK', '{"cmd":16}'],
         timeoutMs: matchedRule?.timeoutMs || d.control.defaultTimeoutMs || 5000,
         ackMode: d.control.ackMode,
         isSocket,
