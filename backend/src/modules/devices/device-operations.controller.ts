@@ -1669,10 +1669,11 @@ export class DeviceOperationsController {
   @Post('/camera/media/hook/publish')
   public async onCameraPublish(req: Request, res: Response): Promise<void> {
     try {
-      const pathStr = req.body?.path || req.query?.path || '';
-      const hwId = String(pathStr).replace(/^live\//, '').trim();
+      const pathStr = String(req.body?.path || req.query?.path || '').trim();
+      const isPlaybackPath = pathStr.startsWith('playback/');
+      const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
-        console.log(`[MediaMTX Hook] 🎥 Camera [${hwId}] BẮT ĐẦU phát luồng RTSP!`);
+        console.log(`[MediaMTX Hook] 🎥 Camera [${hwId}] BẮT ĐẦU phát luồng RTSP (${isPlaybackPath ? 'playback' : 'live'})!`);
         if (this.client.getConnected()) {
           await this.client.query(
             `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
@@ -1684,7 +1685,9 @@ export class DeviceOperationsController {
             c.send(JSON.stringify({
               type: 'DEVICE_STATE_CHANGE',
               hardwareId: hwId,
-              state: { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() }
+              state: isPlaybackPath
+                ? { isOnline: true, is_playback: true, lastHeartbeat: new Date().toISOString() }
+                : { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() },
             }));
           }
         });
@@ -1697,31 +1700,33 @@ export class DeviceOperationsController {
 
   /**
    * POST /api/devices/camera/media/hook/unpublish
-   * Hook khi Camera ngắt luồng RTSP khỏi MediaMTX -> Đánh dấu Offline tức thời
+   * Hook khi Camera ngắt luồng RTSP khỏi MediaMTX -> Cập nhật trạng thái dừng stream/playback
    */
   @Post('/camera/media/hook/unpublish')
   public async onCameraUnpublish(req: Request, res: Response): Promise<void> {
     try {
-      const pathStr = req.body?.path || req.query?.path || '';
-      const hwId = String(pathStr).replace(/^live\//, '').trim();
+      const pathStr = String(req.body?.path || req.query?.path || '').trim();
+      const isPlaybackPath = pathStr.startsWith('playback/');
+      const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
-        console.log(`[MediaMTX Hook] ⚠️ Camera [${hwId}] ĐÃ NGẮT luồng RTSP!`);
+        console.log(`[MediaMTX Hook] ⚠️ Camera [${hwId}] ĐÃ NGẮT luồng RTSP (${isPlaybackPath ? 'playback' : 'live'})!`);
         if (this.client.getConnected()) {
-          // Chỉ cập nhật is_streaming = false; giữ nguyên trạng thái Online của Camera khi dừng xem luồng
           await this.client.query(
             `UPDATE device_instances
-             SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_streaming}', 'false'::jsonb),
+             SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
                  last_heartbeat = NOW()::text
-             WHERE LOWER(hardware_id) = LOWER($1)`,
-            [hwId]
-          );
+             WHERE LOWER(hardware_id) = LOWER($2)`,
+            [JSON.stringify(isPlaybackPath ? { is_playback: false } : { is_streaming: false }), hwId]
+          ).catch(() => {});
         }
         this.wss?.clients?.forEach((c: any) => {
           if (c.readyState === 1) {
             c.send(JSON.stringify({
               type: 'DEVICE_STATE_CHANGE',
               hardwareId: hwId,
-              state: { isStreaming: false, lastHeartbeat: new Date().toISOString() }
+              state: isPlaybackPath
+                ? { is_playback: false, lastHeartbeat: new Date().toISOString() }
+                : { isStreaming: false, lastHeartbeat: new Date().toISOString() },
             }));
           }
         });
