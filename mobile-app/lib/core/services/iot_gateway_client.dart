@@ -111,12 +111,15 @@ class IoTGatewayClient {
 
   // Danh sách thiết bị người dùng sở hữu (Khởi tạo trắng 100%, nạp động từ CSDL Backend khi đăng nhập / ghép nối)
   final List<DeviceItem> _devices = [];
-  final StreamController<DeviceItem> _deviceUpdateStream = StreamController<DeviceItem>.broadcast();
+  final StreamController<DeviceItem> _deviceUpdateStream =
+      StreamController<DeviceItem>.broadcast();
   Stream<DeviceItem> get onDeviceUpdated => _deviceUpdateStream.stream;
   final _devicesRefreshedStream = StreamController<void>.broadcast();
   Stream<void> get onDevicesRefreshed => _devicesRefreshedStream.stream;
   final Map<String, Timer> _doorMotionTimers = {};
   final Map<String, Timer> _stopHighlightTimers = {};
+  // Định danh phiên xem duy nhất trên mỗi máy điện thoại (giúp kể cả cùng 1 tài khoản mở 2 máy vẫn tách biệt viewer)
+  final String _clientSessionId = 'mob-${DateTime.now().microsecondsSinceEpoch}';
 
   // Đồng bộ trạng thái thiết bị thời gian thực (WebSocket + Polling dự phòng 20s)
   WebSocketChannel? _statusWsChannel;
@@ -172,9 +175,11 @@ class IoTGatewayClient {
               final hwId = msg['hardwareId']?.toString() ?? '';
               final state = msg['state'];
               if (hwId.isNotEmpty && state is Map) {
-                _applyRealtimeStateUpdate(hwId, Map<String, dynamic>.from(state));
+                _applyRealtimeStateUpdate(
+                    hwId, Map<String, dynamic>.from(state));
               }
-            } else if (msg is Map && msg['type'] == 'DEVICE_PROPERTIES_UPDATE') {
+            } else if (msg is Map &&
+                msg['type'] == 'DEVICE_PROPERTIES_UPDATE') {
               final hwId = msg['hardwareId']?.toString() ?? '';
               final props = msg['properties'];
               if (hwId.isNotEmpty && props is Map) {
@@ -183,10 +188,12 @@ class IoTGatewayClient {
                   final propMap = Map<String, dynamic>.from(props);
                   dev.currentProperties.addAll(propMap);
                   if (propMap['open_timeout'] is num) {
-                    dev.openTimeoutSeconds = (propMap['open_timeout'] as num).toInt().clamp(1, 300);
+                    dev.openTimeoutSeconds =
+                        (propMap['open_timeout'] as num).toInt().clamp(1, 300);
                   }
                   if (propMap['close_timeout'] is num) {
-                    dev.closeTimeoutSeconds = (propMap['close_timeout'] as num).toInt().clamp(1, 300);
+                    dev.closeTimeoutSeconds =
+                        (propMap['close_timeout'] as num).toInt().clamp(1, 300);
                   }
                   _deviceUpdateStream.add(dev);
                 }
@@ -221,7 +228,8 @@ class IoTGatewayClient {
     });
   }
 
-  void _applyRealtimeStateUpdate(String hardwareId, Map<String, dynamic> state) {
+  void _applyRealtimeStateUpdate(
+      String hardwareId, Map<String, dynamic> state) {
     final device = findByHardwareId(hardwareId);
     if (device == null) return;
 
@@ -275,8 +283,11 @@ class IoTGatewayClient {
 
     if (device.category == DeviceCategory.rollerDoor) {
       final act = (state['action'] ?? '').toString().trim();
-      final openSt = (state['open_state'] ?? state['door_state'] ?? '').toString().toUpperCase();
-      final bool isTimerRunning = _doorMotionTimers.containsKey(device.hardwareId);
+      final openSt = (state['open_state'] ?? state['door_state'] ?? '')
+          .toString()
+          .toUpperCase();
+      final bool isTimerRunning =
+          _doorMotionTimers.containsKey(device.hardwareId);
 
       // CHỈ nhảy thẳng 100% / 0% khi nhận tín hiệu CÔNG TẮC HÀNH TRÌNH vật lý (mã 4 = chạm đỉnh trên, mã 5 = chạm đáy dưới)
       if (act == '4') {
@@ -296,17 +307,28 @@ class IoTGatewayClient {
       } else if (state['position_percent'] is num && !isTimerRunning) {
         device.isMoving = false;
         device.movingDirection = 'stop';
-        device.exactPositionPercent = (state['position_percent'] as num).toDouble().clamp(0.0, 100.0);
+        device.exactPositionPercent =
+            (state['position_percent'] as num).toDouble().clamp(0.0, 100.0);
         changed = true;
-      } else if ((act == '1' || openSt == 'OPENING' || openSt == 'OPEN' || openSt == 'OPEN_DOOR') &&
+      } else if ((act == '1' ||
+              openSt == 'OPENING' ||
+              openSt == 'OPEN' ||
+              openSt == 'OPEN_DOOR') &&
           (!device.isMoving || device.movingDirection != 'up')) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "OPEN");
         return;
-      } else if ((act == '2' || openSt == 'CLOSING' || openSt == 'CLOSE' || openSt == 'CLOSE_DOOR') &&
+      } else if ((act == '2' ||
+              openSt == 'CLOSING' ||
+              openSt == 'CLOSE' ||
+              openSt == 'CLOSE_DOOR') &&
           (!device.isMoving || device.movingDirection != 'down')) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "CLOSE");
         return;
-      } else if ((act == '3' || openSt == 'PAUSED' || openSt == 'STOPPED' || openSt == 'STOP' || openSt == 'STOP_DOOR') &&
+      } else if ((act == '3' ||
+              openSt == 'PAUSED' ||
+              openSt == 'STOPPED' ||
+              openSt == 'STOP' ||
+              openSt == 'STOP_DOOR') &&
           device.isMoving) {
         startDoorMotion(hardwareId: device.hardwareId, direction: "STOP");
         return;
@@ -398,7 +420,8 @@ class IoTGatewayClient {
         _doorMotionTimers.containsKey(hardwareId) &&
         initialDevice.isMoving &&
         ((direction == "OPEN" && initialDevice.movingDirection == 'up') ||
-            (direction == "CLOSE" && initialDevice.movingDirection == 'down'))) {
+            (direction == "CLOSE" &&
+                initialDevice.movingDirection == 'down'))) {
       return;
     }
 
@@ -416,7 +439,8 @@ class IoTGatewayClient {
 
     _clearStopHighlight(hardwareId);
 
-    final double startPos = initialDevice.exactPositionPercent.clamp(0.0, 100.0);
+    final double startPos =
+        initialDevice.exactPositionPercent.clamp(0.0, 100.0);
     final double goalPos = direction == "OPEN"
         ? (targetPercent ?? 100.0).clamp(0.0, 100.0)
         : (targetPercent ?? 0.0).clamp(0.0, 100.0);
@@ -441,14 +465,21 @@ class IoTGatewayClient {
     // Thời gian toàn trình (0% <-> 100%) theo đúng cài đặt Lên / Xuống của người dùng
     // VD: Xuống 16s, Lên 20s -> xuống 8s = 50% -> khi lên lại từ 50% lên 100% sẽ mất đúng 50% * 20s = 10s
     final int fullTimeoutSec = isUp
-        ? (initialDevice.openTimeoutSeconds > 0 ? initialDevice.openTimeoutSeconds : 23).clamp(1, 300)
-        : (initialDevice.closeTimeoutSeconds > 0 ? initialDevice.closeTimeoutSeconds : 20).clamp(1, 300);
+        ? (initialDevice.openTimeoutSeconds > 0
+                ? initialDevice.openTimeoutSeconds
+                : 23)
+            .clamp(1, 300)
+        : (initialDevice.closeTimeoutSeconds > 0
+                ? initialDevice.closeTimeoutSeconds
+                : 20)
+            .clamp(1, 300);
 
     final double speedPercentPerMs = 100.0 / (fullTimeoutSec * 1000.0);
     final int startTimeMs = DateTime.now().millisecondsSinceEpoch;
     const int tickMs = 40; // 25 FPS mượt mà
 
-    _doorMotionTimers[hardwareId] = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
+    _doorMotionTimers[hardwareId] =
+        Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
       final liveDev = findByHardwareId(hardwareId) ?? initialDevice;
       final int elapsedMs = DateTime.now().millisecondsSinceEpoch - startTimeMs;
       final double delta = elapsedMs * speedPercentPerMs;
@@ -465,7 +496,8 @@ class IoTGatewayClient {
         _deviceUpdateStream.add(liveDev);
 
         // Nếu đang mở/đóng thêm (+/-25%/50%/75%) và chưa chạm biên 0% hoặc 100% -> tự động gửi lệnh DỪNG (mã 3) xuống mạch ngay khi đủ thời gian
-        if (autoSendStopOnTarget && ((isUp && goalPos < 99.5) || (!isUp && goalPos > 0.5))) {
+        if (autoSendStopOnTarget &&
+            ((isUp && goalPos < 99.5) || (!isUp && goalPos > 0.5))) {
           unawaited(sendCommand(hardwareId: hardwareId, action: "STOP_DOOR"));
         }
       } else {
@@ -497,7 +529,8 @@ class IoTGatewayClient {
       return CommandResult(
         success: false,
         latencyMs: 10,
-        message: "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
+        message:
+            "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
         cryptoSignature: "",
       );
     }
@@ -531,12 +564,15 @@ class IoTGatewayClient {
       incrementalPresetPercent: deltaPercent,
     );
 
-    final int openSec = (device.openTimeoutSeconds > 0 ? device.openTimeoutSeconds : 23).clamp(1, 300);
+    final int openSec =
+        (device.openTimeoutSeconds > 0 ? device.openTimeoutSeconds : 23)
+            .clamp(1, 300);
     final double runSec = ((targetPos - curPos) / 100.0) * openSec;
     return CommandResult(
       success: true,
       latencyMs: res.latencyMs,
-      message: "Đang mở lên thêm +$deltaPercent% (tới ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
+      message:
+          "Đang mở lên thêm +$deltaPercent% (tới ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
       cryptoSignature: res.cryptoSignature,
     );
   }
@@ -560,7 +596,8 @@ class IoTGatewayClient {
       return CommandResult(
         success: false,
         latencyMs: 10,
-        message: "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
+        message:
+            "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
         cryptoSignature: "",
       );
     }
@@ -594,12 +631,15 @@ class IoTGatewayClient {
       incrementalPresetPercent: -deltaPercent,
     );
 
-    final int closeSec = (device.closeTimeoutSeconds > 0 ? device.closeTimeoutSeconds : 20).clamp(1, 300);
+    final int closeSec =
+        (device.closeTimeoutSeconds > 0 ? device.closeTimeoutSeconds : 20)
+            .clamp(1, 300);
     final double runSec = ((curPos - targetPos) / 100.0) * closeSec;
     return CommandResult(
       success: true,
       latencyMs: res.latencyMs,
-      message: "Đang đóng xuống thêm $deltaPercent% (còn ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
+      message:
+          "Đang đóng xuống thêm $deltaPercent% (còn ${targetPos.round()}%, khoảng ${runSec.toStringAsFixed(1)}s)...",
       cryptoSignature: res.cryptoSignature,
     );
   }
@@ -713,10 +753,34 @@ class IoTGatewayClient {
           {'cell': 16, 'v': 3.301, 'a': 0.66, 'r': 3.272, 'status': 'NORMAL'},
         ],
         'faults': [
-          {'time': '13:42:10', 'code': 'ERR_04', 'desc': 'Quá dòng xả (Discharge Overcurrent: -68.5A)', 'level': 'Nghiêm trọng', 'status': 'Đang lỗi'},
-          {'time': '13:38:05', 'code': 'WARN_02', 'desc': 'Quá áp Cell 8 (Cell 8 Overvoltage: 3.650V)', 'level': 'Cảnh báo', 'status': 'Đang lỗi'},
-          {'time': '13:15:22', 'code': 'WARN_05', 'desc': 'Chênh lệch điện áp cao (Delta V > 0.050V)', 'level': 'Cảnh báo', 'status': 'Đang lỗi'},
-          {'time': '10:20:00', 'code': 'ERR_01', 'desc': 'Nhiệt độ MOS cao (High MOS Temp: 65.0°C)', 'level': 'Nghiêm trọng', 'status': 'Đã khắc phục'},
+          {
+            'time': '13:42:10',
+            'code': 'ERR_04',
+            'desc': 'Quá dòng xả (Discharge Overcurrent: -68.5A)',
+            'level': 'Nghiêm trọng',
+            'status': 'Đang lỗi'
+          },
+          {
+            'time': '13:38:05',
+            'code': 'WARN_02',
+            'desc': 'Quá áp Cell 8 (Cell 8 Overvoltage: 3.650V)',
+            'level': 'Cảnh báo',
+            'status': 'Đang lỗi'
+          },
+          {
+            'time': '13:15:22',
+            'code': 'WARN_05',
+            'desc': 'Chênh lệch điện áp cao (Delta V > 0.050V)',
+            'level': 'Cảnh báo',
+            'status': 'Đang lỗi'
+          },
+          {
+            'time': '10:20:00',
+            'code': 'ERR_01',
+            'desc': 'Nhiệt độ MOS cao (High MOS Temp: 65.0°C)',
+            'level': 'Nghiêm trọng',
+            'status': 'Đã khắc phục'
+          },
         ],
       },
     );
@@ -764,13 +828,22 @@ class IoTGatewayClient {
   DeviceItem? findByHardwareId(String hardwareId) {
     try {
       final norm = hardwareId.trim().toLowerCase();
-      final cleanNorm = norm.replaceAll('amtuong-', '').replaceAll('at-', '').replaceAll('-', '');
+      final cleanNorm = norm
+          .replaceAll('amtuong-', '')
+          .replaceAll('at-', '')
+          .replaceAll('-', '');
 
       // 1. Luôn ưu tiên tìm kiếm trong danh sách thiết bị thật trong RAM
       for (final d in _devices) {
         final dNorm = d.hardwareId.trim().toLowerCase();
-        final dClean = dNorm.replaceAll('amtuong-', '').replaceAll('at-', '').replaceAll('-', '');
-        if (dNorm == norm || dClean == cleanNorm || dNorm.endsWith(cleanNorm) || norm.endsWith(dClean)) {
+        final dClean = dNorm
+            .replaceAll('amtuong-', '')
+            .replaceAll('at-', '')
+            .replaceAll('-', '');
+        if (dNorm == norm ||
+            dClean == cleanNorm ||
+            dNorm.endsWith(cleanNorm) ||
+            norm.endsWith(dClean)) {
           return d;
         }
       }
@@ -791,7 +864,8 @@ class IoTGatewayClient {
 
   String? _lastLoadedUserId;
 
-  String get _cachedDevicesKey => 'austec_cached_user_devices_${AuthService().currentUser?.id ?? "guest"}';
+  String get _cachedDevicesKey =>
+      'austec_cached_user_devices_${AuthService().currentUser?.id ?? "guest"}';
 
   /// Xóa trắng danh sách thiết bị trong RAM khi đăng xuất / chuyển tài khoản
   void clearAllDevices() {
@@ -826,11 +900,13 @@ class IoTGatewayClient {
       final prefs = await SharedPreferences.getInstance();
       if (rawList != null) {
         await prefs.setString(_cachedDevicesKey, jsonEncode(rawList));
-        debugPrint('[IoTGatewayClient] 💾 Đã lưu ${rawList.length} thiết bị vào Local Cache: $_cachedDevicesKey');
+        debugPrint(
+            '[IoTGatewayClient] 💾 Đã lưu ${rawList.length} thiết bị vào Local Cache: $_cachedDevicesKey');
       } else {
         final listToSave = _devices.map((d) => d.toMap()).toList();
         await prefs.setString(_cachedDevicesKey, jsonEncode(listToSave));
-        debugPrint('[IoTGatewayClient] 💾 Đã lưu ${listToSave.length} thiết bị vào Local Cache: $_cachedDevicesKey');
+        debugPrint(
+            '[IoTGatewayClient] 💾 Đã lưu ${listToSave.length} thiết bị vào Local Cache: $_cachedDevicesKey');
       }
     } catch (e) {
       debugPrint('[IoTGatewayClient] Lỗi lưu Local Cache: $e');
@@ -863,7 +939,8 @@ class IoTGatewayClient {
           for (var d in _devices) {
             _deviceUpdateStream.add(d);
           }
-          debugPrint('[IoTGatewayClient] 📦 Nạp thành công ${_devices.length} thiết bị từ Local Cache: $_cachedDevicesKey');
+          debugPrint(
+              '[IoTGatewayClient] 📦 Nạp thành công ${_devices.length} thiết bị từ Local Cache: $_cachedDevicesKey');
         }
       }
     } catch (e) {
@@ -872,7 +949,8 @@ class IoTGatewayClient {
   }
 
   void addDevice(DeviceItem device) {
-    final idx = _devices.indexWhere((d) => d.hardwareId.toLowerCase() == device.hardwareId.toLowerCase());
+    final idx = _devices.indexWhere(
+        (d) => d.hardwareId.toLowerCase() == device.hardwareId.toLowerCase());
     if (idx >= 0) {
       _devices[idx] = device;
     } else {
@@ -884,7 +962,9 @@ class IoTGatewayClient {
 
   Future<void> removeDevice(String hardwareId) async {
     final norm = hardwareId.trim().toLowerCase();
-    final removed = _devices.where((d) => d.hardwareId.trim().toLowerCase() == norm).toList();
+    final removed = _devices
+        .where((d) => d.hardwareId.trim().toLowerCase() == norm)
+        .toList();
     _devices.removeWhere((d) => d.hardwareId.trim().toLowerCase() == norm);
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -916,7 +996,8 @@ class IoTGatewayClient {
         headers: {
           'Authorization': 'Bearer $token',
           'Accept': 'application/json',
-          if (stepUpToken != null && stepUpToken.isNotEmpty) 'X-StepUp-Token': stepUpToken,
+          if (stepUpToken != null && stepUpToken.isNotEmpty)
+            'X-StepUp-Token': stepUpToken,
         },
       ).timeout(const Duration(seconds: 10));
 
@@ -934,15 +1015,17 @@ class IoTGatewayClient {
   Future<bool> updateDeviceName(String hardwareId, String newName) async {
     try {
       final token = AuthService().token ?? '';
-      final res = await http.patch(
-        Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: jsonEncode({'customName': newName}),
-      ).timeout(const Duration(seconds: 4));
+      final res = await http
+          .patch(
+            Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'customName': newName}),
+          )
+          .timeout(const Duration(seconds: 4));
 
       if (res.statusCode == 200) {
         renameDevice(hardwareId, newName);
@@ -956,18 +1039,22 @@ class IoTGatewayClient {
   }
 
   /// Đổi vị trí / phòng đặt thiết bị (API thực tế lưu CSDL)
-  Future<bool> updateDeviceLocation(String hardwareId, String newLocation) async {
+  Future<bool> updateDeviceLocation(
+      String hardwareId, String newLocation) async {
     try {
       final token = AuthService().token ?? '';
-      final res = await http.patch(
-        Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: jsonEncode({'location': newLocation, 'addressDisplay': newLocation}),
-      ).timeout(const Duration(seconds: 4));
+      final res = await http
+          .patch(
+            Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(
+                {'location': newLocation, 'addressDisplay': newLocation}),
+          )
+          .timeout(const Duration(seconds: 4));
 
       if (res.statusCode == 200) {
         final dev = findByHardwareId(hardwareId);
@@ -987,28 +1074,34 @@ class IoTGatewayClient {
   }
 
   /// Cập nhật các thông số cài đặt / thuộc tính động của thiết bị (API thực tế)
-  Future<bool> updateDeviceProperties(String hardwareId, Map<String, dynamic> properties) async {
+  Future<bool> updateDeviceProperties(
+      String hardwareId, Map<String, dynamic> properties) async {
     try {
       final token = AuthService().token ?? '';
-      final res = await http.patch(
-        Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId/properties'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: jsonEncode({'properties': properties}),
-      ).timeout(const Duration(seconds: 4));
+      final res = await http
+          .patch(
+            Uri.parse(
+                '${ApiConfig.baseUrl}/api/devices/$hardwareId/properties'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'properties': properties}),
+          )
+          .timeout(const Duration(seconds: 4));
 
       if (res.statusCode == 200) {
         final dev = findByHardwareId(hardwareId);
         if (dev != null) {
           dev.currentProperties.addAll(properties);
           if (properties['open_timeout'] is num) {
-            dev.openTimeoutSeconds = (properties['open_timeout'] as num).toInt().clamp(1, 300);
+            dev.openTimeoutSeconds =
+                (properties['open_timeout'] as num).toInt().clamp(1, 300);
           }
           if (properties['close_timeout'] is num) {
-            dev.closeTimeoutSeconds = (properties['close_timeout'] as num).toInt().clamp(1, 300);
+            dev.closeTimeoutSeconds =
+                (properties['close_timeout'] as num).toInt().clamp(1, 300);
           }
           _deviceUpdateStream.add(dev);
         }
@@ -1023,7 +1116,8 @@ class IoTGatewayClient {
   /// Làm mới toàn bộ hồ sơ tài khoản & danh sách thiết bị (kể cả thiết bị mới được chia sẻ) mỗi khi đăng nhập hoặc vào lại app.
   /// Thực hiện 2 bước: nạp danh sách nhanh ngay lập tức (forceProbe=0 để hiện thiết bị mới chia sẻ trong < 1s),
   /// sau đó nếu [forceProbe] = true thì quét trực tiếp trạng thái thực tế của toàn bộ thiết bị.
-  Future<void> reloadAllDevicesForCurrentUser({String? token, bool forceProbe = true}) async {
+  Future<void> reloadAllDevicesForCurrentUser(
+      {String? token, bool forceProbe = true}) async {
     try {
       await AuthService().refreshProfile();
     } catch (_) {}
@@ -1038,7 +1132,8 @@ class IoTGatewayClient {
 
   /// Nạp danh sách thiết bị thật từ Backend theo quyền sở hữu của người dùng hiện tại
   /// [forceProbe]: Khi người dùng mới truy cập vào app hoặc mở danh sách thiết bị, ép Backend ping 2 chiều tất cả thiết bị ngay lập tức để lấy trạng thái mới nhất.
-  Future<void> fetchDevicesFromBackend({String? token, bool forceProbe = true}) async {
+  Future<void> fetchDevicesFromBackend(
+      {String? token, bool forceProbe = true}) async {
     final currentUserId = AuthService().currentUser?.id ?? "guest";
     if (_lastLoadedUserId != null && _lastLoadedUserId != currentUserId) {
       _devices.clear();
@@ -1070,7 +1165,8 @@ class IoTGatewayClient {
           final List list = data['devices'];
           if (list.isNotEmpty) {
             final Map<String, DeviceItem> prevMap = {
-              for (final existing in _devices) existing.hardwareId.toLowerCase(): existing,
+              for (final existing in _devices)
+                existing.hardwareId.toLowerCase(): existing,
             };
             _devices.clear();
             final Set<String> seenHwIds = {};
@@ -1080,17 +1176,24 @@ class IoTGatewayClient {
               if (hwKey.isEmpty || seenHwIds.contains(hwKey)) continue;
               seenHwIds.add(hwKey);
               final prev = prevMap[hwKey];
-              if (prev != null && parsed.category == DeviceCategory.rollerDoor) {
-                final bool hasActiveTimer = _doorMotionTimers.containsKey(parsed.hardwareId) || prev.isMoving;
-                final rawProps = d is Map && d['currentProperties'] is Map ? d['currentProperties'] as Map : const {};
-                final bool serverHasExplicitPos = rawProps['position_percent'] is num;
+              if (prev != null &&
+                  parsed.category == DeviceCategory.rollerDoor) {
+                final bool hasActiveTimer =
+                    _doorMotionTimers.containsKey(parsed.hardwareId) ||
+                        prev.isMoving;
+                final rawProps = d is Map && d['currentProperties'] is Map
+                    ? d['currentProperties'] as Map
+                    : const {};
+                final bool serverHasExplicitPos =
+                    rawProps['position_percent'] is num;
                 parsed.isStopHighlighted = prev.isStopHighlighted;
                 if (hasActiveTimer) {
                   // Tuyệt đối không để gói đồng bộ 20s cắt ngang hoạt ảnh cửa cuốn đang chạy
                   parsed.exactPositionPercent = prev.exactPositionPercent;
                   parsed.isMoving = prev.isMoving;
                   parsed.movingDirection = prev.movingDirection;
-                  parsed.activeIncrementalOpenPercent = prev.activeIncrementalOpenPercent;
+                  parsed.activeIncrementalOpenPercent =
+                      prev.activeIncrementalOpenPercent;
                 } else if (!serverHasExplicitPos) {
                   parsed.exactPositionPercent = prev.exactPositionPercent;
                 }
@@ -1116,7 +1219,8 @@ class IoTGatewayClient {
         }
       }
     } catch (e) {
-      debugPrint('[IoTGatewayClient] Không thể kết nối Backend (Chế độ Ngoại tuyến Offline): $e');
+      debugPrint(
+          '[IoTGatewayClient] Không thể kết nối Backend (Chế độ Ngoại tuyến Offline): $e');
     }
 
     // 3. Nếu không thể kết nối hoặc status != 200 (mất mạng / lỗi kết nối):
@@ -1132,11 +1236,13 @@ class IoTGatewayClient {
   }
 
   /// Nạp danh sách camera phân trang theo yêu cầu (mỗi lượt 4-6 cái)
-  Future<List<DeviceItem>> fetchCamerasPaged({int limit = 6, int offset = 0, String? token}) async {
+  Future<List<DeviceItem>> fetchCamerasPaged(
+      {int limit = 6, int offset = 0, String? token}) async {
     try {
       final authToken = token ?? (AuthService().token ?? '');
       final res = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/api/devices/my?category=camera&limit=$limit&offset=$offset'),
+        Uri.parse(
+            '${ApiConfig.baseUrl}/api/devices/my?category=camera&limit=$limit&offset=$offset'),
         headers: {'Authorization': 'Bearer $authToken'},
       ).timeout(const Duration(seconds: 4));
 
@@ -1165,11 +1271,17 @@ class IoTGatewayClient {
 
   DeviceItem _parseDeviceFromJson(dynamic d) {
     final hwId = (d['hardwareId'] ?? d['id'] ?? '').toString();
-    final name = (d['customName'] ?? d['deviceName'] ?? d['name'] ?? d['modelName'] ?? 'Thiết bị Austec').toString();
+    final name = (d['customName'] ??
+            d['deviceName'] ??
+            d['name'] ??
+            d['modelName'] ??
+            'Thiết bị Austec')
+        .toString();
     final rawModelName = (d['modelName'] ?? d['model_name'] ?? '').toString();
     final rawModelCode = (d['modelCode'] ?? d['model_code'] ?? '').toString();
     final typeStr = (d['deviceType'] ?? '').toString();
-    final explicitCat = (d['category'] ?? d['deviceCategory'] ?? '').toString().toLowerCase();
+    final explicitCat =
+        (d['category'] ?? d['deviceCategory'] ?? '').toString().toLowerCase();
 
     DeviceCategory cat;
     final upperHwId = hwId.toUpperCase().trim();
@@ -1177,18 +1289,63 @@ class IoTGatewayClient {
     final lowerType = typeStr.toLowerCase().trim();
     final upperModel = rawModelCode.toUpperCase().trim();
 
-    final bool isHubDoor = upperHwId.startsWith('WIFIRF_TT') || upperHwId.startsWith('WIFIRF-TT') || upperHwId.startsWith('WIFIRFTT') || upperHwId.startsWith('WIFRFTT') || upperHwId.startsWith('CUACUON') || upperHwId.startsWith('AT-DOOR');
-    final bool isWallDoor = upperHwId.startsWith('WIFIRF_ECO') || upperHwId.startsWith('WIFIRF-ECO') || upperHwId.startsWith('WIFIRFECO') || upperHwId.startsWith('WIFRF_ECO') || upperHwId.startsWith('WIFRFECO') || upperHwId.startsWith('AMTUONG') || upperHwId.contains('AMTUONG') || ((upperHwId.startsWith('WIFIRF') || upperHwId.startsWith('WIFRF')) && upperHwId.contains('ECO'));
-    final bool isAnyDoor = isHubDoor || isWallDoor || upperHwId.startsWith('WIFIRF') || upperHwId.startsWith('WIFRF') || upperHwId.startsWith('DOOR') || lowerType.contains('cửa') || upperModel.contains('DOOR') || lowerName.contains('cửa');
+    final bool isHubDoor = upperHwId.startsWith('WIFIRF_TT') ||
+        upperHwId.startsWith('WIFIRF-TT') ||
+        upperHwId.startsWith('WIFIRFTT') ||
+        upperHwId.startsWith('WIFRFTT') ||
+        upperHwId.startsWith('CUACUON') ||
+        upperHwId.startsWith('AT-DOOR');
+    final bool isWallDoor = upperHwId.startsWith('WIFIRF_ECO') ||
+        upperHwId.startsWith('WIFIRF-ECO') ||
+        upperHwId.startsWith('WIFIRFECO') ||
+        upperHwId.startsWith('WIFRF_ECO') ||
+        upperHwId.startsWith('WIFRFECO') ||
+        upperHwId.startsWith('AMTUONG') ||
+        upperHwId.contains('AMTUONG') ||
+        ((upperHwId.startsWith('WIFIRF') || upperHwId.startsWith('WIFRF')) &&
+            upperHwId.contains('ECO'));
+    final bool isAnyDoor = isHubDoor ||
+        isWallDoor ||
+        upperHwId.startsWith('WIFIRF') ||
+        upperHwId.startsWith('WIFRF') ||
+        upperHwId.startsWith('DOOR') ||
+        lowerType.contains('cửa') ||
+        upperModel.contains('DOOR') ||
+        lowerName.contains('cửa');
 
-    final bool isSmartSw = upperHwId.startsWith('SMARTSW') || hwId.contains('SmartSW') || upperHwId.startsWith('OCAM') || upperHwId.contains('SOCKET') || lowerType.contains('ổ cắm') || lowerType.contains('công tắc') || upperModel.contains('SOCKET') || upperModel.contains('SWITCH') || lowerName.contains('ổ cắm') || lowerName.contains('công tắc');
+    final bool isSmartSw = upperHwId.startsWith('SMARTSW') ||
+        hwId.contains('SmartSW') ||
+        upperHwId.startsWith('OCAM') ||
+        upperHwId.contains('SOCKET') ||
+        lowerType.contains('ổ cắm') ||
+        lowerType.contains('công tắc') ||
+        upperModel.contains('SOCKET') ||
+        upperModel.contains('SWITCH') ||
+        lowerName.contains('ổ cắm') ||
+        lowerName.contains('công tắc');
 
-    final bool isSmartMeter = upperHwId.startsWith('SMARTMETTER') || upperHwId.startsWith('SMARTMETER') || lowerName.contains('smartmetter') || lowerName.contains('smartmeter') || upperHwId.contains('CONGTO') || lowerType.contains('công tơ') || upperModel.contains('METER') || lowerName.contains('công tơ');
+    final bool isSmartMeter = upperHwId.startsWith('SMARTMETTER') ||
+        upperHwId.startsWith('SMARTMETER') ||
+        lowerName.contains('smartmetter') ||
+        lowerName.contains('smartmeter') ||
+        upperHwId.contains('CONGTO') ||
+        lowerType.contains('công tơ') ||
+        upperModel.contains('METER') ||
+        lowerName.contains('công tơ');
 
-    final bool isCam = !isSmartSw && !isSmartMeter && (upperHwId.startsWith('CAM') || upperHwId.contains('CAMERA') || upperHwId.contains('ESP32-CAM') || upperHwId.contains('OV2640') || lowerType.contains('camera') || upperModel.startsWith('CAM') || lowerName.contains('camera'));
+    final bool isCam = !isSmartSw &&
+        !isSmartMeter &&
+        (upperHwId.startsWith('CAM') ||
+            upperHwId.contains('CAMERA') ||
+            upperHwId.contains('ESP32-CAM') ||
+            upperHwId.contains('OV2640') ||
+            lowerType.contains('camera') ||
+            upperModel.startsWith('CAM') ||
+            lowerName.contains('camera'));
 
     // 0. Ưu tiên danh mục tiền tố động từ Backend (GET /api/protocols/catalog) hoặc category tường minh từ Backend (/api/devices/my)
-    final DeviceCategory? dynamicCat = DeviceProvisioningCatalog.resolveDynamicCategory(hwId);
+    final DeviceCategory? dynamicCat =
+        DeviceProvisioningCatalog.resolveDynamicCategory(hwId);
     DeviceCategory? serverExplicitCat;
     if (explicitCat == 'lightswitch' || explicitCat == 'socket') {
       serverExplicitCat = DeviceCategory.lightSwitch;
@@ -1196,7 +1353,10 @@ class IoTGatewayClient {
       serverExplicitCat = DeviceCategory.camera;
     } else if (explicitCat == 'rollerdoor' || explicitCat == 'door') {
       serverExplicitCat = DeviceCategory.rollerDoor;
-    } else if (explicitCat == 'energymanage' || explicitCat == 'energy' || explicitCat == 'meter' || explicitCat == 'bms') {
+    } else if (explicitCat == 'energymanage' ||
+        explicitCat == 'energy' ||
+        explicitCat == 'meter' ||
+        explicitCat == 'bms') {
       serverExplicitCat = DeviceCategory.energyManage;
     } else if (explicitCat == 'dataanalytics') {
       serverExplicitCat = DeviceCategory.dataAnalytics;
@@ -1219,27 +1379,45 @@ class IoTGatewayClient {
       cat = DeviceCategory.energyManage;
     } else if (isAnyDoor) {
       cat = DeviceCategory.rollerDoor;
-    } else if (upperHwId.startsWith('BMS') || lowerType.contains('bms') || upperModel.contains('BMS')) {
+    } else if (upperHwId.startsWith('BMS') ||
+        lowerType.contains('bms') ||
+        upperModel.contains('BMS')) {
       cat = DeviceCategory.energyManage;
     } else {
-      cat = DeviceCategory.othersControl; // Thiết bị chưa phân loại vào OTHERS CONTROL, tuyệt đối không gán bừa Cửa cuốn!
+      cat = DeviceCategory
+          .othersControl; // Thiết bị chưa phân loại vào OTHERS CONTROL, tuyệt đối không gán bừa Cửa cuốn!
     }
 
-    final modelName = rawModelName.isNotEmpty ? rawModelName : (
-      cat == DeviceCategory.lightSwitch ? 'Ổ cắm công tắc thông minh Austec' :
-      cat == DeviceCategory.camera ? 'AI Camera 360' :
-      cat == DeviceCategory.energyManage ? 'Công tơ điện tử chống giật' :
-      cat == DeviceCategory.rollerDoor ? (isWallDoor ? 'Cửa cuốn âm tường Austec' : 'Cửa cuốn trung tâm Austec') : 'Austec Smart Device'
-    );
-    final modelCode = rawModelCode.isNotEmpty ? rawModelCode : (
-      cat == DeviceCategory.lightSwitch ? 'SMART_SOCKET_SW' :
-      cat == DeviceCategory.camera ? 'AI_CAMERA_360' :
-      cat == DeviceCategory.energyManage ? 'SMART_METER_PRO' :
-      cat == DeviceCategory.rollerDoor ? (isWallDoor ? 'DOOR_INWALL_ECO' : 'DOOR_HUB_WIFRFTT') : 'OTHER_CONTROL_DEVICE'
-    );
+    final modelName = rawModelName.isNotEmpty
+        ? rawModelName
+        : (cat == DeviceCategory.lightSwitch
+            ? 'Ổ cắm công tắc thông minh Austec'
+            : cat == DeviceCategory.camera
+                ? 'AI Camera 360'
+                : cat == DeviceCategory.energyManage
+                    ? 'Công tơ điện tử chống giật'
+                    : cat == DeviceCategory.rollerDoor
+                        ? (isWallDoor
+                            ? 'Cửa cuốn âm tường Austec'
+                            : 'Cửa cuốn trung tâm Austec')
+                        : 'Austec Smart Device');
+    final modelCode = rawModelCode.isNotEmpty
+        ? rawModelCode
+        : (cat == DeviceCategory.lightSwitch
+            ? 'SMART_SOCKET_SW'
+            : cat == DeviceCategory.camera
+                ? 'AI_CAMERA_360'
+                : cat == DeviceCategory.energyManage
+                    ? 'SMART_METER_PRO'
+                    : cat == DeviceCategory.rollerDoor
+                        ? (isWallDoor ? 'DOOR_INWALL_ECO' : 'DOOR_HUB_WIFRFTT')
+                        : 'OTHER_CONTROL_DEVICE');
 
-    final props = d['currentProperties'] is Map ? Map<String, dynamic>.from(d['currentProperties']) : <String, dynamic>{};
-    final assignedPropsRaw = d['assignedProperties'] is List ? d['assignedProperties'] as List : [];
+    final props = d['currentProperties'] is Map
+        ? Map<String, dynamic>.from(d['currentProperties'])
+        : <String, dynamic>{};
+    final assignedPropsRaw =
+        d['assignedProperties'] is List ? d['assignedProperties'] as List : [];
     final List<Map<String, dynamic>> assignedProps = [];
     for (var p in assignedPropsRaw) {
       if (p is Map) {
@@ -1247,21 +1425,43 @@ class IoTGatewayClient {
       }
     }
 
-    final doorState = (props['door_state'] ?? props['open_state'] ?? 'CLOSED').toString().toUpperCase();
+    final doorState = (props['door_state'] ?? props['open_state'] ?? 'CLOSED')
+        .toString()
+        .toUpperCase();
     final int pos = props['position_percent'] is num
         ? (props['position_percent'] as num).toInt().clamp(0, 100)
-        : ((doorState == 'CLOSED' || doorState == 'CLOSE') ? 0 : (doorState == 'OPEN' ? 100 : 50));
+        : ((doorState == 'CLOSED' || doorState == 'CLOSE')
+            ? 0
+            : (doorState == 'OPEN' ? 100 : 50));
 
-    final int openTimeout = (props['open_timeout'] ?? props['openTimeoutSeconds'] ?? 23) is num
+    final int openTimeout = (props['open_timeout'] ??
+            props['openTimeoutSeconds'] ??
+            23) is num
         ? (props['open_timeout'] ?? props['openTimeoutSeconds'] ?? 23).toInt()
         : 23;
-    final int closeTimeout = (props['close_timeout'] ?? props['closeTimeoutSeconds'] ?? 20) is num
+    final int closeTimeout = (props['close_timeout'] ??
+            props['closeTimeoutSeconds'] ??
+            20) is num
         ? (props['close_timeout'] ?? props['closeTimeoutSeconds'] ?? 20).toInt()
         : 20;
-    final bool autoSchedule = props['is_auto_schedule'] == true || props['auto_schedule'] == true;
-    final bool accessLimit = (d['scheduleLimitActive'] == true || d['schedule_limit_active'] == true || props['access_limit'] == true || props['is_access_limit'] == true);
-    final String accessStart = (d['accessStartTime'] ?? d['access_start_time'] ?? props['access_start'] ?? props['accessStartTime'] ?? '08:00').toString();
-    final String accessEnd = (d['accessEndTime'] ?? d['access_end_time'] ?? props['access_end'] ?? props['accessEndTime'] ?? '18:00').toString();
+    final bool autoSchedule =
+        props['is_auto_schedule'] == true || props['auto_schedule'] == true;
+    final bool accessLimit = (d['scheduleLimitActive'] == true ||
+        d['schedule_limit_active'] == true ||
+        props['access_limit'] == true ||
+        props['is_access_limit'] == true);
+    final String accessStart = (d['accessStartTime'] ??
+            d['access_start_time'] ??
+            props['access_start'] ??
+            props['accessStartTime'] ??
+            '08:00')
+        .toString();
+    final String accessEnd = (d['accessEndTime'] ??
+            d['access_end_time'] ??
+            props['access_end'] ??
+            props['accessEndTime'] ??
+            '18:00')
+        .toString();
 
     List<bool>? accessDays;
     final rawDays = d['accessDays'] ?? d['access_days'] ?? props['access_days'];
@@ -1269,19 +1469,28 @@ class IoTGatewayClient {
       accessDays = rawDays.map((x) => x == true).toList();
     }
 
-    final bool isRelayOn = props['is_relay_on'] == true || props['relay_state'] == 'ON' || props['state'] == 'ON';
+    final bool isRelayOn = props['is_relay_on'] == true ||
+        props['relay_state'] == 'ON' ||
+        props['state'] == 'ON';
 
-    final String roleStr = (d['roleInHome'] ?? d['userRole'] ?? 'OWNER').toString().toUpperCase();
+    final String roleStr =
+        (d['roleInHome'] ?? d['userRole'] ?? 'OWNER').toString().toUpperCase();
     final FamilyRole uRole = (roleStr == 'GUEST')
         ? FamilyRole.guest
         : (roleStr == 'MEMBER' || roleStr == 'FAMILY')
             ? FamilyRole.member
             : FamilyRole.owner;
 
-    final bool canControl = d['canControl'] != false && d['can_control'] != false;
-    final bool canViewHistory = d['canViewHistory'] != false && d['can_view_history'] != false;
-    final bool canChildLock = d['canChildLock'] == true || d['can_child_lock'] == true || uRole == FamilyRole.owner;
-    final bool canConfig = d['canConfig'] == true || d['can_config'] == true || uRole == FamilyRole.owner;
+    final bool canControl =
+        d['canControl'] != false && d['can_control'] != false;
+    final bool canViewHistory =
+        d['canViewHistory'] != false && d['can_view_history'] != false;
+    final bool canChildLock = d['canChildLock'] == true ||
+        d['can_child_lock'] == true ||
+        uRole == FamilyRole.owner;
+    final bool canConfig = d['canConfig'] == true ||
+        d['can_config'] == true ||
+        uRole == FamilyRole.owner;
 
     final int rfCount = props['rf_remotes'] is List
         ? (props['rf_remotes'] as List).length
@@ -1302,20 +1511,33 @@ class IoTGatewayClient {
           : cat == DeviceCategory.camera
               ? "CAMERA"
               : cat == DeviceCategory.lightSwitch
-                  ? (upperHwId.contains("OCAM") || upperHwId.contains("SOCKET") || upperHwId.startsWith("SMARTSW") ? "Ổ CẮM" : "CÔNG TẮC")
+                  ? (upperHwId.contains("OCAM") ||
+                          upperHwId.contains("SOCKET") ||
+                          upperHwId.startsWith("SMARTSW")
+                      ? "Ổ CẮM"
+                      : "CÔNG TẮC")
                   : cat == DeviceCategory.energyManage
                       ? "CÔNG TƠ ĐIỆN"
                       : "SMART",
       deviceNumber: hwId.length > 3 ? hwId.substring(hwId.length - 3) : "001",
-      roomName: (d['location'] ?? d['roomName'] ?? d['addressDisplay'] ??
-          (d['installationAddress'] is Map
-              ? d['installationAddress']['fullText']
-              : d['installationAddress']) ?? "").toString(),
+      roomName: (d['location'] ??
+              d['roomName'] ??
+              d['addressDisplay'] ??
+              (d['installationAddress'] is Map
+                  ? d['installationAddress']['fullText']
+                  : d['installationAddress']) ??
+              "")
+          .toString(),
       installationAddress: (d['addressDisplay'] ??
-          (d['installationAddress'] is Map
-              ? d['installationAddress']['fullText']
-              : d['installationAddress']) ?? "").toString(),
-      isOnline: d['isOnline'] == true || d['is_online'] == true || d['status'] == 'ONLINE' || d['status'] == 'online',
+              (d['installationAddress'] is Map
+                  ? d['installationAddress']['fullText']
+                  : d['installationAddress']) ??
+              "")
+          .toString(),
+      isOnline: d['isOnline'] == true ||
+          d['is_online'] == true ||
+          d['status'] == 'ONLINE' ||
+          d['status'] == 'online',
       userRole: uRole,
       canControl: canControl,
       canViewHistory: canViewHistory,
@@ -1337,17 +1559,37 @@ class IoTGatewayClient {
       accessStartTime: accessStart,
       accessEndTime: accessEnd,
       accessDays: accessDays,
-      ownerName: (d['ownerName'] ?? (AuthService().currentUser?.fullName ?? 'Chủ sở hữu')).toString(),
+      ownerName: (d['ownerName'] ??
+              (AuthService().currentUser?.fullName ?? 'Chủ sở hữu'))
+          .toString(),
       ownerId: (d['ownerId'] ?? d['owner_id'])?.toString(),
-      warrantyUntil: (d['warrantyEndAt'] ?? d['warrantyUntil'] ?? d['subscriptionExpiresAt'] ?? '2028-10-23').toString().length >= 10
-          ? (d['warrantyEndAt'] ?? d['warrantyUntil'] ?? d['subscriptionExpiresAt'] ?? '2028-10-23').toString().substring(0, 10)
+      warrantyUntil: (d['warrantyEndAt'] ??
+                      d['warrantyUntil'] ??
+                      d['subscriptionExpiresAt'] ??
+                      '2028-10-23')
+                  .toString()
+                  .length >=
+              10
+          ? (d['warrantyEndAt'] ??
+                  d['warrantyUntil'] ??
+                  d['subscriptionExpiresAt'] ??
+                  '2028-10-23')
+              .toString()
+              .substring(0, 10)
           : '2028-10-23',
-      warrantyCode: (d['warrantyCode'] ?? 'EW-${hwId.replaceAll('-', '').toUpperCase()}-24M').toString(),
+      warrantyCode: (d['warrantyCode'] ??
+              'EW-${hwId.replaceAll('-', '').toUpperCase()}-24M')
+          .toString(),
       subscriptionType: (d['subscriptionType'] ?? 'LIMITED').toString(),
-      subscriptionExpiresAt: (d['subscriptionExpiresAt'] ?? '2028-10-23').toString(),
+      subscriptionExpiresAt:
+          (d['subscriptionExpiresAt'] ?? '2028-10-23').toString(),
       subscriptionStatus: (d['subscriptionStatus'] ?? 'ACTIVE').toString(),
-      locationLat: (d['lat'] ?? d['locationLat'] ?? d['location_lat'] as num?)?.toDouble() ?? 21.028511,
-      locationLng: (d['lng'] ?? d['locationLng'] ?? d['location_lng'] as num?)?.toDouble() ?? 105.854167,
+      locationLat: (d['lat'] ?? d['locationLat'] ?? d['location_lat'] as num?)
+              ?.toDouble() ??
+          21.028511,
+      locationLng: (d['lng'] ?? d['locationLng'] ?? d['location_lng'] as num?)
+              ?.toDouble() ??
+          105.854167,
     );
   }
 
@@ -1363,11 +1605,13 @@ class IoTGatewayClient {
   }
 
   /// Áp dụng trực tiếp gói JSON từ SmartMetter (qua BLE `/OK/{json}` hoặc telemetry cục bộ)
-  void applySmartMeterJsonPayload(String hardwareId, Map<String, dynamic> json) {
+  void applySmartMeterJsonPayload(
+      String hardwareId, Map<String, dynamic> json) {
     final device = findByHardwareId(hardwareId);
     if (device == null) return;
 
-    final int? cmd = int.tryParse((json['cmd'] ?? json['cdm'] ?? '').toString());
+    final int? cmd =
+        int.tryParse((json['cmd'] ?? json['cdm'] ?? '').toString());
     final props = device.currentProperties;
 
     double? toNum(dynamic v) {
@@ -1464,7 +1708,9 @@ class IoTGatewayClient {
         props['daily_kwh'] = dailyKwh;
       } else if (totalKwh != null && props['prev_days_kwh'] is num) {
         final prevSum = (props['prev_days_kwh'] as num).toDouble();
-        props['daily_kwh'] = totalKwh > prevSum ? double.parse((totalKwh - prevSum).toStringAsFixed(3)) : 0.0;
+        props['daily_kwh'] = totalKwh > prevSum
+            ? double.parse((totalKwh - prevSum).toStringAsFixed(3))
+            : 0.0;
       }
       props['last_telemetry_at'] = DateTime.now().toIso8601String();
     } else if (cmd == 9) {
@@ -1501,13 +1747,15 @@ class IoTGatewayClient {
       try {
         await sendCommand(hardwareId: hardwareId, action: "START_TELEMETRY");
       } catch (e) {
-        debugPrint('[SmartMeter Telemetry] Lỗi gửi START_TELEMETRY (cmd 7) cho $hardwareId: $e');
+        debugPrint(
+            '[SmartMeter Telemetry] Lỗi gửi START_TELEMETRY (cmd 7) cho $hardwareId: $e');
       }
     } else {
       await BleDeviceControlService().startMeterBleTelemetry(
         hardwareId: hardwareId,
         userId: device.ownerId ?? AuthService().currentUser?.id,
-        onJsonData: (payload) => applySmartMeterJsonPayload(hardwareId, payload),
+        onJsonData: (payload) =>
+            applySmartMeterJsonPayload(hardwareId, payload),
       );
     }
   }
@@ -1530,13 +1778,15 @@ class IoTGatewayClient {
       try {
         await sendCommand(hardwareId: hardwareId, action: "STOP_TELEMETRY");
       } catch (e) {
-        debugPrint('[SmartMeter Telemetry] Lỗi gửi STOP_TELEMETRY (cmd 8) cho $hardwareId: $e');
+        debugPrint(
+            '[SmartMeter Telemetry] Lỗi gửi STOP_TELEMETRY (cmd 8) cho $hardwareId: $e');
       }
     }
   }
 
   /// Lấy thống kê điện năng Ngày / Tháng / Năm thực tế của Công tơ điện tử từ PostgreSQL
-  Future<Map<String, dynamic>?> fetchSmartMeterEnergyStats(String hardwareId) async {
+  Future<Map<String, dynamic>?> fetchSmartMeterEnergyStats(
+      String hardwareId) async {
     try {
       final token = AuthService().token ?? '';
       if (token.isEmpty) return null;
@@ -1554,7 +1804,8 @@ class IoTGatewayClient {
           final stats = Map<String, dynamic>.from(data);
           final dev = findByHardwareId(hardwareId);
           if (dev != null && stats['todayKwh'] is num) {
-            dev.currentProperties['daily_kwh'] = (stats['todayKwh'] as num).toDouble();
+            dev.currentProperties['daily_kwh'] =
+                (stats['todayKwh'] as num).toDouble();
             _deviceUpdateStream.add(dev);
           }
           return stats;
@@ -1584,7 +1835,8 @@ class IoTGatewayClient {
     final device = findByHardwareId(hardwareId);
     if (device != null) {
       final isStreamStartAction = action == "STREAM_START" || action == "13";
-      final isMeterTelemetryStart = action == "START_TELEMETRY" || action == "7";
+      final isMeterTelemetryStart =
+          action == "START_TELEMETRY" || action == "7";
       final isMeterTelemetryStop = action == "STOP_TELEMETRY" || action == "8";
       if (isStreamStartAction) {
         if (!device.canViewCameraStream) {
@@ -1595,14 +1847,17 @@ class IoTGatewayClient {
             cryptoSignature: cryptoSig,
           );
         }
-      } else if (action == "STREAM_STOP" || action == "14" || isMeterTelemetryStop) {
+      } else if (action == "STREAM_STOP" ||
+          action == "14" ||
+          isMeterTelemetryStop) {
         // Cho phép dừng stream / dừng lấy dữ liệu liên tục
       } else if (isMeterTelemetryStart) {
         if (!device.canViewHistory && !device.canPerformControl) {
           return CommandResult(
             success: false,
             latencyMs: 15,
-            message: "Tài khoản của bạn không có quyền xem dữ liệu thiết bị này",
+            message:
+                "Tài khoản của bạn không có quyền xem dữ liệu thiết bị này",
             cryptoSignature: cryptoSig,
           );
         }
@@ -1621,7 +1876,8 @@ class IoTGatewayClient {
           return CommandResult(
             success: false,
             latencyMs: 15,
-            message: "Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị",
+            message:
+                "Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị",
             cryptoSignature: cryptoSig,
           );
         }
@@ -1630,8 +1886,10 @@ class IoTGatewayClient {
 
     // 1. Phân loại thiết bị & chuẩn bị kênh điều khiển Bluetooth BLE dự phòng tầm gần (ưu tiên cấu hình động từ /protocol)
     final upperHwId = hardwareId.toUpperCase();
-    final dynamicOfflineBle = DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
-    final dynamicCat = DeviceProvisioningCatalog.resolveDynamicCategory(hardwareId);
+    final dynamicOfflineBle =
+        DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
+    final dynamicCat =
+        DeviceProvisioningCatalog.resolveDynamicCategory(hardwareId);
     final isSocket = dynamicCat == DeviceCategory.lightSwitch ||
         device?.category == DeviceCategory.lightSwitch ||
         upperHwId.startsWith("OCAM") ||
@@ -1652,7 +1910,8 @@ class IoTGatewayClient {
 
     String resolvedSocketAction = action;
     if (action == "TOGGLE_RELAY") {
-      resolvedSocketAction = (device != null && device.isRelayOn) ? "TURN_OFF" : "TURN_ON";
+      resolvedSocketAction =
+          (device != null && device.isRelayOn) ? "TURN_OFF" : "TURN_ON";
     }
 
     Future<bool> trySendBleFallback() async {
@@ -1661,13 +1920,21 @@ class IoTGatewayClient {
       String? meterJsonPayload;
       if (isMeter) {
         final actUp = action.toUpperCase().trim();
-        if (actUp == "METER_POWER_ON" || actUp == "METER_ON" || actUp == "TURN_ON" || actUp == "1") {
+        if (actUp == "METER_POWER_ON" ||
+            actUp == "METER_ON" ||
+            actUp == "TURN_ON" ||
+            actUp == "1") {
           meterRawCode = "1";
-        } else if (actUp == "METER_POWER_OFF" || actUp == "METER_OFF" || actUp == "TURN_OFF" || actUp == "2") {
+        } else if (actUp == "METER_POWER_OFF" ||
+            actUp == "METER_OFF" ||
+            actUp == "TURN_OFF" ||
+            actUp == "2") {
           meterRawCode = "2";
         } else if (actUp == "RESET" || actUp == "METER_RESET" || actUp == "3") {
           meterRawCode = "3";
-        } else if (actUp == "DAILY_CLOSING" || actUp == "CLOSE_DAILY_KWH" || actUp == "4") {
+        } else if (actUp == "DAILY_CLOSING" ||
+            actUp == "CLOSE_DAILY_KWH" ||
+            actUp == "4") {
           meterRawCode = "4";
         } else if (actUp == "ACK_FAULT" || actUp == "6") {
           meterRawCode = "6";
@@ -1675,21 +1942,33 @@ class IoTGatewayClient {
           meterRawCode = "7";
         } else if (actUp == "STOP_TELEMETRY" || actUp == "8") {
           meterRawCode = "8";
-        } else if (actUp == "CONFIG_METER_LIMITS" || actUp == "CONFIG_POWER_LIMIT" || actUp == "9") {
+        } else if (actUp == "CONFIG_METER_LIMITS" ||
+            actUp == "CONFIG_POWER_LIMIT" ||
+            actUp == "9") {
           meterRawCode = "9";
           meterJsonPayload = jsonEncode({
             'cmd': 9,
-            'max_voltage': parameters?['max_voltage'] ?? device?.currentProperties['max_voltage'] ?? 250,
-            'min_voltage': parameters?['min_voltage'] ?? device?.currentProperties['min_voltage'] ?? 190,
-            'max_current': parameters?['max_current'] ?? device?.currentProperties['max_current'] ?? 63,
-            'max_power': parameters?['max_power'] ?? parameters?['power_limit_w'] ?? device?.currentProperties['max_power'] ?? 12000,
+            'max_voltage': parameters?['max_voltage'] ??
+                device?.currentProperties['max_voltage'] ??
+                250,
+            'min_voltage': parameters?['min_voltage'] ??
+                device?.currentProperties['min_voltage'] ??
+                190,
+            'max_current': parameters?['max_current'] ??
+                device?.currentProperties['max_current'] ??
+                63,
+            'max_power': parameters?['max_power'] ??
+                parameters?['power_limit_w'] ??
+                device?.currentProperties['max_power'] ??
+                12000,
           });
         }
       }
 
       // Ưu tiên tuyệt đối luồng Offline BLE 2 chiều ĐỘNG từ Protocol Registry (/protocol -> GET /api/protocols/catalog)
       final dynamicAction = isSocket ? resolvedSocketAction : action;
-      final dynamicResult = await BleDeviceControlService().sendDynamicOfflineCommand(
+      final dynamicResult =
+          await BleDeviceControlService().sendDynamicOfflineCommand(
         hardwareId: hardwareId,
         action: dynamicAction,
         rawCommand: isBms
@@ -1707,13 +1986,20 @@ class IoTGatewayClient {
 
       // Fallback legacy khi App lần đầu chạy offline chưa kịp tải catalog từ Backend
       if (isSocket) {
-        final sAction = (resolvedSocketAction == "TURN_ON" || resolvedSocketAction == "ON" || resolvedSocketAction == "13" || resolvedSocketAction == "1")
+        final sAction = (resolvedSocketAction == "TURN_ON" ||
+                resolvedSocketAction == "ON" ||
+                resolvedSocketAction == "13" ||
+                resolvedSocketAction == "1")
             ? "13"
             : (resolvedSocketAction == "STOP" || resolvedSocketAction == "3")
                 ? "3"
-                : (resolvedSocketAction == "RF_SETUP" || resolvedSocketAction == "RF_PAIR_NEW" || resolvedSocketAction == "11")
+                : (resolvedSocketAction == "RF_SETUP" ||
+                        resolvedSocketAction == "RF_PAIR_NEW" ||
+                        resolvedSocketAction == "11")
                     ? "11"
-                    : (resolvedSocketAction == "RF_CLEAR" || resolvedSocketAction == "RF_CLEAR_ALL" || resolvedSocketAction == "12")
+                    : (resolvedSocketAction == "RF_CLEAR" ||
+                            resolvedSocketAction == "RF_CLEAR_ALL" ||
+                            resolvedSocketAction == "12")
                         ? "12"
                         : "14";
         return BleDeviceControlService().sendSocketAction(
@@ -1728,17 +2014,25 @@ class IoTGatewayClient {
           command: bmsCmd,
         );
       } else if (!isMeter && !isCamera) {
-        final String? bleAction = (action == "OPEN_DOOR" || action == "OPEN" || action == "1")
+        final String? bleAction = (action == "OPEN_DOOR" ||
+                action == "OPEN" ||
+                action == "1")
             ? "1"
             : (action == "CLOSE_DOOR" || action == "CLOSE" || action == "2")
                 ? "2"
                 : (action == "STOP_DOOR" || action == "STOP" || action == "3")
                     ? "3"
-                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6")
+                    : (action == "REVERSE_DIRECTION" ||
+                            action == "REVERSE_DOOR" ||
+                            action == "6")
                         ? "6"
-                        : (action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11")
+                        : (action == "RF_SETUP" ||
+                                action == "RF_PAIR_NEW" ||
+                                action == "11")
                             ? "11"
-                            : (action == "RF_CLEAR" || action == "RF_CLEAR_ALL" || action == "12")
+                            : (action == "RF_CLEAR" ||
+                                    action == "RF_CLEAR_ALL" ||
+                                    action == "12")
                                 ? "12"
                                 : null;
         if (bleAction != null) {
@@ -1778,42 +2072,63 @@ class IoTGatewayClient {
                 ? "CLOSE"
                 : action == "STOP_DOOR"
                     ? "STOP"
-                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || (action == "6" && !isMeter))
+                    : (action == "REVERSE_DIRECTION" ||
+                            action == "REVERSE_DOOR" ||
+                            (action == "6" && !isMeter))
                         ? "REVERSE_DIRECTION"
                         : action == "TOGGLE_RELAY"
                             ? resolvedSocketAction
                             : action;
 
+        final bool isViewerStreamCmd = beAction == "START_TELEMETRY" ||
+            beAction == "STOP_TELEMETRY" ||
+            beAction == "STREAM_START" ||
+            beAction == "STREAM_STOP" ||
+            (isMeter && (beAction == "7" || beAction == "8")) ||
+            (isCamera && (beAction == "13" || beAction == "14"));
+
         final Map<String, dynamic> enrichedParams = {
           ...(parameters ?? {}),
-          if ((beAction == "STOP" || beAction == "OPEN" || beAction == "CLOSE") && device != null)
+          if ((beAction == "STOP" ||
+                  beAction == "OPEN" ||
+                  beAction == "CLOSE") &&
+              device != null)
             'position_percent': device.positionPercent,
+          if (isViewerStreamCmd)
+            'viewerId':
+                '${AuthService().currentUser?.id ?? "guest"}:$_clientSessionId',
         };
 
-        final httpTimeoutMs = DeviceProvisioningCatalog.resolveHttpTimeoutMs(hardwareId, beAction);
+        final httpTimeoutMs = DeviceProvisioningCatalog.resolveHttpTimeoutMs(
+            hardwareId, beAction);
         final userToken = AuthService().token ?? '';
-        final res = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/api/devices/control'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $userToken',
-            if (stepUpToken != null && stepUpToken.isNotEmpty) 'X-StepUp-Token': stepUpToken,
-          },
-          body: jsonEncode({
-            'hardwareId': hardwareId,
-            'command': beAction,
-            'action': beAction,
-            'parameters': enrichedParams,
-            if (stepUpToken != null && stepUpToken.isNotEmpty) 'stepUpToken': stepUpToken,
-          }),
-        ).timeout(Duration(milliseconds: httpTimeoutMs));
+        final res = await http
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/api/devices/control'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $userToken',
+                if (stepUpToken != null && stepUpToken.isNotEmpty)
+                  'X-StepUp-Token': stepUpToken,
+              },
+              body: jsonEncode({
+                'hardwareId': hardwareId,
+                'command': beAction,
+                'action': beAction,
+                'parameters': enrichedParams,
+                if (stepUpToken != null && stepUpToken.isNotEmpty)
+                  'stepUpToken': stepUpToken,
+              }),
+            )
+            .timeout(Duration(milliseconds: httpTimeoutMs));
 
         bool isSuccess = false;
         bool deviceStillOnlineFromServer = false;
         String? errorMessage;
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);
-          final innerResult = data['result'] is Map ? data['result'] as Map : null;
+          final innerResult =
+              data['result'] is Map ? data['result'] as Map : null;
           if (data['cryptoSignature'] != null) {
             cryptoSig = data['cryptoSignature'].toString();
           }
@@ -1840,12 +2155,17 @@ class IoTGatewayClient {
             childLockFromServer = innerResult!['is_child_lock'] as bool;
           }
           final bool outerOk = data['success'] == true;
-          final bool innerOk = innerResult == null || innerResult['success'] != false;
+          final bool innerOk =
+              innerResult == null || innerResult['success'] != false;
           if (outerOk && innerOk) {
             isSuccess = true;
           } else {
-            deviceStillOnlineFromServer = data['deviceStillOnline'] == true || innerResult?['deviceStillOnline'] == true;
-            errorMessage = data['error'] ?? innerResult?['message'] ?? data['message'] ?? 'Không thể điều khiển thiết bị. Vui lòng kiểm tra kết nối.';
+            deviceStillOnlineFromServer = data['deviceStillOnline'] == true ||
+                innerResult?['deviceStillOnline'] == true;
+            errorMessage = data['error'] ??
+                innerResult?['message'] ??
+                data['message'] ??
+                'Không thể điều khiển thiết bị. Vui lòng kiểm tra kết nối.';
           }
         } else if (res.statusCode == 403) {
           // Lỗi phân quyền / ngoài khung giờ -> KHÔNG fallback BLE
@@ -1853,15 +2173,20 @@ class IoTGatewayClient {
           return CommandResult(
             success: false,
             latencyMs: 25,
-            message: data['error'] ?? 'Bạn không có quyền thực hiện thao tác này',
+            message:
+                data['error'] ?? 'Bạn không có quyền thực hiện thao tác này',
             cryptoSignature: cryptoSig,
           );
         } else {
           try {
             final data = jsonDecode(res.body);
-            final innerResult = data['result'] is Map ? data['result'] as Map : null;
-            deviceStillOnlineFromServer = data['deviceStillOnline'] == true || innerResult?['deviceStillOnline'] == true;
-            errorMessage = data['error'] ?? data['message'] ?? 'Không thể điều khiển thiết bị. Vui lòng thử lại.';
+            final innerResult =
+                data['result'] is Map ? data['result'] as Map : null;
+            deviceStillOnlineFromServer = data['deviceStillOnline'] == true ||
+                innerResult?['deviceStillOnline'] == true;
+            errorMessage = data['error'] ??
+                data['message'] ??
+                'Không thể điều khiển thiết bị. Vui lòng thử lại.';
           } catch (_) {
             errorMessage = 'Không thể điều khiển thiết bị. Vui lòng thử lại.';
           }
@@ -1870,7 +2195,8 @@ class IoTGatewayClient {
         // Cloud không nhận được ACK từ thiết bị:
         // - Nếu BE xác minh mạch VẪN ONLINE (mạng chập chờn) -> KHÔNG vội lật sang Offline, báo người dùng thử lại!
         // - Riêng học tay cầm RF (RF_SETUP / cmd 11) đang Online mà timeout 10s -> KHÔNG đánh dấu thiết bị offline và không kéo dài thêm BLE fallback
-        final bool isRfSetupCmd = action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11";
+        final bool isRfSetupCmd =
+            action == "RF_SETUP" || action == "RF_PAIR_NEW" || action == "11";
         if (!isSuccess) {
           if (isRfSetupCmd) {
             return CommandResult(
@@ -1884,7 +2210,8 @@ class IoTGatewayClient {
             return CommandResult(
               success: false,
               latencyMs: netLatency,
-              message: errorMessage ?? 'Thiết bị phản hồi chậm hoặc mạng chập chờn, vui lòng thử lại.',
+              message: errorMessage ??
+                  'Thiết bị phản hồi chậm hoặc mạng chập chờn, vui lòng thử lại.',
               cryptoSignature: cryptoSig,
             );
           }
@@ -1903,7 +2230,8 @@ class IoTGatewayClient {
               latencyMs: netLatency,
               message: supportsBleControl
                   ? 'Thiết bị không phản hồi qua mạng và không tìm thấy qua Bluetooth gần đây.'
-                  : (errorMessage ?? 'Thiết bị đang ngoại tuyến hoặc không phản hồi.'),
+                  : (errorMessage ??
+                      'Thiết bị đang ngoại tuyến hoặc không phản hồi.'),
               cryptoSignature: cryptoSig,
             );
           }
@@ -1932,7 +2260,8 @@ class IoTGatewayClient {
     }
 
     if (device != null) {
-      final nowStr = "${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year} ${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}:${DateTime.now().second.toString().padLeft(2, '0')}";
+      final nowStr =
+          "${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year} ${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}:${DateTime.now().second.toString().padLeft(2, '0')}";
 
       if (action == "OPEN_DOOR") {
         if (device.isChildLockActive) {
@@ -2008,11 +2337,18 @@ class IoTGatewayClient {
           cryptoSignature: cryptoSig,
         );
       } else if (action == "SET_POSITION") {
-        final target = (parameters?["position"] as num?)?.toInt().clamp(0, 100) ?? 50;
+        final target =
+            (parameters?["position"] as num?)?.toInt().clamp(0, 100) ?? 50;
         if (target > device.positionPercent) {
-          startDoorMotion(hardwareId: hardwareId, direction: "OPEN", targetPercent: target.toDouble());
+          startDoorMotion(
+              hardwareId: hardwareId,
+              direction: "OPEN",
+              targetPercent: target.toDouble());
         } else if (target < device.positionPercent) {
-          startDoorMotion(hardwareId: hardwareId, direction: "CLOSE", targetPercent: target.toDouble());
+          startDoorMotion(
+              hardwareId: hardwareId,
+              direction: "CLOSE",
+              targetPercent: target.toDouble());
         } else {
           device.positionPercent = target;
           _persistDoorPositionState(device);
@@ -2024,10 +2360,13 @@ class IoTGatewayClient {
           message: "Đang di chuyển cửa cuốn tới vị trí $target%...",
           cryptoSignature: cryptoSig,
         );
-      } else if ((action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || (action == "6" && !isMeter)) &&
+      } else if ((action == "REVERSE_DIRECTION" ||
+              action == "REVERSE_DOOR" ||
+              (action == "6" && !isMeter)) &&
           device.category == DeviceCategory.rollerDoor) {
         device.isReverseDirection = !device.isReverseDirection;
-        device.currentProperties['is_reverse_direction'] = device.isReverseDirection;
+        device.currentProperties['is_reverse_direction'] =
+            device.isReverseDirection;
         unawaited(saveDevicesToLocalCache());
         _deviceUpdateStream.add(device);
         return CommandResult(
@@ -2056,18 +2395,25 @@ class IoTGatewayClient {
           cryptoSignature: cryptoSig,
         );
       } else if (action == "UPDATE_TIMEOUTS") {
-        device.openTimeoutSeconds = parameters?["openTimeout"] ?? device.openTimeoutSeconds;
-        device.closeTimeoutSeconds = parameters?["closeTimeout"] ?? device.closeTimeoutSeconds;
+        device.openTimeoutSeconds =
+            parameters?["openTimeout"] ?? device.openTimeoutSeconds;
+        device.closeTimeoutSeconds =
+            parameters?["closeTimeout"] ?? device.closeTimeoutSeconds;
         _deviceUpdateStream.add(device);
       } else if (action == "UPDATE_ACCESS_CONTROL") {
-        device.isAccessLimitActive = parameters?["isActive"] ?? device.isAccessLimitActive;
-        device.accessStartTime = parameters?["startTime"] ?? device.accessStartTime;
+        device.isAccessLimitActive =
+            parameters?["isActive"] ?? device.isAccessLimitActive;
+        device.accessStartTime =
+            parameters?["startTime"] ?? device.accessStartTime;
         device.accessEndTime = parameters?["endTime"] ?? device.accessEndTime;
         if (parameters?["days"] != null) {
           device.accessDays = List<bool>.from(parameters!["days"]);
         }
       } else if (isMeter &&
-          (action == "METER_POWER_ON" || action == "METER_ON" || action == "TURN_ON" || action == "1")) {
+          (action == "METER_POWER_ON" ||
+              action == "METER_ON" ||
+              action == "TURN_ON" ||
+              action == "1")) {
         device.currentProperties['is_meter_on'] = true;
         device.currentProperties['relay_status'] = 'ON';
         device.currentProperties['power_status'] = 'ON';
@@ -2080,7 +2426,10 @@ class IoTGatewayClient {
           cryptoSignature: cryptoSig,
         );
       } else if (isMeter &&
-          (action == "METER_POWER_OFF" || action == "METER_OFF" || action == "TURN_OFF" || action == "2")) {
+          (action == "METER_POWER_OFF" ||
+              action == "METER_OFF" ||
+              action == "TURN_OFF" ||
+              action == "2")) {
         device.currentProperties['is_meter_on'] = false;
         device.currentProperties['relay_status'] = 'OFF';
         device.currentProperties['power_status'] = 'OFF';
@@ -2092,7 +2441,8 @@ class IoTGatewayClient {
           message: "Đã ngắt nguồn công tơ điện",
           cryptoSignature: cryptoSig,
         );
-      } else if (isMeter && (action == "RESET" || action == "METER_RESET" || action == "3")) {
+      } else if (isMeter &&
+          (action == "RESET" || action == "METER_RESET" || action == "3")) {
         applySmartMeterJsonPayload(hardwareId, const {'cmd': 3});
         unawaited(saveDevicesToLocalCache());
         return CommandResult(
@@ -2128,14 +2478,22 @@ class IoTGatewayClient {
           message: "Đã dừng luồng dữ liệu liên tục",
           cryptoSignature: cryptoSig,
         );
-      } else if (isMeter && (action == "CONFIG_METER_LIMITS" || action == "CONFIG_POWER_LIMIT" || action == "9")) {
+      } else if (isMeter &&
+          (action == "CONFIG_METER_LIMITS" ||
+              action == "CONFIG_POWER_LIMIT" ||
+              action == "9")) {
         applySmartMeterJsonPayload(hardwareId, {
           'cmd': 9,
-          if (parameters?['max_voltage'] != null) 'max_voltage': parameters!['max_voltage'],
-          if (parameters?['min_voltage'] != null) 'min_voltage': parameters!['min_voltage'],
-          if (parameters?['max_current'] != null) 'max_current': parameters!['max_current'],
-          if (parameters?['max_power'] != null) 'max_power': parameters!['max_power'],
-          if (parameters?['power_limit_w'] != null && parameters?['max_power'] == null)
+          if (parameters?['max_voltage'] != null)
+            'max_voltage': parameters!['max_voltage'],
+          if (parameters?['min_voltage'] != null)
+            'min_voltage': parameters!['min_voltage'],
+          if (parameters?['max_current'] != null)
+            'max_current': parameters!['max_current'],
+          if (parameters?['max_power'] != null)
+            'max_power': parameters!['max_power'],
+          if (parameters?['power_limit_w'] != null &&
+              parameters?['max_power'] == null)
             'max_power': parameters!['power_limit_w'],
         });
         unawaited(saveDevicesToLocalCache());
@@ -2145,8 +2503,12 @@ class IoTGatewayClient {
           message: "Đã lưu cấu hình thông số bảo vệ công tơ",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "TOGGLE_RELAY" || action == "TURN_ON" || action == "TURN_OFF") {
-        final bool turnOn = action == "TURN_ON" ? true : (action == "TURN_OFF" ? false : !device.isRelayOn);
+      } else if (action == "TOGGLE_RELAY" ||
+          action == "TURN_ON" ||
+          action == "TURN_OFF") {
+        final bool turnOn = action == "TURN_ON"
+            ? true
+            : (action == "TURN_OFF" ? false : !device.isRelayOn);
         device.isRelayOn = turnOn;
         final currentActor = AuthService().currentUser?.fullName ?? "Chủ nhà";
         device.auditLogs.insert(
@@ -2185,7 +2547,11 @@ class IoTGatewayClient {
           message: "Đã dừng thiết bị",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "RF_SETUP" || action == "RF_CLEAR" || action == "RF_PAIR_NEW" || action == "RF_CLEAR_ALL" || action == "RF_DELETE_ONE") {
+      } else if (action == "RF_SETUP" ||
+          action == "RF_CLEAR" ||
+          action == "RF_PAIR_NEW" ||
+          action == "RF_CLEAR_ALL" ||
+          action == "RF_DELETE_ONE") {
         final isSetup = action == "RF_SETUP" || action == "RF_PAIR_NEW";
         final currentActor = AuthService().currentUser?.fullName ?? "Chủ nhà";
 
@@ -2196,9 +2562,12 @@ class IoTGatewayClient {
             final item = rawList[i];
             if (item is Map) {
               currentRemotes.add({
-                'rfId': (item['rfId'] ?? item['id'] ?? 'RF-${i + 1}').toString().trim(),
+                'rfId': (item['rfId'] ?? item['id'] ?? 'RF-${i + 1}')
+                    .toString()
+                    .trim(),
                 'name': (item['name'] ?? 'Tay cầm ${i + 1}').toString().trim(),
-                if (item['createdAt'] != null) 'createdAt': item['createdAt'].toString(),
+                if (item['createdAt'] != null)
+                  'createdAt': item['createdAt'].toString(),
               });
             }
           }
@@ -2207,13 +2576,16 @@ class IoTGatewayClient {
         if (rfRemotesFromServer != null) {
           currentRemotes = rfRemotesFromServer;
         } else if (isSetup) {
-          final newRfId = (learnedRfIdFromServer != null && learnedRfIdFromServer.trim().isNotEmpty)
+          final newRfId = (learnedRfIdFromServer != null &&
+                  learnedRfIdFromServer.trim().isNotEmpty)
               ? learnedRfIdFromServer.trim()
               : "RF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}";
           learnedRfIdFromServer = newRfId;
           if (!currentRemotes.any((r) => r['rfId']?.toString() == newRfId)) {
             int nextNum = currentRemotes.length + 1;
-            final usedNames = currentRemotes.map((r) => (r['name'] ?? '').toString().toLowerCase()).toSet();
+            final usedNames = currentRemotes
+                .map((r) => (r['name'] ?? '').toString().toLowerCase())
+                .toSet();
             while (usedNames.contains('tay cầm $nextNum')) {
               nextNum++;
             }
@@ -2229,7 +2601,8 @@ class IoTGatewayClient {
           if (reqRfId == 12 || reqRfIdStr == '12' || action == "RF_CLEAR_ALL") {
             currentRemotes = [];
           } else {
-            currentRemotes.removeWhere((r) => r['rfId']?.toString().trim() == reqRfIdStr);
+            currentRemotes
+                .removeWhere((r) => r['rfId']?.toString().trim() == reqRfIdStr);
           }
         }
 
@@ -2260,13 +2633,19 @@ class IoTGatewayClient {
           deletedRfId: deletedRfIdFromServer ?? parameters?['rfId'],
           rfRemotes: currentRemotes,
         );
-      } else if (action == "STREAM_START" || action == "TAKE_SNAPSHOT" || action == "STREAM_STOP") {
+      } else if (action == "STREAM_START" ||
+          action == "TAKE_SNAPSHOT" ||
+          action == "STREAM_STOP") {
         final currentActor = AuthService().currentUser?.fullName ?? "Chủ nhà";
         device.auditLogs.insert(
           0,
           AuditLog(
             time: nowStr,
-            action: action == "STREAM_START" ? "Kích hoạt Stream Camera" : action == "STREAM_STOP" ? "Dừng Stream Camera" : "Chụp ảnh Snapshot Camera",
+            action: action == "STREAM_START"
+                ? "Kích hoạt Stream Camera"
+                : action == "STREAM_STOP"
+                    ? "Dừng Stream Camera"
+                    : "Chụp ảnh Snapshot Camera",
             actionCode: action == "STREAM_STOP" ? 14 : 13,
             triggeredBy: currentActor,
             deviceCode: device.hardwareId,

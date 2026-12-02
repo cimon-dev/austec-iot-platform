@@ -465,6 +465,11 @@ export class DeviceOperationsController {
            RETURNING *`,
           [resolvedHwId, resolvedHwId, targetUser.id, ownerFullName, ownerPhone, finalName, finalLocation, resolvedDeviceType, resolvedModelName, finalLat, finalLng]
         );
+        // Nếu thiết bị từng thuộc tài khoản khác (reset cứng mạch ghép lại sang chủ mới) -> thu hồi toàn bộ quyền cũ để không bị trùng chủ/xem lậu
+        await this.client.query(
+          `DELETE FROM device_permissions WHERE LOWER(hardware_id) = LOWER($1) AND user_id <> $2`,
+          [resolvedHwId, targetUser.id]
+        );
         const permId = `PERM-${resolvedHwId}-${targetUser.id.slice(0, 8)}`;
         await this.client.query(
           `INSERT INTO device_permissions (id, hardware_id, user_id, member_name, phone_number, role, can_control, can_view_history, can_child_lock, can_config, created_at)
@@ -472,6 +477,17 @@ export class DeviceOperationsController {
            ON CONFLICT (id) DO UPDATE SET can_control = true, can_child_lock = true, can_config = true, role = 'OWNER', member_name = EXCLUDED.member_name, phone_number = EXCLUDED.phone_number`,
           [permId, resolvedHwId, targetUser.id, ownerFullName, ownerPhone]
         );
+        // Thông báo realtime để App của chủ cũ (nếu đang mở) tự gỡ thiết bị khỏi danh sách ngay lập tức
+        this.wss?.clients?.forEach((c: any) => {
+          if (c.readyState === WebSocket.OPEN) {
+            c.send(JSON.stringify({
+              type: 'MEMBER_REVOKED',
+              hardwareId: resolvedHwId,
+              newOwnerId: targetUser.id,
+              timestamp: new Date().toISOString(),
+            }));
+          }
+        });
         const inst = instRes.rows[0];
         const warrantyUntil = formatSafeDate(inst?.warranty_end_at, '2028-10-23');
         const warrantyCode = `EW-${resolvedHwId.replace(/-/g, '').toUpperCase()}-24M`;
@@ -1431,27 +1447,34 @@ export class DeviceOperationsController {
         );
       }
 
-      const wsCmdUpper = (command || '').toUpperCase();
-      const wsDoorState =
-        wsCmdUpper === 'OPEN' || wsCmdUpper === 'OPEN_DOOR' || wsCmdUpper === '1'
-          ? 'OPENING'
-          : wsCmdUpper === 'CLOSE' || wsCmdUpper === 'CLOSE_DOOR' || wsCmdUpper === '2'
-          ? 'CLOSING'
-          : wsCmdUpper === 'STOP' || wsCmdUpper === 'STOP_DOOR' || wsCmdUpper === '3'
-          ? 'STOPPED'
-          : command;
+      // Nếu lệnh STOP_TELEMETRY / STREAM_STOP bị bỏ qua do vẫn còn người khác đang xem -> không broadcast ngắt trạng thái xuống các App khác
+      if (!result.skippedHardwareDispatch) {
+        const wsCmdUpper = (command || '').toUpperCase();
+        const wsDoorState =
+          wsCmdUpper === 'OPEN' || wsCmdUpper === 'OPEN_DOOR' || wsCmdUpper === '1'
+            ? 'OPENING'
+            : wsCmdUpper === 'CLOSE' || wsCmdUpper === 'CLOSE_DOOR' || wsCmdUpper === '2'
+            ? 'CLOSING'
+            : wsCmdUpper === 'STOP' || wsCmdUpper === 'STOP_DOOR' || wsCmdUpper === '3'
+            ? 'STOPPED'
+            : command;
 
-      this.wss?.clients?.forEach((c: any) => {
-        if (c.readyState === WebSocket.OPEN) {
-          c.send(JSON.stringify({
-            type: 'DEVICE_STATE_CHANGE',
-            hardwareId,
-            state: { door_state: wsDoorState, open_state: wsDoorState, timestamp: new Date().toISOString() },
-          }));
-        }
+        this.wss?.clients?.forEach((c: any) => {
+          if (c.readyState === WebSocket.OPEN) {
+            c.send(JSON.stringify({
+              type: 'DEVICE_STATE_CHANGE',
+              hardwareId,
+              state: { door_state: wsDoorState, open_state: wsDoorState, timestamp: new Date().toISOString() },
+            }));
+          }
+        });
+      }
+
+      res.json({
+        success: true,
+        result,
+        ...(result.activeViewerCount !== undefined ? { activeViewerCount: result.activeViewerCount } : {}),
       });
-
-      res.json({ success: true, result });
     } catch (e: any) {
       res.status(400).json({ success: false, error: e.message });
     }

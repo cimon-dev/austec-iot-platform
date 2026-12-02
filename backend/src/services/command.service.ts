@@ -29,15 +29,85 @@ export interface CommandResponse {
   resolvedDownlinkTopic?: string;
   resolvedCategory?: string;
   resolvedModelCode?: string;
+  activeViewerCount?: number;
+  skippedHardwareDispatch?: boolean;
+}
+
+type StreamKind = 'METER_TELEMETRY' | 'CAMERA_STREAM';
+
+interface ActiveViewerEntry {
+  viewerKey: string;
+  actorId: string;
+  hardwareId: string;
+  streamKind: StreamKind;
+  stopCode: string;
+  downlinkTopic?: string;
+  lastSeenMs: number;
 }
 
 export class CommandService {
+  private static readonly VIEWER_TTL_MS = 5 * 60 * 1000; // 5 phút tự dọn nếu app sập nguồn / mất mạng ngang
+  private activeStreamViewers = new Map<string, Map<string, ActiveViewerEntry>>();
+  private viewerSweepTimer?: ReturnType<typeof setInterval>;
+
   constructor(
     private blackboxService: BlackboxService,
     private hotCache: HotCacheClient,
     private mqttGateway?: MqttGateway,
     private protocolRegistry?: ProtocolRegistryService
-  ) { }
+  ) {
+    this.startViewerSweepTimer();
+  }
+
+  private startViewerSweepTimer() {
+    if (this.viewerSweepTimer) return;
+    this.viewerSweepTimer = setInterval(() => {
+      void this.sweepExpiredViewers();
+    }, 30000);
+    this.viewerSweepTimer.unref?.();
+  }
+
+  private async sweepExpiredViewers() {
+    const now = Date.now();
+    for (const [bucketKey, viewers] of this.activeStreamViewers.entries()) {
+      let sampleEntry: ActiveViewerEntry | undefined;
+      for (const [vKey, entry] of viewers.entries()) {
+        sampleEntry = entry;
+        if (now - entry.lastSeenMs > CommandService.VIEWER_TTL_MS) {
+          viewers.delete(vKey);
+        }
+      }
+      if (viewers.size === 0) {
+        this.activeStreamViewers.delete(bucketKey);
+        if (sampleEntry && this.mqttGateway) {
+          console.log(
+            `[CommandService] 🧹 [${sampleEntry.hardwareId}] Hết phiên xem ${sampleEntry.streamKind} (TTL) -> tự gửi mã dừng ${sampleEntry.stopCode} xuống mạch`
+          );
+          try {
+            await this.mqttGateway.publishAction(
+              sampleEntry.actorId,
+              sampleEntry.hardwareId,
+              sampleEntry.stopCode,
+              sampleEntry.downlinkTopic
+            );
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  private resolveViewerKey(req: CommandRequest): string {
+    const explicit = req.params?.viewerId ?? req.params?.clientSessionId ?? req.params?.sessionId;
+    if (explicit !== undefined && explicit !== null && String(explicit).trim() !== '') {
+      return String(explicit).trim();
+    }
+    return `${req.actorId || 'anon'}:${req.actorIp || 'default'}`;
+  }
+
+  public getActiveViewerCount(streamKind: StreamKind, hardwareId: string): number {
+    const bucketKey = `${streamKind}:${hardwareId.trim().toLowerCase()}`;
+    return this.activeStreamViewers.get(bucketKey)?.size ?? 0;
+  }
 
   public setMqttGateway(gateway: MqttGateway) {
     this.mqttGateway = gateway;
@@ -253,6 +323,113 @@ export class CommandService {
     const skipStrictAck = ackMode !== 'STRICT_2WAY_ACK';
     const canonicalAction = (resolvedSpec?.canonicalAction || req.command || '').trim().toUpperCase();
 
+    // 2.5. Quản lý đồng bộ nhiều người cùng xem (Multi-Viewer Reference Counting)
+    // Áp dụng cho cả Công tơ điện tử (cmd 7/8) và Camera (STREAM_START 13 / STREAM_STOP 14):
+    // - Người đầu tiên vào (0 -> 1): gửi lệnh BẬT luồng xuống mạch.
+    // - Người thứ 2+ vào (1 -> 2+): mạch đang chạy sẵn -> KHÔNG ngắt/reset mạch, đồng bộ xem chung luôn.
+    // - Một người thoát nhưng vẫn còn người khác (2 -> 1): KHÔNG gửi lệnh DỪNG xuống mạch.
+    // - Người cuối cùng thoát (1 -> 0): mới gửi lệnh DỪNG (cmd 8 / cmd 14) xuống mạch.
+    const isMeterStart = isMeter && (canonicalAction === 'START_TELEMETRY' || actionCode === '7');
+    const isMeterStop = isMeter && (canonicalAction === 'STOP_TELEMETRY' || actionCode === '8');
+    const isCamStart =
+      isCamera &&
+      (canonicalAction === 'STREAM_START' || req.command === 'STREAM_START' || req.command === 'START_STREAM' || actionCode === '13') &&
+      req.command !== 'TAKE_SNAPSHOT';
+    const isCamStop =
+      isCamera &&
+      (canonicalAction === 'STREAM_STOP' || req.command === 'STREAM_STOP' || req.command === 'STOP_STREAM' || actionCode === '14');
+
+    const streamKind: StreamKind | null =
+      (isMeterStart || isMeterStop) ? 'METER_TELEMETRY' : ((isCamStart || isCamStop) ? 'CAMERA_STREAM' : null);
+    let activeViewerCount: number | undefined;
+
+    if (streamKind) {
+      const bucketKey = `${streamKind}:${req.hardwareId.trim().toLowerCase()}`;
+      const viewerKey = this.resolveViewerKey(req);
+      const now = Date.now();
+      let viewers = this.activeStreamViewers.get(bucketKey);
+      if (viewers) {
+        for (const [k, v] of viewers.entries()) {
+          if (now - v.lastSeenMs > CommandService.VIEWER_TTL_MS) {
+            viewers.delete(k);
+          }
+        }
+      }
+
+      if (isMeterStart || isCamStart) {
+        const wasActive = Boolean(viewers && viewers.size > 0);
+        if (!viewers) {
+          viewers = new Map<string, ActiveViewerEntry>();
+          this.activeStreamViewers.set(bucketKey, viewers);
+        }
+        viewers.set(viewerKey, {
+          viewerKey,
+          actorId: req.actorId,
+          hardwareId: req.hardwareId,
+          streamKind,
+          stopCode: isMeterStart ? '8' : '14',
+          downlinkTopic: resolvedSpec?.downlinkTopic,
+          lastSeenMs: now,
+        });
+        activeViewerCount = viewers.size;
+
+        const lastHbMs = currentState?.lastHeartbeat ? new Date(currentState.lastHeartbeat).getTime() : 0;
+        const recentlyAlive = Boolean(currentState?.isOnline && lastHbMs > 0 && now - lastHbMs < 60000);
+        if (wasActive && recentlyAlive) {
+          const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
+          console.log(
+            `[CommandService] 👥 [${req.hardwareId}] Viewer ${viewerKey} tham gia xem chung ${streamKind} (tổng ${activeViewerCount} người) -> tái sử dụng luồng đang chạy.`
+          );
+          return {
+            success: true,
+            ackStatus: 'SUCCESS',
+            latencyMs,
+            message: `Đang đồng bộ luồng xem trực tiếp (${activeViewerCount} người đang xem).`,
+            activeViewerCount,
+            skippedHardwareDispatch: true,
+            resolvedActionCode: actionCode,
+            resolvedCanonicalAction: canonicalAction,
+            resolvedDownlinkTopic: resolvedSpec?.downlinkTopic,
+            resolvedCategory: resolvedSpec?.category,
+            resolvedModelCode: resolvedSpec?.device.modelCode,
+          };
+        }
+        console.log(
+          `[CommandService] ▶️ [${req.hardwareId}] Viewer ${viewerKey} mở luồng ${streamKind} (tổng ${activeViewerCount} người) -> gửi mã ${actionCode} xuống mạch.`
+        );
+      } else if (isMeterStop || isCamStop) {
+        if (viewers) {
+          viewers.delete(viewerKey);
+          activeViewerCount = viewers.size;
+          if (viewers.size > 0) {
+            const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
+            console.log(
+              `[CommandService] 👥 [${req.hardwareId}] Viewer ${viewerKey} rời phiên xem ${streamKind}, vẫn còn ${viewers.size} người -> GIỮ NGUYÊN luồng trên mạch (không gửi mã ${actionCode}).`
+            );
+            return {
+              success: true,
+              ackStatus: 'SUCCESS',
+              latencyMs,
+              message: `Đã rời phiên xem (vẫn giữ luồng cho ${viewers.size} người khác đang xem).`,
+              activeViewerCount: viewers.size,
+              skippedHardwareDispatch: true,
+              resolvedActionCode: actionCode,
+              resolvedCanonicalAction: canonicalAction,
+              resolvedDownlinkTopic: resolvedSpec?.downlinkTopic,
+              resolvedCategory: resolvedSpec?.category,
+              resolvedModelCode: resolvedSpec?.device.modelCode,
+            };
+          }
+          this.activeStreamViewers.delete(bucketKey);
+        } else {
+          activeViewerCount = 0;
+        }
+        console.log(
+          `[CommandService] ⏹️ [${req.hardwareId}] Người xem cuối cùng (${viewerKey}) đã rời ${streamKind} -> gửi mã dừng ${actionCode} xuống mạch.`
+        );
+      }
+    }
+
     let rawAckPayload: string | undefined;
     if (this.mqttGateway) {
       const configuredMediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
@@ -462,6 +639,7 @@ export class CommandService {
       resolvedDownlinkTopic: resolvedSpec?.downlinkTopic,
       resolvedCategory: resolvedSpec?.category,
       resolvedModelCode: resolvedSpec?.device.modelCode,
+      ...(activeViewerCount !== undefined ? { activeViewerCount } : {}),
     };
   }
 }
