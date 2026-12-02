@@ -1136,24 +1136,43 @@ export class MqttGateway {
 
         if (isCameraAct) {
           const isStreaming = canonAction === 'STREAM_START' || actionVal === '13';
+          const ackFlashLed =
+            parsedActionJson?.flash_led !== undefined
+              ? (Number(parsedActionJson.flash_led) === 1 ? 1 : 0)
+              : (actionVal === '14' || canonAction === 'STREAM_STOP' ? 0 : undefined);
           console.log(`[MQTT Gateway] 📷 [${hwId}] Camera phản hồi trên pub/action: ${cleanPayload}`);
+          const existingCamCache = await this.hotCache.getDeviceState(hwId);
           const camProps: Record<string, any> = {
+            ...(existingCamCache?.currentProperties || {}),
             isOnline: true,
             ownerId: user,
             lastAction: actionVal,
             ...(canonAction === 'STREAM_START' || canonAction === 'STREAM_STOP' || actionVal === '13' || actionVal === '14'
               ? { is_streaming: isStreaming }
               : {}),
+            ...(ackFlashLed !== undefined ? { flash_led: ackFlashLed } : {}),
           };
-          await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: camProps, lastHeartbeat: new Date().toISOString() });
+          const patchProps: Record<string, any> = {
+            isOnline: true,
+            ownerId: user,
+            lastAction: actionVal,
+            ...(canonAction === 'STREAM_START' || canonAction === 'STREAM_STOP' || actionVal === '13' || actionVal === '14'
+              ? { is_streaming: isStreaming }
+              : {}),
+            ...(ackFlashLed !== undefined ? { flash_led: ackFlashLed } : {}),
+          };
+          const camStateObj = { isOnline: true, currentProperties: camProps, lastHeartbeat: new Date().toISOString() };
+          await this.hotCache.setDeviceState(hwId, camStateObj);
+          await this.hotCache.setDeviceState(hwId.toLowerCase(), camStateObj);
+          await this.hotCache.setDeviceState(hwId.toUpperCase(), camStateObj);
           try {
             await this.postgresService.query(
               `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || $2::jsonb WHERE LOWER(hardware_id) = LOWER($1)`,
-              [hwId, JSON.stringify(camProps)]
+              [hwId, JSON.stringify(patchProps)]
             );
           } catch (_) { }
           if (this.onStateChangeCallback) {
-            this.onStateChangeCallback(hwId, { ...camProps, isOnline: true, lastHeartbeat: new Date().toISOString() });
+            this.onStateChangeCallback(hwId, { ...patchProps, isOnline: true, lastHeartbeat: new Date().toISOString() });
           }
           this.resolvePendingAck(hwId, cleanPayload);
           return;

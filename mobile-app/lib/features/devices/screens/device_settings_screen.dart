@@ -34,6 +34,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
   // Danh sách lịch trình thực tế lưu trong thuộc tính thiết bị
   final List<Map<String, dynamic>> _schedules = [];
 
+  // Cấu hình & danh sách khung giờ bật đèn Flash cho Camera (mặc định 18:00 -> 06:00 hàng ngày)
+  String _cameraFlashMode = 'AUTO'; // 'AUTO' | 'ON' | 'OFF'
+  bool _flashScheduleEnabled = true;
+  final List<Map<String, dynamic>> _flashSchedules = [];
+
   bool _isSaving = false;
   bool _isDeleting = false;
   bool _isResettingMeter = false;
@@ -374,6 +379,30 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       }
     }
 
+    // Khởi tạo lịch đèn Flash Camera (mặc định mở đèn 18:00 tối -> 06:00 sáng hàng ngày)
+    final rawFlashMode = (widget.device.currentProperties['flash_mode'] ?? 'AUTO').toString().toUpperCase();
+    _cameraFlashMode = (rawFlashMode == 'ON' || rawFlashMode == 'OFF') ? rawFlashMode : 'AUTO';
+    _flashScheduleEnabled = widget.device.currentProperties['flash_schedule_enabled'] != false;
+    final rawFlashSchedules = widget.device.currentProperties['flash_schedules'];
+    if (rawFlashSchedules is List && rawFlashSchedules.isNotEmpty) {
+      for (final fs in rawFlashSchedules) {
+        if (fs is Map) {
+          _flashSchedules.add(Map<String, dynamic>.from(fs));
+        }
+      }
+    } else {
+      final defStart = (widget.device.currentProperties['flash_start_time'] ?? '18:00').toString();
+      final defEnd = (widget.device.currentProperties['flash_end_time'] ?? '06:00').toString();
+      _flashSchedules.add({
+        'id': 'flash-default-night',
+        'startTime': defStart,
+        'endTime': defEnd,
+        'days': 'Hàng ngày',
+        'selectedDays': [true, true, true, true, true, true, true],
+        'enabled': true,
+      });
+    }
+
     // Nạp giá trị ban đầu cho 2 thuộc tính Mẫu thương phẩm được giữ lại (Khóa chốt an toàn & Khóa phím trẻ em)
     for (final p in _filteredModelProperties()) {
       final key = (p['propertyKey'] ?? '').toString();
@@ -408,8 +437,30 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     widget.device.accessEndTime = _accessEndTime;
     widget.device.accessDays = _accessDays;
 
+    final isCamSave = widget.device.category == DeviceCategory.camera ||
+        widget.device.hardwareId.toUpperCase().startsWith('CAM') ||
+        widget.device.modelCode.toUpperCase().contains('CAMERA');
+    final firstActiveFlash = _flashSchedules.firstWhere(
+      (s) => s['enabled'] != false,
+      orElse: () => _flashSchedules.isNotEmpty
+          ? _flashSchedules.first
+          : {'startTime': '18:00', 'endTime': '06:00'},
+    );
+    final flashProps = isCamSave
+        ? <String, dynamic>{
+            'flash_mode': _cameraFlashMode,
+            'flash_schedule_enabled': _flashScheduleEnabled,
+            'flash_schedules': _flashSchedules,
+            'flash_start_time': (firstActiveFlash['startTime'] ?? '18:00').toString(),
+            'flash_end_time': (firstActiveFlash['endTime'] ?? '06:00').toString(),
+          }
+        : const <String, dynamic>{};
+
     widget.device.currentProperties['schedules'] = _schedules;
     widget.device.currentProperties['is_reverse_direction'] = _isReverseDirection;
+    if (isCamSave) {
+      widget.device.currentProperties.addAll(flashProps);
+    }
     final Map<String, dynamic> propsToSave = {
       'open_timeout': _openTimeout,
       'close_timeout': _closeTimeout,
@@ -420,6 +471,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       'access_end': _accessEndTime,
       'access_days': _accessDays,
       'schedules': _schedules,
+      ...flashProps,
       ..._dynamicPropValues,
     };
 
@@ -1295,6 +1347,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             hwLower.contains('smartmetter') ||
             hwLower.contains('smartmeter') ||
             hwLower.contains('congto'));
+    final isCamera = widget.device.category == DeviceCategory.camera ||
+        hwLower.startsWith('cam') ||
+        modelLower.contains('camera');
 
     return Scaffold(
       backgroundColor: bgCol,
@@ -1614,7 +1669,15 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               const SizedBox(height: 20),
             ],
 
-            // CARD 3: LỊCH TRÌNH TỰ ĐỘNG
+            // CÀI ĐẶT ĐÈN FLASH KHI XEM DÀNH RIÊNG CHO CAMERA (flash_led: 0 | 1)
+            if (isCamera) ...[
+              _buildSectionHeader("ĐÈN FLASH KHI XEM CAMERA"),
+              _buildCameraFlashSettingsCard(isDark, textCol, iconCol),
+              const SizedBox(height: 20),
+            ],
+
+            // CARD 3: LỊCH TRÌNH TỰ ĐỘNG (Ẩn với Camera vì đã có lịch Đèn Flash riêng)
+            if (!isCamera) ...[
             _buildSectionHeader("LỊCH TRÌNH TỰ ĐỘNG"),
             Container(
               padding: const EdgeInsets.all(16),
@@ -1737,6 +1800,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               ),
             ),
             const SizedBox(height: 20),
+            ],
 
             // CARD 4: GIỚI HẠN THỜI GIAN SỬ DỤNG (ACCESS CONTROL)
             _buildSectionHeader("KIỂM SOÁT THỜI GIAN TRUY CẬP"),
@@ -2224,6 +2288,604 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
           fontWeight: FontWeight.bold,
           letterSpacing: 0.6,
         ),
+      ),
+    );
+  }
+
+  Future<void> _persistCameraFlashSettings() async {
+    final firstActive = _flashSchedules.firstWhere(
+      (s) => s['enabled'] != false,
+      orElse: () => _flashSchedules.isNotEmpty
+          ? _flashSchedules.first
+          : {'startTime': '18:00', 'endTime': '06:00'},
+    );
+    final patch = <String, dynamic>{
+      'flash_mode': _cameraFlashMode,
+      'flash_schedule_enabled': _flashScheduleEnabled,
+      'flash_schedules': _flashSchedules,
+      'flash_start_time': (firstActive['startTime'] ?? '18:00').toString(),
+      'flash_end_time': (firstActive['endTime'] ?? '06:00').toString(),
+    };
+    widget.device.currentProperties.addAll(patch);
+    await _gateway.updateDeviceProperties(widget.device.hardwareId, patch);
+  }
+
+  Future<void> _showEditFlashScheduleDialog({int? editIndex}) async {
+    final existing = (editIndex != null && editIndex >= 0 && editIndex < _flashSchedules.length)
+        ? _flashSchedules[editIndex]
+        : null;
+    String startTime = (existing?['startTime'] ?? '18:00').toString();
+    String endTime = (existing?['endTime'] ?? '06:00').toString();
+    List<bool> selectedDays = [true, true, true, true, true, true, true];
+    if (existing?['selectedDays'] is List && (existing!['selectedDays'] as List).length >= 7) {
+      selectedDays = (existing['selectedDays'] as List).take(7).map((e) => e == true).toList();
+    }
+    final dayLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+
+    TimeOfDay parseTime(String raw, int fbH) {
+      final parts = raw.split(':');
+      final hh = int.tryParse(parts.isNotEmpty ? parts[0] : '') ?? fbH;
+      final mm = int.tryParse(parts.length > 1 ? parts[1] : '') ?? 0;
+      return TimeOfDay(hour: hh.clamp(0, 23), minute: mm.clamp(0, 59));
+    }
+
+    int toMinutes(String raw) {
+      final t = parseTime(raw, 0);
+      return t.hour * 60 + t.minute;
+    }
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final isDark = AppTheme.isDarkMode;
+          final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+          final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+          final isAllDays = selectedDays.every((d) => d);
+          final isOvernight = toMinutes(startTime) > toMinutes(endTime);
+
+          String buildDaysSummary() {
+            if (isAllDays) return "Hàng ngày";
+            final list = <String>[];
+            for (int i = 0; i < 7; i++) {
+              if (selectedDays[i]) list.add(dayLabels[i]);
+            }
+            return list.isEmpty ? "Chưa chọn ngày" : list.join(", ");
+          }
+
+          Future<void> pickSlot({required bool isStart}) async {
+            final cur = isStart ? startTime : endTime;
+            final picked = await showTimePicker(
+              context: ctx,
+              initialTime: parseTime(cur, isStart ? 18 : 6),
+            );
+            if (picked != null) {
+              final formatted =
+                  "${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}";
+              setDlgState(() {
+                if (isStart) {
+                  startTime = formatted;
+                } else {
+                  endTime = formatted;
+                }
+              });
+            }
+          }
+
+          return AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: AppTheme.amberWarning.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: const Icon(Icons.highlight_rounded, color: AppTheme.amberWarning, size: 19),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    existing != null ? "Chỉnh sửa giờ bật đèn" : "Thêm khung giờ bật đèn",
+                    style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Khi bạn mở xem Camera trong khung giờ này, hệ thống sẽ tự động gửi lệnh bật đèn Flash chiếu sáng.",
+                    style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => pickSlot(isStart: true),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: AppTheme.amberWarning.withValues(alpha: 0.55),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  "BẮT ĐẦU MỞ ĐÈN",
+                                  style: TextStyle(color: subCol, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  startTime,
+                                  style: TextStyle(
+                                    color: textCol,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    fontFamily: "monospace",
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Icon(Icons.arrow_forward_rounded, color: subCol, size: 18),
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => pickSlot(isStart: false),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder,
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  "TẮT ĐÈN LÚC",
+                                  style: TextStyle(color: subCol, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  endTime,
+                                  style: TextStyle(
+                                    color: textCol,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    fontFamily: "monospace",
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isOvernight) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amberWarning.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.nights_stay_rounded, color: AppTheme.amberWarning, size: 15),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              "Khung giờ qua đêm: từ $startTime tối đến $endTime sáng hôm sau",
+                              style: const TextStyle(
+                                color: AppTheme.amberWarning,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        "Ngày áp dụng:",
+                        style: TextStyle(color: subCol, fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          setDlgState(() {
+                            final makeAll = !isAllDays;
+                            for (int i = 0; i < 7; i++) {
+                              selectedDays[i] = makeAll;
+                            }
+                          });
+                        },
+                        child: Text(
+                          isAllDays ? "Bỏ chọn tất cả" : "Hàng ngày",
+                          style: const TextStyle(
+                            color: AppTheme.brandBlue,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: List.generate(7, (i) {
+                      final sel = selectedDays[i];
+                      return InkWell(
+                        onTap: () => setDlgState(() => selectedDays[i] = !selectedDays[i]),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: sel
+                                ? AppTheme.brandBlue
+                                : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: sel
+                                  ? AppTheme.brandBlue
+                                  : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)),
+                            ),
+                          ),
+                          child: Center(
+                            child: Text(
+                              dayLabels[i],
+                              style: TextStyle(
+                                color: sel ? Colors.white : textCol,
+                                fontSize: 11,
+                                fontWeight: sel ? FontWeight.bold : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text("Hủy"),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.brandBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () async {
+                  if (!selectedDays.any((d) => d)) {
+                    AppToast.showWarning("Vui lòng chọn ít nhất 1 ngày trong tuần.");
+                    return;
+                  }
+                  final entry = <String, dynamic>{
+                    'id': existing?['id'] ?? 'flash-${DateTime.now().millisecondsSinceEpoch}',
+                    'startTime': startTime,
+                    'endTime': endTime,
+                    'days': buildDaysSummary(),
+                    'selectedDays': List<bool>.from(selectedDays),
+                    'enabled': existing?['enabled'] != false,
+                  };
+                  setState(() {
+                    if (editIndex != null && editIndex >= 0 && editIndex < _flashSchedules.length) {
+                      _flashSchedules[editIndex] = entry;
+                    } else {
+                      _flashSchedules.add(entry);
+                    }
+                    _flashScheduleEnabled = true;
+                  });
+                  Navigator.of(ctx).pop();
+                  await _persistCameraFlashSettings();
+                  AppToast.showSuccess(
+                    existing != null
+                        ? "Đã cập nhật khung giờ bật đèn ($startTime – $endTime)!"
+                        : "Đã thêm khung giờ bật đèn ($startTime – $endTime)!",
+                  );
+                },
+                child: Text(existing != null ? "Lưu thay đổi" : "Thêm khung giờ"),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCameraFlashSettingsCard(bool isDark, Color textCol, Color iconCol) {
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+    final modes = [
+      {'key': 'AUTO', 'label': 'Theo khung giờ', 'icon': Icons.schedule_rounded},
+      {'key': 'ON', 'label': 'Luôn bật', 'icon': Icons.flash_on_rounded},
+      {'key': 'OFF', 'label': 'Luôn tắt', 'icon': Icons.flash_off_rounded},
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardBox(isDark),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppTheme.amberWarning.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.highlight_rounded, color: AppTheme.amberWarning, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Chế độ bật đèn Flash khi mở xem",
+                      style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "Mặc định tự động mở đèn từ 18:00 tối đến 06:00 sáng hàng ngày",
+                      style: TextStyle(color: subCol, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: modes.map((m) {
+              final key = m['key'] as String;
+              final isSelected = _cameraFlashMode == key;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: key == 'OFF' ? 0 : 6),
+                  child: InkWell(
+                    onTap: () async {
+                      setState(() => _cameraFlashMode = key);
+                      await _persistCameraFlashSettings();
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppTheme.brandBlue
+                            : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppTheme.brandBlue
+                              : (isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            m['icon'] as IconData,
+                            size: 14,
+                            color: isSelected ? Colors.white : subCol,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              m['label'] as String,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: isSelected ? Colors.white : textCol,
+                                fontSize: 11,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          if (_cameraFlashMode == 'AUTO') ...[
+            const SizedBox(height: 14),
+            Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  "Khung giờ tự động bật đèn",
+                  style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
+                ),
+                Switch(
+                  value: _flashScheduleEnabled,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: AppTheme.brandBlue,
+                  onChanged: (val) async {
+                    setState(() => _flashScheduleEnabled = val);
+                    await _persistCameraFlashSettings();
+                  },
+                ),
+              ],
+            ),
+            if (_flashScheduleEnabled) ...[
+              const SizedBox(height: 6),
+              if (_flashSchedules.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        "Chưa có khung giờ bật đèn nào",
+                        style: TextStyle(color: subCol, fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        onPressed: () async {
+                          setState(() {
+                            _flashSchedules.add({
+                              'id': 'flash-default-night',
+                              'startTime': '18:00',
+                              'endTime': '06:00',
+                              'days': 'Hàng ngày',
+                              'selectedDays': [true, true, true, true, true, true, true],
+                              'enabled': true,
+                            });
+                          });
+                          await _persistCameraFlashSettings();
+                        },
+                        icon: const Icon(Icons.restore_rounded, size: 16, color: AppTheme.brandBlue),
+                        label: const Text(
+                          "Khôi phục mặc định 18:00 – 06:00",
+                          style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                ...List.generate(_flashSchedules.length, (idx) {
+                  final item = _flashSchedules[idx];
+                  final st = (item['startTime'] ?? '18:00').toString();
+                  final et = (item['endTime'] ?? '06:00').toString();
+                  final daysStr = (item['days'] ?? 'Hàng ngày').toString();
+                  final enabled = item['enabled'] != false;
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppTheme.surface.withValues(alpha: 0.5) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: enabled
+                            ? AppTheme.amberWarning.withValues(alpha: 0.4)
+                            : (isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.nights_stay_rounded,
+                          color: enabled ? AppTheme.amberWarning : iconCol,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => _showEditFlashScheduleDialog(editIndex: idx),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "$st  →  $et",
+                                  style: TextStyle(
+                                    color: textCol,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                    fontFamily: "monospace",
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  "$daysStr • Chạm để sửa giờ",
+                                  style: TextStyle(color: subCol, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: "Chỉnh sửa khung giờ",
+                          icon: Icon(Icons.edit_outlined, size: 18, color: textCol),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _showEditFlashScheduleDialog(editIndex: idx),
+                        ),
+                        IconButton(
+                          tooltip: "Xóa khung giờ",
+                          icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.roseDanger),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            setState(() => _flashSchedules.removeAt(idx));
+                            await _persistCameraFlashSettings();
+                          },
+                        ),
+                        Switch(
+                          value: enabled,
+                          activeThumbColor: Colors.white,
+                          activeTrackColor: AppTheme.brandBlue,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (val) async {
+                            setState(() => item['enabled'] = val);
+                            await _persistCameraFlashSettings();
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showEditFlashScheduleDialog(),
+                  icon: const Icon(Icons.add_alarm_rounded, size: 17, color: AppTheme.brandBlue),
+                  label: const Text(
+                    "Thêm khung giờ bật đèn mới",
+                    style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: AppTheme.brandBlue.withValues(alpha: 0.45)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ],
       ),
     );
   }

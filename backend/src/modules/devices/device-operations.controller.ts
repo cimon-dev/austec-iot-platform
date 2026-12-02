@@ -1092,19 +1092,21 @@ export class DeviceOperationsController {
         }
       }
 
-      // Chặn mọi lệnh điều khiển cửa khi thiết bị đang ở trạng thái Khóa (áp dụng cả Chủ sở hữu lẫn người dùng phụ)
+      // Nạp current_properties từ PostgreSQL trước khi dispatch (kiểm tra khóa an toàn & lấy lịch bật đèn Flash Camera)
       const isStreamOnly =
         command === 'STREAM_START' ||
         command === 'STREAM_STOP' ||
         command === 'TAKE_SNAPSHOT' ||
         cmdPreUpper === 'START_TELEMETRY' ||
         cmdPreUpper === 'STOP_TELEMETRY';
-      if (!isStreamOnly && this.client.getConnected()) {
+      let dbCurrentProps: Record<string, any> | undefined;
+      if (this.client.getConnected()) {
         const lockCheckRes = await this.client.query(
           `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
           [hardwareId]
         );
-        if (lockCheckRes.rows[0]?.current_properties?.is_child_lock === true) {
+        dbCurrentProps = lockCheckRes.rows[0]?.current_properties || undefined;
+        if (!isStreamOnly && dbCurrentProps?.is_child_lock === true) {
           res.status(403).json({
             success: false,
             error: 'Thiết bị đang bị KHÓA. Chủ sở hữu cần mở khóa trước khi điều khiển.',
@@ -1113,10 +1115,14 @@ export class DeviceOperationsController {
         }
       }
 
+      const dispatchParams = dbCurrentProps
+        ? { ...(params || {}), deviceProperties: dbCurrentProps }
+        : params;
+
       const result = await this.commandService.dispatchCommand({
         hardwareId,
         command,
-        params,
+        params: dispatchParams,
         actorId: targetUser.id,
         actorRole: targetUser.role as any,
         actorIp: req.ip || '127.0.0.1',
@@ -1267,14 +1273,31 @@ export class DeviceOperationsController {
             );
           }
         } else if (isCam) {
-          const isStreaming = canonicalCmd === 'STREAM_START' || command === '13' || command === 'STREAM_START';
-          await this.client.query(
-            `UPDATE device_instances 
-             SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_streaming}', $1::jsonb),
-                 last_heartbeat = NOW()
-             WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
-            [JSON.stringify(isStreaming), hardwareId]
-          );
+          if (!result.skippedHardwareDispatch) {
+            const isStreaming = canonicalCmd === 'STREAM_START' || command === '13' || command === 'STREAM_START';
+            let resolvedFlashLed: number | undefined;
+            if (isStreaming && result.resolvedActionCode && result.resolvedActionCode.startsWith('{')) {
+              try {
+                const parsedCode = JSON.parse(result.resolvedActionCode);
+                if (parsedCode.flash_led === 0 || parsedCode.flash_led === 1) {
+                  resolvedFlashLed = parsedCode.flash_led;
+                }
+              } catch (_) {}
+            } else if (!isStreaming) {
+              resolvedFlashLed = 0;
+            }
+            const camPatch = {
+              is_streaming: isStreaming,
+              ...(resolvedFlashLed !== undefined ? { flash_led: resolvedFlashLed } : {}),
+            };
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+              [JSON.stringify(camPatch), hardwareId]
+            );
+          }
         } else if (isBms) {
           await this.client.query(
             `UPDATE device_instances SET last_heartbeat = NOW() WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,

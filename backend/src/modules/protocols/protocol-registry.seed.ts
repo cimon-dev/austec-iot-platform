@@ -362,15 +362,16 @@ export const INITIAL_V1_DEVICES: DeviceProtocolDefinition[] = [
       defaultTimeoutMs: 5000,
       commands: [
         { id: 'c1', label: 'Đổi IP MediaMTX động', canonicalAction: 'SET_RTSP_HOST', sendCode: 'rtsp:{host}:{8554}', expectedAckCodes: 'rtsp, OK', timeoutMs: 2000, note: 'Gửi qua {user}/{hwId}/sub/action trước lệnh 13 250ms' },
-        { id: 'c2', label: 'Bật phát luồng + Flash', canonicalAction: 'STREAM_START', sendCode: '13', expectedAckCodes: '13, 13/OK, {"cmd":13}', timeoutMs: 5000, note: 'Đẩy RTSP lên :8554/raw/{hwId}' },
-        { id: 'c3', label: 'Tắt phát luồng + Flash', canonicalAction: 'STREAM_STOP', sendCode: '14', expectedAckCodes: '14, 14/OK, {"cmd":14}', timeoutMs: 5000, note: 'Giữ trạng thái Online, chỉ đặt is_streaming=false' },
+        { id: 'c2', label: 'Bật phát luồng + Đèn Flash (flash_led)', canonicalAction: 'STREAM_START', sendCode: '{"cmd":13,"flash_led":1}', expectedAckCodes: '{"cmd":13,"flash_led":1}, {"cmd":13,"flash_led":0}, 13', timeoutMs: 5000, note: 'flash_led: 1=mở đèn, 0=đóng đèn (mặc định tự bật 18:00–06:00 hàng ngày, sửa được trên App)' },
+        { id: 'c3', label: 'Tắt phát luồng + Đèn Flash', canonicalAction: 'STREAM_STOP', sendCode: '14', expectedAckCodes: '14', timeoutMs: 5000, note: 'BE gửi 14, mạch gửi lại 14; giữ trạng thái Online, đặt is_streaming=false & flash_led=0' },
         { id: 'c4', label: 'Khôi phục cài đặt gốc', canonicalAction: 'RESET_FACTORY', sendCode: 'RESET_FACTORY', expectedAckCodes: 'RESET_FACTORY, 99', timeoutMs: 3000, note: 'Xóa NVS & reboot về BLE/AP' },
       ],
       offlineBle: NO_OFFLINE_BLE('Camera chỉ truyền hình ảnh qua Wi-Fi/RTSP, không phát video qua BLE.'),
     },
     uplinkEvents: [
       { id: 'e1', name: 'Trạng thái Online/Offline', topic: '{user}/{hwId}/pub/isonline', frequency: 'EMQX $SYS connected/disconnected (ClientID={hwId}, KeepAlive 15s) + Hỏi chủ động 295 khi mở App/Refresh', payloadSample: '295 (Online) | 0 (LWT Offline)', fieldMappingNote: '295 / $SYS connected -> Online; 0 / $SYS disconnected -> Offline' },
-      { id: 'e2', name: 'Trạng thái luồng Video', topic: 'HTTP /api/media/hook/publish & /unpublish', frequency: 'Khi bật/tắt luồng RTSP', payloadSample: '{"path":"live/CAM..."}', fieldMappingNote: 'is_streaming = true / false' },
+      { id: 'e2', name: 'Phản hồi Bật/Tắt luồng & Đèn Flash', topic: '{user}/{hwId}/pub/action', frequency: 'Khi nhận cmd 13 / 14', payloadSample: '{"cmd":13,"flash_led":1} | 14', fieldMappingNote: 'cmd 13 đồng bộ flash_led (1=mở, 0=đóng); 14 dừng luồng' },
+      { id: 'e3', name: 'Trạng thái luồng Video', topic: 'HTTP /api/media/hook/publish & /unpublish', frequency: 'Khi bật/tắt luồng RTSP', payloadSample: '{"path":"live/CAM..."}', fieldMappingNote: 'is_streaming = true / false' },
     ],
   },
 

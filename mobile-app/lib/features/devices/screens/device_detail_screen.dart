@@ -1149,6 +1149,151 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          _buildCameraFlashQuickBar(isDark, cardBorder, textCol),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCameraFlashQuickBar(bool isDark, Color cardBorder, Color textCol) {
+    final props = _device.currentProperties;
+    final String flashMode = (props['flash_mode'] ?? 'AUTO').toString().toUpperCase();
+    final bool schedEnabled = props['flash_schedule_enabled'] != false;
+    String scheduleSummary = "18:00 – 06:00 hàng ngày";
+    if (props['flash_schedules'] is List && (props['flash_schedules'] as List).isNotEmpty) {
+      final activeList = (props['flash_schedules'] as List)
+          .whereType<Map>()
+          .where((e) => e['enabled'] != false)
+          .toList();
+      if (activeList.isNotEmpty) {
+        final first = activeList.first;
+        final st = (first['startTime'] ?? '18:00').toString();
+        final et = (first['endTime'] ?? '06:00').toString();
+        final extra = activeList.length > 1 ? " (+${activeList.length - 1})" : "";
+        scheduleSummary = "$st – $et$extra";
+      } else {
+        scheduleSummary = "Đang tắt lịch";
+      }
+    } else if (props['flash_start_time'] != null && props['flash_end_time'] != null) {
+      scheduleSummary = "${props['flash_start_time']} – ${props['flash_end_time']}";
+    }
+
+    final bool isFlashCurrentlyOn = props['flash_led'] == 1 || flashMode == 'ON';
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+
+    Future<void> setFlashMode(String nextMode) async {
+      setState(() {
+        _device.currentProperties['flash_mode'] = nextMode;
+        if (nextMode == 'ON') _device.currentProperties['flash_led'] = 1;
+        if (nextMode == 'OFF') _device.currentProperties['flash_led'] = 0;
+      });
+      await _gateway.updateDeviceProperties(_device.hardwareId, {'flash_mode': nextMode});
+      if (_isStreamActive && _device.canViewCameraStream) {
+        await _gateway.sendCommand(
+          hardwareId: _device.hardwareId,
+          action: "STREAM_START",
+          parameters: {
+            'forceUpdateFlash': true,
+            if (nextMode == 'ON') 'flash_led': 1,
+            if (nextMode == 'OFF') 'flash_led': 0,
+          },
+        );
+      }
+    }
+
+    Widget modeChip(String key, String label) {
+      final sel = flashMode == key || (key == 'AUTO' && flashMode != 'ON' && flashMode != 'OFF');
+      return InkWell(
+        onTap: _device.canConfig ? () => setFlashMode(key) : null,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: sel
+                ? AppTheme.amberWarning
+                : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9)),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: sel ? AppTheme.amberWarning : cardBorder,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: sel ? Colors.black : textCol,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0E1420) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cardBorder),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(
+                isFlashCurrentlyOn ? Icons.highlight_rounded : Icons.flashlight_off_rounded,
+                color: isFlashCurrentlyOn ? AppTheme.amberWarning : subCol,
+                size: 19,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Đèn Flash chiếu sáng khi xem",
+                      style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      flashMode == 'ON'
+                          ? "Luôn bật khi mở xem"
+                          : flashMode == 'OFF'
+                              ? "Luôn tắt khi mở xem"
+                              : (schedEnabled ? "Tự động mở: $scheduleSummary" : "Đã tắt lịch tự động"),
+                      style: TextStyle(color: subCol, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              if (_device.canConfig)
+                IconButton(
+                  tooltip: "Quản lý khung giờ bật đèn",
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.edit_calendar_rounded, color: AppTheme.brandBlue, size: 19),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => DeviceSettingsScreen(device: _device),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+            ],
+          ),
+          if (_device.canConfig) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                modeChip('AUTO', 'Hẹn giờ'),
+                const SizedBox(width: 6),
+                modeChip('ON', 'Luôn bật'),
+                const SizedBox(width: 6),
+                modeChip('OFF', 'Luôn tắt'),
+              ],
+            ),
+          ],
         ],
       ),
     );

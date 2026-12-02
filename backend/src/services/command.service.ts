@@ -2,7 +2,7 @@ import { BlackboxService } from './blackbox.service.js';
 import { HotCacheClient } from '@austec/database';
 import { ActorRole, AckStatus } from '@austec/database';
 import type { MqttGateway } from './mqtt.gateway.js';
-import type { ProtocolRegistryService } from '../modules/protocols/protocol-registry.service.js';
+import { resolveCameraFlashLed, type ProtocolRegistryService } from '../modules/protocols/protocol-registry.service.js';
 
 export interface CommandRequest {
   hardwareId: string;
@@ -253,7 +253,10 @@ export class CommandService {
           actionCode = isCurrentlyLocked ? 'UNLOCK' : 'LOCK';
         }
       } else if (isCamera) {
-        if (req.command === 'STREAM_START' || req.command === 'START_STREAM' || req.command === '13' || req.command === 'TAKE_SNAPSHOT') {
+        if (req.command === 'STREAM_START' || req.command === 'START_STREAM' || req.command === '13') {
+          const flashLed = resolveCameraFlashLed(req.params, currentState?.currentProperties);
+          actionCode = JSON.stringify({ cmd: 13, flash_led: flashLed });
+        } else if (req.command === 'TAKE_SNAPSHOT') {
           actionCode = '13';
         } else if (req.command === 'STREAM_STOP' || req.command === 'STOP_STREAM' || req.command === '14') {
           actionCode = '14';
@@ -375,7 +378,8 @@ export class CommandService {
 
         const lastHbMs = currentState?.lastHeartbeat ? new Date(currentState.lastHeartbeat).getTime() : 0;
         const recentlyAlive = Boolean(currentState?.isOnline && lastHbMs > 0 && now - lastHbMs < 60000);
-        if (wasActive && recentlyAlive) {
+        const forceUpdateFlash = Boolean(isCamStart && req.params?.forceUpdateFlash === true);
+        if (wasActive && recentlyAlive && !forceUpdateFlash) {
           const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
           console.log(
             `[CommandService] 👥 [${req.hardwareId}] Viewer ${viewerKey} tham gia xem chung ${streamKind} (tổng ${activeViewerCount} người) -> tái sử dụng luồng đang chạy.`

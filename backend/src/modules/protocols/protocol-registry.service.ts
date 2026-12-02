@@ -45,6 +45,97 @@ export function splitExpectedAckCodes(raw: string, fallbackCode: string): string
   return results.length > 0 ? results : (fallbackCode ? [fallbackCode] : []);
 }
 
+function parseHhMmToMinutes(raw: any, fallbackMinutes: number): number {
+  if (typeof raw !== 'string') return fallbackMinutes;
+  const m = raw.trim().match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return fallbackMinutes;
+  const hh = Math.max(0, Math.min(23, parseInt(m[1], 10)));
+  const mm = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+  return hh * 60 + mm;
+}
+
+function isVietnamTimeInWindow(
+  vnMinutes: number,
+  vnDayIdx: number,
+  startStr: string,
+  endStr: string,
+  days?: any
+): boolean {
+  const hasDays = Array.isArray(days) && days.length >= 7;
+  const isDayEnabled = (dIdx: number) => (!hasDays ? true : Boolean(days[(dIdx + 7) % 7]));
+
+  const startMin = parseHhMmToMinutes(startStr, 18 * 60);
+  const endMin = parseHhMmToMinutes(endStr, 6 * 60);
+
+  if (startMin === endMin) {
+    return isDayEnabled(vnDayIdx);
+  }
+  if (startMin < endMin) {
+    return isDayEnabled(vnDayIdx) && vnMinutes >= startMin && vnMinutes < endMin;
+  }
+  // Khung giờ qua đêm (mặc định 18:00 tối hôm trước -> 06:00 sáng hôm sau)
+  if (vnMinutes >= startMin) {
+    return isDayEnabled(vnDayIdx);
+  }
+  if (vnMinutes < endMin) {
+    return isDayEnabled(vnDayIdx - 1);
+  }
+  return false;
+}
+
+/**
+ * Xác định trạng thái bật/tắt đèn Flash Camera (`flash_led`: 0 | 1) khi gửi lệnh xem `cmd: 13`.
+ * Mặc định tự động mở đèn (`1`) từ 18:00 tối đến 06:00 sáng hàng ngày (giờ Việt Nam GMT+7),
+ * hỗ trợ danh sách lịch tùy chỉnh `flash_schedules` & chế độ bật/tắt trên Mobile App.
+ */
+export function resolveCameraFlashLed(
+  params?: Record<string, any>,
+  currentProperties?: Record<string, any>
+): 0 | 1 {
+  if (params?.flash_led === 1 || params?.flash_led === '1' || params?.flash_led === true) {
+    return 1;
+  }
+  if (params?.flash_led === 0 || params?.flash_led === '0' || params?.flash_led === false) {
+    return 0;
+  }
+
+  const props: Record<string, any> = {
+    ...(currentProperties || {}),
+    ...(params?.deviceProperties && typeof params.deviceProperties === 'object' ? params.deviceProperties : {}),
+  };
+
+  const mode = String(props.flash_mode || 'AUTO').trim().toUpperCase();
+  if (mode === 'ON' || mode === 'ALWAYS_ON') return 1;
+  if (mode === 'OFF' || mode === 'ALWAYS_OFF') return 0;
+
+  if (props.flash_schedule_enabled === false) {
+    return 0;
+  }
+
+  const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
+  const vnMinutes = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+  const vnDayIdx = (vnNow.getUTCDay() + 6) % 7; // 0=T2..6=CN
+
+  const rawSchedules = props.flash_schedules;
+  if (Array.isArray(rawSchedules) && rawSchedules.length > 0) {
+    for (const item of rawSchedules) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.enabled === false) continue;
+      const st = String(item.startTime || item.start || '18:00');
+      const et = String(item.endTime || item.end || '06:00');
+      const days = item.selectedDays ?? item.days;
+      if (isVietnamTimeInWindow(vnMinutes, vnDayIdx, st, et, days)) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  const defaultStart = String(props.flash_start_time || '18:00');
+  const defaultEnd = String(props.flash_end_time || '06:00');
+  return isVietnamTimeInWindow(vnMinutes, vnDayIdx, defaultStart, defaultEnd, props.flash_days) ? 1 : 0;
+}
+
 export function validateRegistryDraft(devices: DeviceProtocolDefinition[]): string[] {
   const errors: string[] = [];
   const prefixOwner = new Map<string, string>();
@@ -720,9 +811,56 @@ export class ProtocolRegistryService {
       };
     }
 
-    // Xử lý lệnh Công tơ bổ sung theo mã cũ trong PDF (3 → DAILY_CLOSING)
-    if (isMeter && cmdUpper === '3') {
-      matchedRule = commands.find((c) => c.canonicalAction.toUpperCase() === 'DAILY_CLOSING') || matchedRule;
+    // Xử lý lệnh Camera (cmd 13 bật xem kèm flash_led: 0|1 theo lịch trình đèn; cmd 14 tắt xem)
+    if (
+      isCamera &&
+      (effectiveCmd === 'STREAM_START' ||
+        effectiveCmd === 'START_STREAM' ||
+        cmdTrim === '13' ||
+        matchedRule?.canonicalAction?.toUpperCase() === 'STREAM_START') &&
+      effectiveCmd !== 'TAKE_SNAPSHOT'
+    ) {
+      const flashLed = resolveCameraFlashLed(params, currentProperties);
+      const jsonCmd13 = JSON.stringify({ cmd: 13, flash_led: flashLed });
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'STREAM_START',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: jsonCmd13,
+        expectedAckCodes: [jsonCmd13, '{"cmd":13}', '13', '13/OK'],
+        timeoutMs: matchedRule?.timeoutMs || d.control.defaultTimeoutMs || 5000,
+        ackMode: d.control.ackMode,
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
+    }
+
+    if (
+      isCamera &&
+      (effectiveCmd === 'STREAM_STOP' ||
+        effectiveCmd === 'STOP_STREAM' ||
+        cmdTrim === '14' ||
+        matchedRule?.canonicalAction?.toUpperCase() === 'STREAM_STOP')
+    ) {
+      return {
+        device: d,
+        category: d.category,
+        canonicalAction: 'STREAM_STOP',
+        downlinkTopic: d.control.downlinkTopic,
+        uplinkTopic: d.control.uplinkTopic,
+        actionCode: '14',
+        expectedAckCodes: ['14', '14/OK', '{"cmd":14}'],
+        timeoutMs: matchedRule?.timeoutMs || d.control.defaultTimeoutMs || 5000,
+        ackMode: d.control.ackMode,
+        isSocket,
+        isCamera,
+        isBms,
+        isMeter,
+      };
     }
 
     const actionCode = matchedRule ? matchedRule.sendCode.trim() : cmdTrim;
