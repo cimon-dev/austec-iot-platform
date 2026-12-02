@@ -241,9 +241,13 @@ const CANONICAL_ALIASES: Record<string, string[]> = {
   RF_CLEAR: ['RF_CLEAR', 'RF_CLEAR_ALL'],
   TURN_ON: ['TURN_ON', 'ON', 'METER_POWER_ON'],
   TURN_OFF: ['TURN_OFF', 'OFF', 'METER_POWER_OFF'],
-  RESET: ['RESET', 'CLEAR_ALERT'],
+  RESET: ['RESET', 'METER_RESET', 'CLEAR_ALERT'],
   DAILY_CLOSING: ['DAILY_CLOSING'],
-  CONFIG_POWER_LIMIT: ['CONFIG_POWER_LIMIT'],
+  ACK_FAULT: ['ACK_FAULT', 'CONFIRM_ERROR', 'ACK_ERROR'],
+  START_TELEMETRY: ['START_TELEMETRY', 'METER_STREAM_START'],
+  STOP_TELEMETRY: ['STOP_TELEMETRY', 'METER_STREAM_STOP'],
+  CONFIG_METER_LIMITS: ['CONFIG_METER_LIMITS', 'CONFIG_POWER_LIMIT', 'SET_METER_CONFIG'],
+  CONFIG_POWER_LIMIT: ['CONFIG_POWER_LIMIT', 'CONFIG_METER_LIMITS'],
   STREAM_START: ['STREAM_START', 'START_STREAM', 'TAKE_SNAPSHOT'],
   STREAM_STOP: ['STREAM_STOP', 'STOP_STREAM'],
   RESET_FACTORY: ['RESET_FACTORY', 'FACTORY_RESET'],
@@ -610,19 +614,39 @@ export class ProtocolRegistryService {
       return false;
     });
 
-    // Riêng công tơ hỗ trợ tham số power_limit động từ params
-    if (isMeter && (effectiveCmd === 'CONFIG_POWER_LIMIT' || params?.power_limit !== undefined)) {
-      const pLimit = Number(params?.power_limit) || 5000;
+    // Riêng công tơ hỗ trợ cài đặt 4 ngưỡng bảo vệ (cmd: 9): max_voltage, min_voltage, max_current, max_power
+    if (
+      isMeter &&
+      (effectiveCmd === 'CONFIG_METER_LIMITS' ||
+        effectiveCmd === 'CONFIG_POWER_LIMIT' ||
+        effectiveCmd === 'SET_METER_CONFIG' ||
+        effectiveCmd === '9' ||
+        params?.max_voltage !== undefined ||
+        params?.min_voltage !== undefined ||
+        params?.max_current !== undefined ||
+        params?.max_power !== undefined ||
+        params?.power_limit !== undefined)
+    ) {
+      const maxVoltage = Number(params?.max_voltage ?? currentProperties?.max_voltage ?? currentProperties?.default_max_voltage ?? 250);
+      const minVoltage = Number(params?.min_voltage ?? currentProperties?.min_voltage ?? currentProperties?.default_min_voltage ?? 180);
+      const maxCurrent = Number(params?.max_current ?? currentProperties?.max_current ?? currentProperties?.default_max_current ?? 30);
+      const maxPower = Number(params?.max_power ?? params?.power_limit ?? currentProperties?.max_power ?? currentProperties?.default_max_power ?? 5000);
       return {
         device: d,
         category: d.category,
-        canonicalAction: 'CONFIG_POWER_LIMIT',
+        canonicalAction: 'CONFIG_METER_LIMITS',
         downlinkTopic: d.control.downlinkTopic,
         uplinkTopic: d.control.uplinkTopic,
-        actionCode: JSON.stringify({ power_limit: pLimit }),
-        expectedAckCodes: [],
+        actionCode: JSON.stringify({
+          cmd: 9,
+          max_voltage: maxVoltage,
+          min_voltage: minVoltage,
+          max_current: maxCurrent,
+          max_power: maxPower,
+        }),
+        expectedAckCodes: ['9', '9/OK', '{"cmd":9}'],
         timeoutMs: matchedRule?.timeoutMs || d.control.defaultTimeoutMs || 3500,
-        ackMode: d.control.ackMode,
+        ackMode: 'STRICT_2WAY_ACK',
         isSocket,
         isCamera,
         isBms,

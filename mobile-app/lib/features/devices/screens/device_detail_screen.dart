@@ -629,10 +629,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         color: isDark ? const Color(0xFF141924) : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isOn
-              ? onColor.withValues(alpha: 0.72)
-              : (isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
-          width: isOn ? 1.5 : 1.2,
+          color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder,
+          width: 1.2,
         ),
       ),
       child: Column(
@@ -655,9 +653,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 ),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: isOn
-                      ? onColor.withValues(alpha: 0.78)
-                      : (isDark ? const Color(0xFF2C394F) : const Color(0xFFCBD5E1)),
+                  color: isDark ? const Color(0xFF2C394F) : const Color(0xFFCBD5E1),
                   width: 2,
                 ),
                 boxShadow: [
@@ -666,12 +662,6 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     blurRadius: 14,
                     offset: const Offset(0, 6),
                   ),
-                  if (isOn)
-                    BoxShadow(
-                      color: onColor.withValues(alpha: isDark ? 0.28 : 0.22),
-                      blurRadius: 16,
-                      spreadRadius: 1,
-                    ),
                 ],
               ),
               child: Stack(
@@ -813,7 +803,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
 
                         const SizedBox(width: 14),
 
-                        // BÊN PHẢI: CÔNG TẮC GẠT (Bật -> viền & phát sáng xanh lá nổi bật, Tắt -> viền trung tính không màu)
+                        // BÊN PHẢI: CÔNG TẮC GẠT (giữ viền trung tính, chỉ nấc ON/OFF đổi màu)
                         Expanded(
                           flex: 4,
                           child: AnimatedContainer(
@@ -822,20 +812,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                               color: isDark ? const Color(0xFF0F131D) : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: isOn
-                                    ? onColor.withValues(alpha: 0.9)
-                                    : (isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0)),
-                                width: isOn ? 1.8 : 1.2,
+                                color: isDark ? const Color(0xFF253043) : const Color(0xFFE2E8F0),
+                                width: 1.2,
                               ),
-                              boxShadow: isOn
-                                  ? [
-                                      BoxShadow(
-                                        color: onColor.withValues(alpha: isDark ? 0.34 : 0.25),
-                                        blurRadius: 12,
-                                        spreadRadius: 0.5,
-                                      ),
-                                    ]
-                                  : null,
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -849,20 +828,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                     color: isDark ? const Color(0xFF161B26) : const Color(0xFFE2E8F0),
                                     borderRadius: BorderRadius.circular(8),
                                     border: Border.all(
-                                      color: isOn
-                                          ? onColor.withValues(alpha: 0.9)
-                                          : (isDark ? const Color(0xFF2B364A) : const Color(0xFFCBD5E1)),
-                                      width: isOn ? 1.8 : 1.5,
+                                      color: isDark ? const Color(0xFF2B364A) : const Color(0xFFCBD5E1),
+                                      width: 1.5,
                                     ),
-                                    boxShadow: isOn
-                                        ? [
-                                            BoxShadow(
-                                              color: onColor.withValues(alpha: 0.42),
-                                              blurRadius: 10,
-                                              spreadRadius: 0.5,
-                                            ),
-                                          ]
-                                        : null,
                                   ),
                                   child: Column(
                                     children: [

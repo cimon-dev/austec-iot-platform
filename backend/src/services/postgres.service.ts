@@ -294,6 +294,19 @@ export class PostgresService {
         is_blocked BOOLEAN DEFAULT FALSE
       );
 
+      -- 9.1. BẢNG CHỐT ĐIỆN NĂNG CUỐI NGÀY CÔNG TƠ ĐIỆN TỬ (SMART METER DAILY LOGS)
+      CREATE TABLE IF NOT EXISTS smart_meter_daily_logs (
+        id SERIAL PRIMARY KEY,
+        hardware_id TEXT NOT NULL,
+        log_date TEXT NOT NULL,
+        daily_kwh DOUBLE PRECISION NOT NULL DEFAULT 0,
+        closing_total_kwh DOUBLE PRECISION NOT NULL DEFAULT 0,
+        source TEXT DEFAULT 'CMD_4_CLOSING',
+        created_at TEXT DEFAULT NOW()::text,
+        updated_at TEXT DEFAULT NOW()::text,
+        UNIQUE (hardware_id, log_date)
+      );
+
       -- 10. BẢNG SẢN PHẨM GIAN HÀNG (STORE PRODUCTS)
       CREATE TABLE IF NOT EXISTS products (
         id VARCHAR(100) PRIMARY KEY,
@@ -629,6 +642,7 @@ export class PostgresService {
       CREATE INDEX IF NOT EXISTS idx_blackbox_hw ON blackbox_logs(hardware_id);
       CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
       CREATE INDEX IF NOT EXISTS idx_rf_hw ON device_rf_remotes(hardware_id);
+      CREATE INDEX IF NOT EXISTS idx_meter_daily_hw_date ON smart_meter_daily_logs(LOWER(hardware_id), log_date);
       CREATE INDEX IF NOT EXISTS idx_firmware_model ON firmware_releases(model_code);
       CREATE INDEX IF NOT EXISTS idx_ota_campaign ON ota_device_records(campaign_id);
       CREATE INDEX IF NOT EXISTS idx_ota_device ON ota_device_records(hardware_id);
@@ -2870,6 +2884,131 @@ export class PostgresService {
     if (!this.pool) return false;
     await this.pool.query(`DELETE FROM products WHERE id = $1`, [id]);
     return true;
+  }
+
+  // ==========================================
+  // REPOSITORY METHODS: SMART METER DAILY ENERGY LOGS (CMD 4 / CMD 7)
+  // ==========================================
+  public getVietnamDateKey(date: Date = new Date()): string {
+    const vnMs = date.getTime() + 7 * 60 * 60 * 1000;
+    return new Date(vnMs).toISOString().slice(0, 10); // YYYY-MM-DD (GMT+7)
+  }
+
+  public async upsertSmartMeterDailyLog(
+    hardwareId: string,
+    logDate: string,
+    dailyKwh: number,
+    closingTotalKwh: number = 0,
+    source: string = 'CMD_4_CLOSING'
+  ): Promise<void> {
+    if (!this.pool || !hardwareId) return;
+    const cleanHw = hardwareId.trim();
+    const safeDaily = Number.isFinite(dailyKwh) ? Math.max(0, Number(dailyKwh.toFixed(3))) : 0;
+    const safeTotal = Number.isFinite(closingTotalKwh) ? Math.max(0, Number(closingTotalKwh.toFixed(3))) : 0;
+    await this.pool.query(
+      `INSERT INTO smart_meter_daily_logs (hardware_id, log_date, daily_kwh, closing_total_kwh, source, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW()::text, NOW()::text)
+       ON CONFLICT (hardware_id, log_date)
+       DO UPDATE SET
+         daily_kwh = EXCLUDED.daily_kwh,
+         closing_total_kwh = GREATEST(smart_meter_daily_logs.closing_total_kwh, EXCLUDED.closing_total_kwh),
+         source = EXCLUDED.source,
+         updated_at = NOW()::text`,
+      [cleanHw, logDate, safeDaily, safeTotal, source]
+    );
+  }
+
+  public async getSmartMeterPreviousDaysTotalKwh(hardwareId: string, todayDate?: string): Promise<number> {
+    if (!this.pool || !hardwareId) return 0;
+    const dateKey = todayDate || this.getVietnamDateKey();
+    const res = await this.pool.query(
+      `SELECT COALESCE(SUM(daily_kwh), 0) AS prev_sum
+       FROM smart_meter_daily_logs
+       WHERE LOWER(hardware_id) = LOWER($1) AND log_date < $2`,
+      [hardwareId.trim(), dateKey]
+    );
+    const val = parseFloat(res.rows[0]?.prev_sum ?? '0');
+    return Number.isFinite(val) ? val : 0;
+  }
+
+  public async getSmartMeterEnergyStats(hardwareId: string, liveTodayDailyKwh?: number): Promise<{
+    todayKwh: number;
+    thisYearKwh: number;
+    threeYearKwh: number;
+    daily: Array<{ label: string; date: string; kwh: number }>;
+    monthly: Array<{ label: string; month: string; kwh: number }>;
+    yearly: Array<{ label: string; year: string; kwh: number }>;
+  }> {
+    const todayKey = this.getVietnamDateKey();
+    const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const curYear = nowVn.getUTCFullYear();
+    const rows: Array<{ log_date: string; daily_kwh: number }> = [];
+
+    if (this.pool) {
+      const res = await this.pool.query(
+        `SELECT log_date, daily_kwh
+         FROM smart_meter_daily_logs
+         WHERE LOWER(hardware_id) = LOWER($1)
+         ORDER BY log_date ASC`,
+        [hardwareId.trim()]
+      );
+      for (const r of res.rows) {
+        rows.push({ log_date: String(r.log_date), daily_kwh: parseFloat(r.daily_kwh) || 0 });
+      }
+    }
+
+    const byDate = new Map<string, number>();
+    for (const r of rows) {
+      byDate.set(r.log_date, r.daily_kwh);
+    }
+    if (typeof liveTodayDailyKwh === 'number' && Number.isFinite(liveTodayDailyKwh)) {
+      byDate.set(todayKey, Math.max(byDate.get(todayKey) || 0, Number(liveTodayDailyKwh.toFixed(3))));
+    }
+
+    const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+    const daily: Array<{ label: string; date: string; kwh: number }> = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(nowVn.getTime() - offset * 86400000);
+      const dk = d.toISOString().slice(0, 10);
+      daily.push({
+        label: offset === 0 ? 'H.nay' : dayNames[d.getUTCDay()],
+        date: dk,
+        kwh: Number((byDate.get(dk) || 0).toFixed(2)),
+      });
+    }
+
+    const monthly: Array<{ label: string; month: string; kwh: number }> = [];
+    let thisYearKwh = 0;
+    for (let m = 1; m <= 12; m++) {
+      const prefix = `${curYear}-${String(m).padStart(2, '0')}`;
+      let sum = 0;
+      for (const [dk, val] of byDate.entries()) {
+        if (dk.startsWith(prefix)) sum += val;
+      }
+      thisYearKwh += sum;
+      monthly.push({ label: `T${m}`, month: prefix, kwh: Number(sum.toFixed(2)) });
+    }
+
+    const yearly: Array<{ label: string; year: string; kwh: number }> = [];
+    let threeYearKwh = 0;
+    for (let y = curYear - 2; y <= curYear; y++) {
+      const prefix = `${y}-`;
+      let sum = 0;
+      for (const [dk, val] of byDate.entries()) {
+        if (dk.startsWith(prefix)) sum += val;
+      }
+      threeYearKwh += sum;
+      yearly.push({ label: String(y), year: String(y), kwh: Number(sum.toFixed(2)) });
+    }
+
+    return {
+      todayKwh: Number((byDate.get(todayKey) || 0).toFixed(2)),
+      thisYearKwh: Number(thisYearKwh.toFixed(2)),
+      threeYearKwh: Number(threeYearKwh.toFixed(2)),
+      daily,
+      monthly,
+      yearly,
+    };
   }
 
   public async close(): Promise<void> {

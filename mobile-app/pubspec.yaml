@@ -1,7 +1,7 @@
 name: austec_iot_mobile
 description: "Austec IoT Mobile App - Clean Luxury Dark Glassmorphism & Orbital UX"
 publish_to: 'none'
-version: 2.16.11+45
+version: 2.17.0+46
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

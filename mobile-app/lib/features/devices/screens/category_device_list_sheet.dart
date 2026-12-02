@@ -29,9 +29,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
   final IoTGatewayClient _gateway = IoTGatewayClient();
   bool _isProcessing = false;
 
-  // Quản lý phân trang & luồng trực tiếp Camera (4-6 thiết bị / lần)
+  // Quản lý phân trang & luồng trực tiếp Camera (4-6 thiết bị / lần) & Telemetry Công tơ điện tử (cmd 7/8)
   final ScrollController _scrollController = ScrollController();
   final Set<String> _activeStreamingCameras = {};
+  final Set<String> _activeStreamingMeters = {};
   final List<DeviceItem> _pagedCameras = [];
   bool _isLoadingCameras = false;
   bool _hasMoreCameras = true;
@@ -39,6 +40,31 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
   static const int _batchSize = 5; // 4-6 camera mỗi lần
   StreamSubscription<DeviceItem>? _deviceUpdateSub;
   StreamSubscription<void>? _devicesRefreshedSub;
+
+  bool _isSmartMeterDevice(DeviceItem dev) {
+    final upHw = dev.hardwareId.toUpperCase();
+    final upModel = dev.modelCode.toUpperCase();
+    final isBms = upModel.contains('BMS') || upHw.contains('BMS');
+    if (isBms) return false;
+    return dev.category == DeviceCategory.energyManage ||
+        upModel.contains('METER') ||
+        upHw.contains('SMARTMETTER') ||
+        upHw.contains('SMARTMETER') ||
+        upHw.contains('CONGTO');
+  }
+
+  void _startAllSmartMeterTelemetry() {
+    if (widget.categoryMeta.category != DeviceCategory.energyManage) return;
+    final meters = _gateway
+        .getDevicesByCategory(DeviceCategory.energyManage)
+        .where(_isSmartMeterDevice);
+    for (final m in meters) {
+      if (!_activeStreamingMeters.contains(m.hardwareId)) {
+        _activeStreamingMeters.add(m.hardwareId);
+        unawaited(_gateway.startSmartMeterTelemetry(m.hardwareId));
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -56,6 +82,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       if (mounted) {
         _pagedCameras.removeWhere(
             (c) => _gateway.findByHardwareId(c.hardwareId) == null);
+        if (widget.categoryMeta.category == DeviceCategory.energyManage) {
+          _startAllSmartMeterTelemetry();
+        }
         setState(() {});
       }
     });
@@ -73,6 +102,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       }
       _loadInitialCameraBatch();
       _scrollController.addListener(_onScroll);
+    } else if (widget.categoryMeta.category == DeviceCategory.energyManage) {
+      // Giống Camera: vào danh sách preview là mở luồng lấy dữ liệu liên tục (cmd 7) cho toàn bộ công tơ
+      _startAllSmartMeterTelemetry();
     }
   }
 
@@ -89,6 +121,12 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         _gateway.sendCommand(hardwareId: hwId, action: "STREAM_STOP");
       }
       CameraWebRtcPlayer.clearAllCache();
+    } else if (widget.categoryMeta.category == DeviceCategory.energyManage) {
+      // Thoát danh sách preview: Dừng toàn bộ luồng dữ liệu công tơ (Gửi mã 8)
+      for (final hwId in _activeStreamingMeters) {
+        unawaited(_gateway.stopSmartMeterTelemetry(hwId));
+      }
+      _activeStreamingMeters.clear();
     }
     super.dispose();
   }
@@ -107,6 +145,20 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         // Mở lại ứng dụng: Kích hoạt lại mã 13
         for (final hwId in _activeStreamingCameras) {
           _gateway.sendCommand(hardwareId: hwId, action: "STREAM_START");
+        }
+      }
+    } else if (widget.categoryMeta.category == DeviceCategory.energyManage) {
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.detached ||
+          state == AppLifecycleState.hidden) {
+        // Đóng app / xuống nền: Gửi cmd 8 dừng lấy dữ liệu liên tục
+        for (final hwId in _activeStreamingMeters) {
+          unawaited(_gateway.stopSmartMeterTelemetry(hwId));
+        }
+      } else if (state == AppLifecycleState.resumed) {
+        // Quay lại app: Gửi lại cmd 7 tiếp tục lấy dữ liệu liên tục
+        for (final hwId in _activeStreamingMeters) {
+          unawaited(_gateway.startSmartMeterTelemetry(hwId));
         }
       }
     }
@@ -217,7 +269,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     } else if (device.category == DeviceCategory.energyManage ||
         device.modelCode.contains('SmartMetter') ||
         device.hardwareId.contains('SmartMetter')) {
-      targetScreen = SmartMetterDetailScreen(device: device);
+      targetScreen = SmartMetterDetailScreen(
+        device: device,
+        isAlreadyStreaming: _activeStreamingMeters.contains(device.hardwareId),
+      );
     } else {
       targetScreen = DeviceDetailScreen(
         device: device,
@@ -1839,7 +1894,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     );
   }
 
-  // 4. SmartMetter Preview Card (Công tơ điện tử chống giật: LCD tóm tắt, Chi tiết, Cài đặt)
+  // 4. SmartMetter Preview Card (Công tơ điện tử chống giật: LCD tóm tắt, Cảnh báo lỗi, Chi tiết, Cài đặt)
   Widget _buildSmartMetterPreviewCard(
       DeviceItem device, bool isDark, Color textCol) {
     final cardBg = isDark ? const Color(0xFF141924) : Colors.white;
@@ -1848,10 +1903,30 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     final isOn = device.currentProperties['is_meter_on'] != false;
 
     final p = device.currentProperties;
-    final kwhVal = (p['kwh'] ?? p['total_kwh'] ?? 123.45) as num;
-    final vVal = (p['voltage_v'] ?? p['voltage'] ?? 220.5) as num;
-    final aVal = (p['current_a'] ?? p['current'] ?? 12.4) as num;
-    final kwVal = (p['power_kw'] ?? ((p['power'] is num) ? (p['power'] as num) / 1000 : 2.73)) as num;
+    double numVal(dynamic v, double fallback) {
+      if (v is num) return v.toDouble();
+      if (v is String) return double.tryParse(v) ?? fallback;
+      return fallback;
+    }
+
+    final kwhVal = numVal(p['total_kwh'] ?? p['kwh'], 0.0);
+    final vVal = numVal(p['now_voltage'] ?? p['voltage'] ?? p['voltage_v'], 0.0);
+    final aVal = numVal(p['now_current'] ?? p['current'] ?? p['current_a'], 0.0);
+    final powerW = numVal(
+      p['now_power'] ?? p['power'] ?? ((p['power_kw'] is num) ? (p['power_kw'] as num) * 1000 : null),
+      0.0,
+    );
+    final kwVal = powerW / 1000.0;
+
+    final activeFault = p['active_fault'] is Map ? p['active_fault'] as Map : null;
+    final bool hasUnackFault = activeFault != null && activeFault['acknowledged'] != true;
+    final bool hasLeak = numVal(p['leak_current'], 0) == 1 ||
+        (activeFault != null && numVal(activeFault['leak_current'], 0) == 1);
+    final bool hasFault = hasUnackFault ||
+        hasLeak ||
+        numVal(p['err_voltage'], -1) >= 0 ||
+        numVal(p['err_current'], -1) >= 0 ||
+        numVal(p['err_power'], -1) >= 0;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -1859,21 +1934,73 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 1.2),
+        border: Border.all(
+          color: hasFault ? AppTheme.crimsonDanger.withValues(alpha: 0.75) : cardBorder,
+          width: hasFault ? 1.5 : 1.2,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header chuẩn đồng nhất BMS (bỏ pill lặp trạng thái cấp điện vì đã có dòng điều khiển dưới)
+          // Header chuẩn đồng nhất BMS
           DevicePreviewHeader(
             icon: Icons.bolt_rounded,
-            iconColor: AppTheme.amberWarning,
+            iconColor: hasFault ? AppTheme.crimsonDanger : AppTheme.amberWarning,
             name: device.name,
             isOnline: device.isOnline,
             statusSuffix: device.hardwareId,
             isDark: isDark,
             textColor: textCol,
+            trailing: hasFault
+                ? Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.crimsonDanger.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppTheme.crimsonDanger.withValues(alpha: 0.55)),
+                    ),
+                    child: Text(
+                      hasLeak ? "RÒ ĐIỆN" : "CẢNH BÁO LỖI",
+                      style: const TextStyle(
+                        color: AppTheme.crimsonDanger,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  )
+                : null,
           ),
+          if (hasFault) ...[
+            const SizedBox(height: 8),
+            InkWell(
+              onTap: () => _navigateToDetail(device),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppTheme.crimsonDanger.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.crimsonDanger.withValues(alpha: 0.4)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger, size: 16),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Phát hiện sự cố điện • Nguồn đã tự ngắt. Nhấn Chi tiết để xem & xác nhận.",
+                        style: TextStyle(
+                          color: AppTheme.crimsonDanger,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           // LCD Tóm tắt (dữ liệu động thật từ currentProperties)
           Container(
@@ -1893,7 +2020,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                 _buildMetterStatItem(
                     "Điện áp", vVal.toStringAsFixed(1), "V", const Color(0xFF34D399)),
                 _buildMetterStatItem(
-                    "Dòng điện", aVal.toStringAsFixed(1), "A", const Color(0xFFFBBF24)),
+                    "Dòng tải", aVal.toStringAsFixed(2), "A", const Color(0xFFFBBF24)),
                 _buildMetterStatItem(
                     "Công suất", kwVal.toStringAsFixed(2), "kW", const Color(0xFFF43F5E)),
               ],

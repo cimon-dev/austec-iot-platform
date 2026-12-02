@@ -12,6 +12,7 @@ export type StepUpPurpose =
   | 'DELETE_ACCOUNT'
   | 'TRANSFER_DEVICE'
   | 'UNPAIR_DEVICE'
+  | 'RESET_SMART_METER'
   | 'OTA_ADMIN'
   | 'ADMIN_ROLE_CHANGE'
   | 'SYSTEM_SETTINGS';

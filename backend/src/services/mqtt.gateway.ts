@@ -33,6 +33,10 @@ export class MqttGateway {
   private emqxSysActive: boolean = false;
   private emqxSysModeLogged: boolean = false;
   private consecutiveHeartbeatMisses: Map<string, number> = new Map();
+  private meterPrevDaysKwhCache: Map<string, { dateKey: string; prevSum: number }> = new Map();
+  private meterLastDbSaveMs: Map<string, number> = new Map();
+  private meterDailyClosingTimer: NodeJS.Timeout | null = null;
+  private lastDailyClosingDateKey: string = '';
 
   /**
    * Tự động nhận diện chế độ EMQX riêng ($SYS connected/disconnected hoạt động):
@@ -167,7 +171,7 @@ export class MqttGateway {
               if (ep.cmd !== undefined) expJsonCmd = stripOkSuffix(String(ep.cmd));
             } catch (_) {}
           }
-          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd, parsedJson.status]
+          const candidates = [parsedJson.ack, parsedJson.code, parsedJson.action, parsedJson.cmd, parsedJson.cdm, parsedJson.status]
             .filter((v) => v !== undefined && v !== null)
             .map((v) => stripOkSuffix(String(v)));
           if (
@@ -213,6 +217,65 @@ export class MqttGateway {
     this.heartbeatTimer = setInterval(async () => {
       await this.runHeartbeatScan();
     }, intervalMs);
+  }
+
+  /**
+   * Lịch tự động chốt công suất cuối ngày (cmd: 4) lúc 23:59 GMT+7 cho toàn bộ Công tơ điện tử
+   */
+  private startMeterDailyClosingScheduler() {
+    if (this.meterDailyClosingTimer) clearInterval(this.meterDailyClosingTimer);
+    this.meterDailyClosingTimer = setInterval(async () => {
+      try {
+        const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+        const hh = vnNow.getUTCHours();
+        const mm = vnNow.getUTCMinutes();
+        const dateKey = vnNow.toISOString().slice(0, 10);
+        if (hh === 23 && mm === 59 && this.lastDailyClosingDateKey !== dateKey) {
+          this.lastDailyClosingDateKey = dateKey;
+          await this.runDailyClosingForAllMeters(dateKey);
+        }
+      } catch (_) {}
+    }, 30000);
+  }
+
+  private async runDailyClosingForAllMeters(dateKey: string) {
+    if (!this.postgresService || typeof this.postgresService.query !== 'function') return;
+    try {
+      const res = await this.postgresService.query(
+        `SELECT hardware_id, owner_id, current_properties FROM device_instances
+         WHERE LOWER(hardware_id) LIKE 'smartmetter%' OR LOWER(hardware_id) LIKE 'smartmeter%' OR LOWER(device_type) LIKE '%công tơ%'`
+      );
+      for (const row of res.rows || []) {
+        const hwId: string = row.hardware_id;
+        const ownerId: string = row.owner_id || 'USR-330967';
+        const props = row.current_properties || {};
+        try {
+          const ackP = this.waitForActionAck(hwId, ['4', '{"cmd":4}'], 4000);
+          await this.publishAction(ownerId, hwId, '4', '{user}/{hwId}/sub/action');
+          const ack = await ackP;
+          if (!ack.success) {
+            const fallbackDaily = Number(props.daily_kwh ?? 0);
+            const fallbackTotal = Number(props.total_kwh ?? 0);
+            await this.postgresService.upsertSmartMeterDailyLog(hwId, dateKey, fallbackDaily, fallbackTotal, 'AUTO_FALLBACK_OFFLINE');
+            this.meterPrevDaysKwhCache.delete(hwId.toLowerCase());
+          }
+        } catch (_) {}
+      }
+      console.log(`[MQTT Gateway] 📊 Đã hoàn tất lịch chốt công suất cuối ngày (${dateKey}) cho ${res.rows?.length || 0} công tơ.`);
+    } catch (e: any) {
+      console.warn('[MQTT Gateway] Lỗi lịch chốt công suất cuối ngày:', e.message);
+    }
+  }
+
+  private async getCachedPrevDaysKwh(hwId: string, todayKey: string): Promise<number> {
+    const k = hwId.trim().toLowerCase();
+    const cached = this.meterPrevDaysKwhCache.get(k);
+    if (cached && cached.dateKey === todayKey) {
+      return cached.prevSum;
+    }
+    const prevSum = await this.postgresService.getSmartMeterPreviousDaysTotalKwh(hwId, todayKey);
+    this.meterPrevDaysKwhCache.set(k, { dateKey: todayKey, prevSum });
+    return prevSum;
   }
 
   /**
@@ -456,6 +519,7 @@ export class MqttGateway {
           }
         });
         this.startHeartbeatScanner(60000);
+        this.startMeterDailyClosingScheduler();
         resolve(true);
       });
 
@@ -874,11 +938,62 @@ export class MqttGateway {
         console.log(
           `[MQTT Gateway] 🚀 Thiết bị [${hwId}] thông báo ONBOARD thành công (${isSubActionOnboard ? 'sub/action không gửi 1' : 'onboard'})! Chủ sở hữu: ${user}, controlTopic="${learnedControlTopic}", payload="${cleanPayload}"`
         );
-        const onboardProps = {
+        const onboardProps: Record<string, any> = {
           open_state: 'CLOSED',
           ownerId: user,
           learnedControlTopic,
         };
+
+        // Nếu mạch Công tơ điện tử gửi kèm cấu hình mặc định lúc ghép nối lần đầu (cmd: 9):
+        // lưu đồng thời 4 thông số đang dùng (max/min_voltage, max_current, max_power) VÀ 4 biến cố định mặc định (default_*) để Reset về sau!
+        if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
+          try {
+            const parsedOnboard = JSON.parse(cleanPayload);
+            const hasMeterCfg =
+              parsedOnboard &&
+              (Number(parsedOnboard.cmd ?? parsedOnboard.cdm) === 9 ||
+                parsedOnboard.max_voltage !== undefined ||
+                parsedOnboard.min_voltage !== undefined ||
+                parsedOnboard.max_current !== undefined ||
+                parsedOnboard.max_power !== undefined);
+            if (hasMeterCfg) {
+              if (parsedOnboard.max_voltage !== undefined) {
+                const vMax = Number(parsedOnboard.max_voltage);
+                if (Number.isFinite(vMax)) {
+                  onboardProps.max_voltage = vMax;
+                  onboardProps.default_max_voltage = vMax;
+                }
+              }
+              if (parsedOnboard.min_voltage !== undefined) {
+                const vMin = Number(parsedOnboard.min_voltage);
+                if (Number.isFinite(vMin)) {
+                  onboardProps.min_voltage = vMin;
+                  onboardProps.default_min_voltage = vMin;
+                }
+              }
+              if (parsedOnboard.max_current !== undefined) {
+                const cMax = Number(parsedOnboard.max_current);
+                if (Number.isFinite(cMax)) {
+                  onboardProps.max_current = cMax;
+                  onboardProps.default_max_current = cMax;
+                }
+              }
+              if (parsedOnboard.max_power !== undefined) {
+                const pMax = Number(parsedOnboard.max_power);
+                if (Number.isFinite(pMax)) {
+                  onboardProps.max_power = pMax;
+                  onboardProps.default_max_power = pMax;
+                }
+              }
+              onboardProps.is_meter_on = true;
+              onboardProps.relay_status = 'ON';
+              console.log(
+                `[MQTT Gateway] ⚡ [${hwId}] Đã lưu 4 ngưỡng mặc định onboard (cmd 9): V=${onboardProps.min_voltage}-${onboardProps.max_voltage}V, I=${onboardProps.max_current}A, P=${onboardProps.max_power}W`
+              );
+            }
+          } catch (_) { }
+        }
+
         const stateObj = {
           isOnline: true,
           currentProperties: onboardProps,
@@ -898,7 +1013,7 @@ export class MqttGateway {
           );
         } catch (_) { }
         if (this.onStateChangeCallback) {
-          this.onStateChangeCallback(hwId, { isOnline: true, paired: true, learnedControlTopic });
+          this.onStateChangeCallback(hwId, { ...onboardProps, isOnline: true, paired: true, learnedControlTopic });
         }
         this.resolvePendingAck(hwId, cleanPayload || '1');
         return;
@@ -979,6 +1094,8 @@ export class MqttGateway {
             parsedActionJson = parsed;
             if (parsed.cmd !== undefined && parsed.cmd !== null) {
               actionVal = String(parsed.cmd).trim();
+            } else if (parsed.cdm !== undefined && parsed.cdm !== null) {
+              actionVal = String(parsed.cdm).trim();
             } else if (parsed.action !== undefined && parsed.action !== null) {
               actionVal = String(parsed.action).trim();
             }
@@ -1043,6 +1160,237 @@ export class MqttGateway {
         }
 
         if (isEnergyAct) {
+          const isBmsAct = regAct?.device.modelCode === 'SMART_BMS_PRO' || hwLowAct.includes('bms');
+          if (!isBmsAct) {
+            const cmdNum = Number(parsedActionJson?.cmd ?? parsedActionJson?.cdm ?? actionVal);
+            const nowIso = new Date().toISOString();
+            const existingCache = await this.hotCache.getDeviceState(hwId);
+            let existingProps: Record<string, any> = { ...(existingCache?.currentProperties || {}) };
+
+            // Nạp thông số từ DB khi cần (VD: Reset về 4 biến mặc định hoặc đối chiếu ngưỡng lỗi cmd 5)
+            if ((cmdNum === 3 || cmdNum === 5 || cmdNum === 9) && this.postgresService) {
+              try {
+                const dbRes = await this.postgresService.query(
+                  `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
+                  [hwId]
+                );
+                if (dbRes?.rows?.[0]?.current_properties) {
+                  existingProps = { ...dbRes.rows[0].current_properties, ...existingProps };
+                }
+              } catch (_) { }
+            }
+
+            const meterPatch: Record<string, any> = {
+              lastAction: String(Number.isFinite(cmdNum) ? cmdNum : actionVal),
+              ownerId: user,
+            };
+            let shouldPersistDbNow = true;
+
+            if (cmdNum === 1 || canonAction === 'TURN_ON') {
+              meterPatch.is_meter_on = true;
+              meterPatch.relay_status = 'ON';
+              console.log(`[MQTT Gateway] ⚡ [${hwId}] Công tơ xác nhận BẬT NGUỒN (cmd 1)`);
+            } else if (cmdNum === 2 || canonAction === 'TURN_OFF') {
+              meterPatch.is_meter_on = false;
+              meterPatch.relay_status = 'OFF';
+              console.log(`[MQTT Gateway] ⚡ [${hwId}] Công tơ xác nhận NGẮT NGUỒN (cmd 2)`);
+            } else if (cmdNum === 3 || canonAction === 'RESET') {
+              // Reset: khôi phục 4 ngưỡng đang sử dụng về đúng 4 giá trị mặc định lúc onboard (default_*)
+              const defMaxV = existingProps.default_max_voltage ?? existingProps.max_voltage ?? 250;
+              const defMinV = existingProps.default_min_voltage ?? existingProps.min_voltage ?? 180;
+              const defMaxI = existingProps.default_max_current ?? existingProps.max_current ?? 30;
+              const defMaxP = existingProps.default_max_power ?? existingProps.max_power ?? 5000;
+              meterPatch.max_voltage = Number(defMaxV);
+              meterPatch.min_voltage = Number(defMinV);
+              meterPatch.max_current = Number(defMaxI);
+              meterPatch.max_power = Number(defMaxP);
+              meterPatch.alarm = null;
+              meterPatch.active_fault = null;
+              meterPatch.err_voltage = -1;
+              meterPatch.err_current = -1;
+              meterPatch.err_power = -1;
+              meterPatch.leak_current = 0;
+              console.log(`[MQTT Gateway] 🔄 [${hwId}] Công tơ xác nhận RESET (cmd 3) -> khôi phục ngưỡng mặc định V=${defMinV}-${defMaxV}V, I=${defMaxI}A, P=${defMaxP}W`);
+            } else if (cmdNum === 4 || canonAction === 'DAILY_CLOSING') {
+              const dailyKwh = Number(parsedActionJson?.daily_kwh ?? parsedActionJson?.total_daily_kwh ?? 0);
+              const totalKwh = Number(parsedActionJson?.total_kwh ?? existingProps.total_kwh ?? 0);
+              const todayKey = this.postgresService.getVietnamDateKey();
+              await this.postgresService.upsertSmartMeterDailyLog(hwId, todayKey, dailyKwh, totalKwh, 'CMD_4_CLOSING');
+              this.meterPrevDaysKwhCache.delete(hwId.trim().toLowerCase());
+              meterPatch.daily_kwh = Number(dailyKwh.toFixed(3));
+              if (Number.isFinite(totalKwh) && totalKwh > 0) meterPatch.total_kwh = Number(totalKwh.toFixed(3));
+              meterPatch.last_daily_closing_at = nowIso;
+              console.log(`[MQTT Gateway] 📊 [${hwId}] Công tơ chốt công suất cuối ngày (cmd 4): daily_kwh=${dailyKwh} kWh`);
+            } else if (cmdNum === 5) {
+              // Cảnh báo lỗi từ mạch (cmd 5): -1 = không lỗi, >= 0 = giá trị lỗi; leak_current: 0/1; tự động ngắt nguồn OFF
+              const errV = Number(parsedActionJson?.err_voltage ?? -1);
+              const errI = Number(parsedActionJson?.err_current ?? -1);
+              const errP = Number(parsedActionJson?.err_power ?? -1);
+              const leak = Number(parsedActionJson?.leak_current ?? 0);
+              const faultDetails: string[] = [];
+              const maxV = Number(existingProps.max_voltage ?? 250);
+              const minV = Number(existingProps.min_voltage ?? 180);
+              if (Number.isFinite(errV) && errV >= 0) {
+                faultDetails.push(errV < minV ? `Thấp áp (${errV}V < ${minV}V)` : errV > maxV ? `Quá áp (${errV}V > ${maxV}V)` : `Lỗi điện áp (${errV}V)`);
+              }
+              if (Number.isFinite(errI) && errI >= 0) {
+                faultDetails.push(`Quá dòng tải (${errI}A)`);
+              }
+              if (Number.isFinite(errP) && errP >= 0) {
+                faultDetails.push(`Quá công suất (${errP}W)`);
+              }
+              if (leak === 1) {
+                faultDetails.push('Phát hiện rò điện nguy hiểm');
+              }
+              const summary = faultDetails.length > 0 ? faultDetails.join(' • ') : 'Phát hiện sự cố an toàn điện';
+
+              // Đồng bộ tự động ngắt nguồn điện (OFF) ngay khi nhận cmd 5
+              meterPatch.is_meter_on = false;
+              meterPatch.relay_status = 'OFF';
+              meterPatch.err_voltage = errV;
+              meterPatch.err_current = errI;
+              meterPatch.err_power = errP;
+              meterPatch.leak_current = leak;
+              meterPatch.alarm = summary;
+              meterPatch.active_fault = {
+                cmd: 5,
+                err_voltage: errV,
+                err_current: errI,
+                err_power: errP,
+                leak_current: leak,
+                summary,
+                acknowledged: false,
+                detected_at: nowIso,
+              };
+              console.log(`[MQTT Gateway] 🚨 [${hwId}] Công tơ báo LỖI (cmd 5) -> Tự ngắt OFF: ${summary}`);
+
+              // Ghi log hộp đen & thông báo đẩy ALERT_DANGER
+              try {
+                await this.postgresService.logBlackbox({
+                  hardwareId: hwId,
+                  actorId: user,
+                  actorRole: 'SYSTEM' as any,
+                  actorName: 'Công tơ điện tử (Bảo vệ an toàn)',
+                  actionType: 'METER_FAULT_CMD_5',
+                  payloadSent: meterPatch.active_fault,
+                  ackStatus: 'SUCCESS',
+                  latencyMs: 0,
+                });
+                const devInfo = await this.postgresService.query(
+                  `SELECT owner_id, custom_name FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
+                  [hwId]
+                );
+                const ownerId = devInfo?.rows?.[0]?.owner_id || user;
+                const devName = devInfo?.rows?.[0]?.custom_name || hwId;
+                await this.postgresService.query(
+                  `INSERT INTO notifications (id, user_id, title, body, type, reference_id, is_read, created_at)
+                   VALUES ($1, $2, $3, $4, 'ALERT_DANGER', $5, false, NOW()::text)`,
+                  [
+                    `NOTI-M5-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                    ownerId,
+                    `CẢNH BÁO AN TOÀN ĐIỆN: ${devName}`,
+                    `${summary}. Hệ thống đã tự động ngắt nguồn an toàn — vui lòng kiểm tra và xác nhận.`,
+                    hwId,
+                  ]
+                );
+              } catch (_) { }
+            } else if (cmdNum === 6 || canonAction === 'ACK_FAULT') {
+              meterPatch.alarm = null;
+              meterPatch.active_fault = null;
+              meterPatch.err_voltage = -1;
+              meterPatch.err_current = -1;
+              meterPatch.err_power = -1;
+              meterPatch.leak_current = 0;
+              meterPatch.last_fault_ack_at = nowIso;
+              console.log(`[MQTT Gateway] ✅ [${hwId}] Công tơ xác nhận ĐÃ XEM LỖI (cmd 6)`);
+            } else if (cmdNum === 7 || canonAction === 'START_TELEMETRY') {
+              const nowV = Number(parsedActionJson?.now_voltage ?? parsedActionJson?.voltage);
+              const nowI = Number(parsedActionJson?.now_current ?? parsedActionJson?.current);
+              const nowP = Number(parsedActionJson?.now_power ?? parsedActionJson?.power);
+              const totalKwh = Number(parsedActionJson?.total_kwh);
+              meterPatch.is_telemetry_streaming = true;
+              if (Number.isFinite(nowV)) {
+                meterPatch.now_voltage = nowV;
+                meterPatch.voltage = nowV;
+              }
+              if (Number.isFinite(nowI)) {
+                meterPatch.now_current = nowI;
+                meterPatch.current = nowI;
+              }
+              if (Number.isFinite(nowP)) {
+                meterPatch.now_power = nowP;
+                meterPatch.power = nowP;
+              }
+              if (Number.isFinite(totalKwh)) {
+                meterPatch.total_kwh = Number(totalKwh.toFixed(3));
+                const todayKey = this.postgresService.getVietnamDateKey();
+                const prevSum = await this.getCachedPrevDaysKwh(hwId, todayKey);
+                const computedDaily = Math.max(0, Number((totalKwh - prevSum).toFixed(3)));
+                meterPatch.daily_kwh = computedDaily;
+              }
+              // Throttle ghi DB cho telemetry liên tục cmd 7 (10s/lần), HotCache & WebSocket đẩy tức thì
+              const lastDbMs = this.meterLastDbSaveMs.get(hwId.toLowerCase()) || 0;
+              if (Date.now() - lastDbMs < 10000) {
+                shouldPersistDbNow = false;
+              } else {
+                this.meterLastDbSaveMs.set(hwId.toLowerCase(), Date.now());
+              }
+            } else if (cmdNum === 8 || canonAction === 'STOP_TELEMETRY') {
+              meterPatch.is_telemetry_streaming = false;
+              shouldPersistDbNow = false;
+              console.log(`[MQTT Gateway] ⏹️ [${hwId}] Công tơ dừng phát dữ liệu liên tục (cmd 8)`);
+            } else if (cmdNum === 9 || canonAction === 'CONFIG_METER_LIMITS') {
+              if (parsedActionJson?.max_voltage !== undefined) {
+                const vMax = Number(parsedActionJson.max_voltage);
+                if (Number.isFinite(vMax)) {
+                  meterPatch.max_voltage = vMax;
+                  if (existingProps.default_max_voltage === undefined) meterPatch.default_max_voltage = vMax;
+                }
+              }
+              if (parsedActionJson?.min_voltage !== undefined) {
+                const vMin = Number(parsedActionJson.min_voltage);
+                if (Number.isFinite(vMin)) {
+                  meterPatch.min_voltage = vMin;
+                  if (existingProps.default_min_voltage === undefined) meterPatch.default_min_voltage = vMin;
+                }
+              }
+              if (parsedActionJson?.max_current !== undefined) {
+                const cMax = Number(parsedActionJson.max_current);
+                if (Number.isFinite(cMax)) {
+                  meterPatch.max_current = cMax;
+                  if (existingProps.default_max_current === undefined) meterPatch.default_max_current = cMax;
+                }
+              }
+              if (parsedActionJson?.max_power !== undefined) {
+                const pMax = Number(parsedActionJson.max_power);
+                if (Number.isFinite(pMax)) {
+                  meterPatch.max_power = pMax;
+                  if (existingProps.default_max_power === undefined) meterPatch.default_max_power = pMax;
+                }
+              }
+              console.log(`[MQTT Gateway] ⚙️ [${hwId}] Công tơ xác nhận lưu ngưỡng cài đặt (cmd 9): V=${meterPatch.min_voltage}-${meterPatch.max_voltage}V, I=${meterPatch.max_current}A, P=${meterPatch.max_power}W`);
+            }
+
+            const mergedMeterProps = { ...existingProps, ...meterPatch };
+            await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: mergedMeterProps, lastHeartbeat: nowIso });
+            await this.hotCache.setDeviceState(hwId.toLowerCase(), { isOnline: true, currentProperties: mergedMeterProps, lastHeartbeat: nowIso });
+            await this.hotCache.setDeviceState(hwId.toUpperCase(), { isOnline: true, currentProperties: mergedMeterProps, lastHeartbeat: nowIso });
+
+            if (shouldPersistDbNow) {
+              try {
+                await this.postgresService.query(
+                  `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || $2::jsonb WHERE LOWER(hardware_id) = LOWER($1)`,
+                  [hwId, JSON.stringify(meterPatch)]
+                );
+              } catch (_) { }
+            }
+            if (this.onStateChangeCallback) {
+              this.onStateChangeCallback(hwId, { ...meterPatch, isOnline: true, lastHeartbeat: nowIso });
+            }
+            this.resolvePendingAck(hwId, cleanPayload);
+            return;
+          }
+
           console.log(`[MQTT Gateway] 🔋 [${hwId}] Thiết bị năng lượng phản hồi trên pub/action: ${cleanPayload}`);
           const energyProps: Record<string, any> = {
             ...(parsedActionJson && typeof parsedActionJson === 'object' ? parsedActionJson : {}),
@@ -1683,6 +2031,8 @@ export class MqttGateway {
   }
 
   public close(): Promise<void> {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.meterDailyClosingTimer) clearInterval(this.meterDailyClosingTimer);
     return new Promise((resolve) => {
       if (this.client) {
         this.client.end(false, () => resolve());

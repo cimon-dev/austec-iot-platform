@@ -128,33 +128,37 @@ export class DeviceOperationsController {
         const userEmail = (targetUser.email || '').trim().toLowerCase();
 
         const query = `
-          SELECT di.*,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN 'OWNER' ELSE COALESCE(dp.role, 'MEMBER') END) as user_role,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_control, true) END) as can_control,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_view_history, true) END) as can_view_history,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_child_lock, false) END) as can_child_lock,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_config, false) END) as can_config,
-                 (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN false ELSE COALESCE(dp.schedule_limit_active, false) END) as schedule_limit_active,
-                 dp.access_start_time, dp.access_end_time, dp.access_days,
-                 m.id as model_id, m.model_name, m.model_code, m.properties_config, m.image_url
-          FROM device_instances di
-          LEFT JOIN device_permissions dp ON LOWER(dp.hardware_id) = LOWER(di.hardware_id) AND (
-            dp.user_id = $1 OR 
-            (dp.user_id = $4 AND $4 != '') OR
-            (dp.phone_number = $2 AND $2 != '') OR 
-            (REPLACE(REPLACE(dp.phone_number, ' ', ''), '.', '') = $3 AND $3 != '')
-          )
-          LEFT JOIN device_inventory inv ON LOWER(inv.hardware_id) = LOWER(di.hardware_id)
-          LEFT JOIN device_models m ON (m.id = inv.model_id OR LOWER(m.model_name) = LOWER(inv.model_name) OR LOWER(m.model_name) = LOWER(di.custom_name))
-          WHERE dp.user_id = $1 OR 
-                (dp.user_id = $4 AND $4 != '') OR
-                (dp.phone_number = $2 AND $2 != '') OR 
-                (REPLACE(REPLACE(dp.phone_number, ' ', ''), '.', '') = $3 AND $3 != '') OR 
-                di.owner_id = $1 OR 
-                (di.owner_id = $4 AND $4 != '') OR
-                (di.owner_phone = $2 AND $2 != '') OR
-                (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '')
-          ORDER BY di.created_at DESC
+          SELECT * FROM (
+            SELECT DISTINCT ON (LOWER(di.hardware_id))
+                   di.*,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN 'OWNER' ELSE COALESCE(dp.role, 'MEMBER') END) as user_role,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_control, true) END) as can_control,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_view_history, true) END) as can_view_history,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_child_lock, false) END) as can_child_lock,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN true ELSE COALESCE(dp.can_config, false) END) as can_config,
+                   (CASE WHEN di.owner_id = $1 OR (di.owner_id = $4 AND $4 != '') OR (di.owner_phone = $2 AND $2 != '') OR (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '') THEN false ELSE COALESCE(dp.schedule_limit_active, false) END) as schedule_limit_active,
+                   dp.access_start_time, dp.access_end_time, dp.access_days,
+                   m.id as model_id, m.model_name, m.model_code, m.properties_config, m.image_url
+            FROM device_instances di
+            LEFT JOIN device_permissions dp ON LOWER(dp.hardware_id) = LOWER(di.hardware_id) AND (
+              dp.user_id = $1 OR 
+              (dp.user_id = $4 AND $4 != '') OR
+              (dp.phone_number = $2 AND $2 != '') OR 
+              (REPLACE(REPLACE(dp.phone_number, ' ', ''), '.', '') = $3 AND $3 != '')
+            )
+            LEFT JOIN device_inventory inv ON LOWER(inv.hardware_id) = LOWER(di.hardware_id)
+            LEFT JOIN device_models m ON (m.id = inv.model_id OR LOWER(m.model_name) = LOWER(inv.model_name) OR LOWER(m.model_name) = LOWER(di.custom_name))
+            WHERE dp.user_id = $1 OR 
+                  (dp.user_id = $4 AND $4 != '') OR
+                  (dp.phone_number = $2 AND $2 != '') OR 
+                  (REPLACE(REPLACE(dp.phone_number, ' ', ''), '.', '') = $3 AND $3 != '') OR 
+                  di.owner_id = $1 OR 
+                  (di.owner_id = $4 AND $4 != '') OR
+                  (di.owner_phone = $2 AND $2 != '') OR
+                  (REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', '') = $3 AND $3 != '')
+            ORDER BY LOWER(di.hardware_id), di.created_at DESC
+          ) deduped
+          ORDER BY created_at DESC
         `;
         const result = await this.client.query(query, [targetUser.id, userPhone, cleanPhone, userEmail]);
 
@@ -1055,8 +1059,30 @@ export class DeviceOperationsController {
         return;
       }
 
+      // Bắt buộc xác thực Step-Up OTP khi thực hiện lệnh Reset Công tơ điện tử (cmd: 3)
+      const preRegCmd = this.protocolRegistry
+        ? this.protocolRegistry.resolveCommandSpec(hardwareId, command, params)
+        : null;
+      const hwLowCtrl = (hardwareId || '').toLowerCase();
+      const isMeterPreCheck =
+        Boolean(preRegCmd?.isMeter) ||
+        hwLowCtrl.startsWith('smartmetter') ||
+        hwLowCtrl.startsWith('smartmeter') ||
+        hwLowCtrl.includes('congto');
+      const cmdPreUpper = (preRegCmd?.canonicalAction || command || '').toUpperCase();
+      if (isMeterPreCheck && (cmdPreUpper === 'RESET' || cmdPreUpper === 'METER_RESET' || cmdPreUpper === '3')) {
+        if (!assertStepUpFromRequest(req, res, 'RESET_SMART_METER')) {
+          return;
+        }
+      }
+
       // Chặn mọi lệnh điều khiển cửa khi thiết bị đang ở trạng thái Khóa (áp dụng cả Chủ sở hữu lẫn người dùng phụ)
-      const isStreamOnly = command === 'STREAM_START' || command === 'STREAM_STOP' || command === 'TAKE_SNAPSHOT';
+      const isStreamOnly =
+        command === 'STREAM_START' ||
+        command === 'STREAM_STOP' ||
+        command === 'TAKE_SNAPSHOT' ||
+        cmdPreUpper === 'START_TELEMETRY' ||
+        cmdPreUpper === 'STOP_TELEMETRY';
       if (!isStreamOnly && this.client.getConnected()) {
         const lockCheckRes = await this.client.query(
           `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
@@ -1127,18 +1153,79 @@ export class DeviceOperationsController {
         const isBms = resolvedModelCode === 'SMART_BMS_PRO' || Boolean(regCmd?.isBms);
 
         if (isMeter) {
-          const isTurnOn = canonicalCmd === 'TURN_ON' || canonicalCmd === 'RESET' || command === '13' || command === 'ON' || command === 'METER_POWER_ON';
-          const relayStatus = isTurnOn ? 'ON' : 'OFF';
-          await this.client.query(
-            `UPDATE device_instances 
-             SET current_properties = jsonb_set(
-                   jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{is_meter_on}', $1::jsonb),
-                   '{relay_status}', $2::jsonb
-                 ),
-                 last_heartbeat = NOW()
-             WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
-            [JSON.stringify(isTurnOn), JSON.stringify(relayStatus), hardwareId]
-          );
+          if (canonicalCmd === 'TURN_ON' || command === '1' || command === 'ON' || command === 'METER_POWER_ON') {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || '{"is_meter_on":true,"relay_status":"ON"}'::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId]
+            );
+          } else if (canonicalCmd === 'TURN_OFF' || command === '2' || command === 'OFF' || command === 'METER_POWER_OFF') {
+            await this.client.query(
+              `UPDATE device_instances 
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || '{"is_meter_on":false,"relay_status":"OFF"}'::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId]
+            );
+          } else if (canonicalCmd === 'RESET' || command === '3' || command === 'METER_RESET') {
+            const curRes = await this.client.query(
+              `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+              [hardwareId]
+            );
+            const curProps = curRes.rows[0]?.current_properties || {};
+            const resetPatch = {
+              max_voltage: Number(curProps.default_max_voltage ?? curProps.max_voltage ?? 250),
+              min_voltage: Number(curProps.default_min_voltage ?? curProps.min_voltage ?? 180),
+              max_current: Number(curProps.default_max_current ?? curProps.max_current ?? 30),
+              max_power: Number(curProps.default_max_power ?? curProps.max_power ?? 5000),
+              alarm: null,
+              active_fault: null,
+              err_voltage: -1,
+              err_current: -1,
+              err_power: -1,
+              leak_current: 0,
+            };
+            await this.client.query(
+              `UPDATE device_instances
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+              [JSON.stringify(resetPatch), hardwareId]
+            );
+            result.deviceState = { ...(result.deviceState || {}), ...resetPatch };
+          } else if (canonicalCmd === 'ACK_FAULT' || command === '6') {
+            const clearFault = { alarm: null, active_fault: null, err_voltage: -1, err_current: -1, err_power: -1, leak_current: 0 };
+            await this.client.query(
+              `UPDATE device_instances
+               SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                   last_heartbeat = NOW()
+               WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+              [JSON.stringify(clearFault), hardwareId]
+            );
+          } else if (canonicalCmd === 'CONFIG_METER_LIMITS' || canonicalCmd === 'CONFIG_POWER_LIMIT' || command === '9') {
+            const cfgPatch: Record<string, any> = {};
+            if (params?.max_voltage !== undefined) cfgPatch.max_voltage = Number(params.max_voltage);
+            if (params?.min_voltage !== undefined) cfgPatch.min_voltage = Number(params.min_voltage);
+            if (params?.max_current !== undefined) cfgPatch.max_current = Number(params.max_current);
+            if (params?.max_power !== undefined) cfgPatch.max_power = Number(params.max_power);
+            else if (params?.power_limit !== undefined) cfgPatch.max_power = Number(params.power_limit);
+            if (Object.keys(cfgPatch).length > 0) {
+              await this.client.query(
+                `UPDATE device_instances
+                 SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                     last_heartbeat = NOW()
+                 WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+                [JSON.stringify(cfgPatch), hardwareId]
+              );
+            }
+          } else {
+            await this.client.query(
+              `UPDATE device_instances SET last_heartbeat = NOW() WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1`,
+              [hardwareId]
+            );
+          }
         } else if (isSocket) {
           let isRelayOn = canonicalCmd === 'TURN_ON' || command === 'ON' || command === 'TURN_ON' || command === '13';
           if (command === 'TOGGLE_RELAY') {
@@ -1523,6 +1610,95 @@ export class DeviceOperationsController {
         });
       }
       res.status(200).json({ success: true });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
+  /**
+   * GET /api/devices/:hardwareId/energy-stats
+   * Lấy thống kê tiêu thụ điện thực tế (Ngày / Tháng / Năm) từ bảng smart_meter_daily_logs + daily_kwh hôm nay
+   */
+  @Get('/:hardwareId/energy-stats', authenticate)
+  public async getSmartMeterEnergyStats(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const hardwareId = String(req.params.hardwareId || '').trim();
+      if (!hardwareId) {
+        res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
+        return;
+      }
+
+      const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const todayKey = nowVn.toISOString().slice(0, 10);
+      const curYear = nowVn.getUTCFullYear();
+      const byDate = new Map<string, number>();
+
+      if (this.client.getConnected()) {
+        const logRes = await this.client.query(
+          `SELECT log_date, daily_kwh FROM smart_meter_daily_logs WHERE LOWER(hardware_id) = LOWER($1) ORDER BY log_date ASC`,
+          [hardwareId]
+        );
+        for (const r of logRes.rows) {
+          byDate.set(String(r.log_date), parseFloat(r.daily_kwh) || 0);
+        }
+
+        const devRes = await this.client.query(
+          `SELECT current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
+          [hardwareId]
+        );
+        const props = devRes.rows[0]?.current_properties || {};
+        const liveDaily = Number(props.daily_kwh);
+        if (Number.isFinite(liveDaily) && liveDaily >= 0) {
+          byDate.set(todayKey, Math.max(byDate.get(todayKey) || 0, Number(liveDaily.toFixed(3))));
+        }
+      }
+
+      const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+      const daily: Array<{ label: string; date: string; kwh: number }> = [];
+      for (let offset = 6; offset >= 0; offset--) {
+        const d = new Date(nowVn.getTime() - offset * 86400000);
+        const dk = d.toISOString().slice(0, 10);
+        daily.push({
+          label: offset === 0 ? 'H.nay' : dayNames[d.getUTCDay()],
+          date: dk,
+          kwh: Number((byDate.get(dk) || 0).toFixed(2)),
+        });
+      }
+
+      const monthly: Array<{ label: string; month: string; kwh: number }> = [];
+      let thisYearKwh = 0;
+      for (let m = 1; m <= 12; m++) {
+        const prefix = `${curYear}-${String(m).padStart(2, '0')}`;
+        let sum = 0;
+        for (const [dk, val] of byDate.entries()) {
+          if (dk.startsWith(prefix)) sum += val;
+        }
+        thisYearKwh += sum;
+        monthly.push({ label: `T${m}`, month: prefix, kwh: Number(sum.toFixed(2)) });
+      }
+
+      const yearly: Array<{ label: string; year: string; kwh: number }> = [];
+      let threeYearKwh = 0;
+      for (let y = curYear - 2; y <= curYear; y++) {
+        const prefix = `${y}-`;
+        let sum = 0;
+        for (const [dk, val] of byDate.entries()) {
+          if (dk.startsWith(prefix)) sum += val;
+        }
+        threeYearKwh += sum;
+        yearly.push({ label: String(y), year: String(y), kwh: Number(sum.toFixed(2)) });
+      }
+
+      res.json({
+        success: true,
+        hardwareId,
+        todayKwh: Number((byDate.get(todayKey) || 0).toFixed(2)),
+        thisYearKwh: Number(thisYearKwh.toFixed(2)),
+        threeYearKwh: Number(threeYearKwh.toFixed(2)),
+        daily,
+        monthly,
+        yearly,
+      });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });
     }

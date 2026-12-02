@@ -10,6 +10,7 @@ const PURPOSE_LABELS: Record<StepUpPurpose, string> = {
   DELETE_ACCOUNT: 'Xóa tài khoản vĩnh viễn',
   TRANSFER_DEVICE: 'Chuyển giao quyền sở hữu thiết bị IoT',
   UNPAIR_DEVICE: 'Hủy ghép nối & Khôi phục cài đặt gốc thiết bị',
+  RESET_SMART_METER: 'Đặt lại Công tơ điện tử về thông số mặc định',
   OTA_ADMIN: 'Phát hành Firmware / Đẩy chiến dịch OTA',
   ADMIN_ROLE_CHANGE: 'Cấp quyền / Thay đổi tài khoản Quản trị viên',
   SYSTEM_SETTINGS: 'Thay đổi cấu hình hạ tầng MQTT hệ thống',

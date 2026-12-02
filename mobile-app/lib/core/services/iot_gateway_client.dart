@@ -628,13 +628,34 @@ class IoTGatewayClient {
       canConfig: true,
       ownerName: "Chủ nhà",
       currentProperties: {
+        'total_kwh': 123.45,
+        'daily_kwh': 4.82,
         'kwh': 123.45,
-        'voltage_v': 220.5,
-        'current_a': 12.4,
-        'power_kw': 2.73,
+        'now_voltage': 221.4,
+        'voltage': 221.4,
+        'voltage_v': 221.4,
+        'now_current': 5.12,
+        'current': 5.12,
+        'current_a': 5.12,
+        'now_power': 1133.5,
+        'power': 1133.5,
+        'power_kw': 1.13,
         'power_status': 'ON',
+        'relay_status': 'ON',
         'is_meter_on': true,
-        'power_limit_w': 4500,
+        'max_voltage': 250.0,
+        'min_voltage': 190.0,
+        'max_current': 63.0,
+        'max_power': 12000.0,
+        'default_max_voltage': 250.0,
+        'default_min_voltage': 190.0,
+        'default_max_current': 63.0,
+        'default_max_power': 12000.0,
+        'power_limit_w': 12000.0,
+        'err_voltage': -1,
+        'err_current': -1,
+        'err_power': -1,
+        'leak_current': 0,
         'relay_cut': false,
       },
     );
@@ -831,8 +852,13 @@ class IoTGatewayClient {
         final dynamic decoded = jsonDecode(cachedJson);
         if (decoded is List) {
           _devices.clear();
+          final Set<String> seenHwIds = {};
           for (var d in decoded) {
-            _devices.add(_parseDeviceFromJson(d));
+            final parsed = _parseDeviceFromJson(d);
+            final hwKey = parsed.hardwareId.trim().toLowerCase();
+            if (hwKey.isEmpty || seenHwIds.contains(hwKey)) continue;
+            seenHwIds.add(hwKey);
+            _devices.add(parsed);
           }
           for (var d in _devices) {
             _deviceUpdateStream.add(d);
@@ -1047,9 +1073,13 @@ class IoTGatewayClient {
               for (final existing in _devices) existing.hardwareId.toLowerCase(): existing,
             };
             _devices.clear();
+            final Set<String> seenHwIds = {};
             for (var d in list) {
               final parsed = _parseDeviceFromJson(d);
-              final prev = prevMap[parsed.hardwareId.toLowerCase()];
+              final hwKey = parsed.hardwareId.trim().toLowerCase();
+              if (hwKey.isEmpty || seenHwIds.contains(hwKey)) continue;
+              seenHwIds.add(hwKey);
+              final prev = prevMap[hwKey];
               if (prev != null && parsed.category == DeviceCategory.rollerDoor) {
                 final bool hasActiveTimer = _doorMotionTimers.containsKey(parsed.hardwareId) || prev.isMoving;
                 final rawProps = d is Map && d['currentProperties'] is Map ? d['currentProperties'] as Map : const {};
@@ -1332,11 +1362,216 @@ class IoTGatewayClient {
     _devices.clear();
   }
 
+  /// Áp dụng trực tiếp gói JSON từ SmartMetter (qua BLE `/OK/{json}` hoặc telemetry cục bộ)
+  void applySmartMeterJsonPayload(String hardwareId, Map<String, dynamic> json) {
+    final device = findByHardwareId(hardwareId);
+    if (device == null) return;
+
+    final int? cmd = int.tryParse((json['cmd'] ?? json['cdm'] ?? '').toString());
+    final props = device.currentProperties;
+
+    double? toNum(dynamic v) {
+      if (v is num) return v.toDouble();
+      if (v is String) return double.tryParse(v.trim());
+      return null;
+    }
+
+    if (cmd == 1) {
+      props['is_meter_on'] = true;
+      props['relay_status'] = 'ON';
+      props['power_status'] = 'ON';
+    } else if (cmd == 2) {
+      props['is_meter_on'] = false;
+      props['relay_status'] = 'OFF';
+      props['power_status'] = 'OFF';
+    } else if (cmd == 3) {
+      final defMaxV = toNum(props['default_max_voltage']) ?? 250.0;
+      final defMinV = toNum(props['default_min_voltage']) ?? 190.0;
+      final defMaxI = toNum(props['default_max_current']) ?? 63.0;
+      final defMaxP = toNum(props['default_max_power']) ?? 12000.0;
+      props['max_voltage'] = defMaxV;
+      props['min_voltage'] = defMinV;
+      props['max_current'] = defMaxI;
+      props['max_power'] = defMaxP;
+      props['power_limit_w'] = defMaxP;
+      props['active_fault'] = null;
+      props['alarm'] = null;
+      props['err_voltage'] = -1;
+      props['err_current'] = -1;
+      props['err_power'] = -1;
+      props['leak_current'] = 0;
+    } else if (cmd == 4) {
+      final dKwh = toNum(json['daily_kwh']);
+      if (dKwh != null) {
+        props['daily_kwh'] = dKwh;
+      }
+    } else if (cmd == 5) {
+      final errV = toNum(json['err_voltage']) ?? -1;
+      final errI = toNum(json['err_current']) ?? -1;
+      final errP = toNum(json['err_power']) ?? -1;
+      final leak = (toNum(json['leak_current']) ?? 0).toInt();
+      props['err_voltage'] = errV;
+      props['err_current'] = errI;
+      props['err_power'] = errP;
+      props['leak_current'] = leak;
+      // Tự động đồng bộ ngắt nguồn điện OFF khi nhận cmd 5
+      props['is_meter_on'] = false;
+      props['relay_status'] = 'OFF';
+      props['power_status'] = 'OFF';
+      props['active_fault'] = {
+        'cmd': 5,
+        'err_voltage': errV,
+        'err_current': errI,
+        'err_power': errP,
+        'leak_current': leak,
+        'acknowledged': false,
+        'timestamp': DateTime.now().toIso8601String(),
+      };
+    } else if (cmd == 6) {
+      props['active_fault'] = null;
+      props['alarm'] = null;
+      props['err_voltage'] = -1;
+      props['err_current'] = -1;
+      props['err_power'] = -1;
+      props['leak_current'] = 0;
+    } else if (cmd == 7) {
+      final nowV = toNum(json['now_voltage'] ?? json['voltage']);
+      final nowI = toNum(json['now_current'] ?? json['current']);
+      final nowP = toNum(json['now_power'] ?? json['power']);
+      final totalKwh = toNum(json['total_kwh'] ?? json['kwh']);
+      final dailyKwh = toNum(json['daily_kwh']);
+
+      if (nowV != null) {
+        props['now_voltage'] = nowV;
+        props['voltage'] = nowV;
+        props['voltage_v'] = nowV;
+      }
+      if (nowI != null) {
+        props['now_current'] = nowI;
+        props['current'] = nowI;
+        props['current_a'] = nowI;
+      }
+      if (nowP != null) {
+        props['now_power'] = nowP;
+        props['power'] = nowP;
+        props['power_kw'] = double.parse((nowP / 1000.0).toStringAsFixed(3));
+      }
+      if (totalKwh != null) {
+        props['total_kwh'] = totalKwh;
+        props['kwh'] = totalKwh;
+      }
+      if (dailyKwh != null) {
+        props['daily_kwh'] = dailyKwh;
+      } else if (totalKwh != null && props['prev_days_kwh'] is num) {
+        final prevSum = (props['prev_days_kwh'] as num).toDouble();
+        props['daily_kwh'] = totalKwh > prevSum ? double.parse((totalKwh - prevSum).toStringAsFixed(3)) : 0.0;
+      }
+      props['last_telemetry_at'] = DateTime.now().toIso8601String();
+    } else if (cmd == 9) {
+      final maxV = toNum(json['max_voltage']);
+      final minV = toNum(json['min_voltage']);
+      final maxI = toNum(json['max_current']);
+      final maxP = toNum(json['max_power']);
+      if (maxV != null) props['max_voltage'] = maxV;
+      if (minV != null) props['min_voltage'] = minV;
+      if (maxI != null) props['max_current'] = maxI;
+      if (maxP != null) {
+        props['max_power'] = maxP;
+        props['power_limit_w'] = maxP;
+      }
+    }
+
+    _deviceUpdateStream.add(device);
+  }
+
+  /// Bắt đầu lấy dữ liệu liên tục cho Công tơ điện tử (cmd 7): Online qua MQTT, Offline qua BLE
+  Future<void> startSmartMeterTelemetry(String hardwareId) async {
+    final device = findByHardwareId(hardwareId);
+    if (device == null) return;
+    if (device.id.startsWith('mock_')) {
+      device.currentProperties['telemetry_streaming'] = true;
+      _deviceUpdateStream.add(device);
+      return;
+    }
+
+    device.currentProperties['telemetry_streaming'] = true;
+    _deviceUpdateStream.add(device);
+
+    if (device.isOnline) {
+      try {
+        await sendCommand(hardwareId: hardwareId, action: "START_TELEMETRY");
+      } catch (e) {
+        debugPrint('[SmartMeter Telemetry] Lỗi gửi START_TELEMETRY (cmd 7) cho $hardwareId: $e');
+      }
+    } else {
+      await BleDeviceControlService().startMeterBleTelemetry(
+        hardwareId: hardwareId,
+        userId: device.ownerId ?? AuthService().currentUser?.id,
+        onJsonData: (payload) => applySmartMeterJsonPayload(hardwareId, payload),
+      );
+    }
+  }
+
+  /// Dừng lấy dữ liệu liên tục cho Công tơ điện tử (cmd 8): Online qua MQTT, Offline qua BLE
+  Future<void> stopSmartMeterTelemetry(String hardwareId) async {
+    final device = findByHardwareId(hardwareId);
+    if (device == null) return;
+    device.currentProperties['telemetry_streaming'] = false;
+    _deviceUpdateStream.add(device);
+    if (device.id.startsWith('mock_')) return;
+
+    await BleDeviceControlService().stopMeterBleTelemetry(
+      hardwareId: hardwareId,
+      userId: device.ownerId ?? AuthService().currentUser?.id,
+      sendStopCmd: !device.isOnline,
+    );
+
+    if (device.isOnline) {
+      try {
+        await sendCommand(hardwareId: hardwareId, action: "STOP_TELEMETRY");
+      } catch (e) {
+        debugPrint('[SmartMeter Telemetry] Lỗi gửi STOP_TELEMETRY (cmd 8) cho $hardwareId: $e');
+      }
+    }
+  }
+
+  /// Lấy thống kê điện năng Ngày / Tháng / Năm thực tế của Công tơ điện tử từ PostgreSQL
+  Future<Map<String, dynamic>?> fetchSmartMeterEnergyStats(String hardwareId) async {
+    try {
+      final token = AuthService().token ?? '';
+      if (token.isEmpty) return null;
+      final res = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/api/devices/$hardwareId/energy-stats'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 6));
+
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map && data['success'] == true) {
+          final stats = Map<String, dynamic>.from(data);
+          final dev = findByHardwareId(hardwareId);
+          if (dev != null && stats['todayKwh'] is num) {
+            dev.currentProperties['daily_kwh'] = (stats['todayKwh'] as num).toDouble();
+            _deviceUpdateStream.add(dev);
+          }
+          return stats;
+        }
+      }
+    } catch (e) {
+      debugPrint('[IoTGatewayClient] fetchSmartMeterEnergyStats error: $e');
+    }
+    return null;
+  }
+
   // Dispatch command with audit logging
   Future<CommandResult> sendCommand({
     required String hardwareId,
     required String action,
     Map<String, dynamic>? parameters,
+    String? stepUpToken,
   }) async {
     final startTime = DateTime.now();
     String cryptoSig = "SIG-${DateTime.now().millisecondsSinceEpoch}";
@@ -1349,6 +1584,8 @@ class IoTGatewayClient {
     final device = findByHardwareId(hardwareId);
     if (device != null) {
       final isStreamStartAction = action == "STREAM_START" || action == "13";
+      final isMeterTelemetryStart = action == "START_TELEMETRY" || action == "7";
+      final isMeterTelemetryStop = action == "STOP_TELEMETRY" || action == "8";
       if (isStreamStartAction) {
         if (!device.canViewCameraStream) {
           return CommandResult(
@@ -1358,8 +1595,17 @@ class IoTGatewayClient {
             cryptoSignature: cryptoSig,
           );
         }
-      } else if (action == "STREAM_STOP" || action == "14") {
-        // Cho phép dừng stream
+      } else if (action == "STREAM_STOP" || action == "14" || isMeterTelemetryStop) {
+        // Cho phép dừng stream / dừng lấy dữ liệu liên tục
+      } else if (isMeterTelemetryStart) {
+        if (!device.canViewHistory && !device.canPerformControl) {
+          return CommandResult(
+            success: false,
+            latencyMs: 15,
+            message: "Tài khoản của bạn không có quyền xem dữ liệu thiết bị này",
+            cryptoSignature: cryptoSig,
+          );
+        }
       } else {
         if (!device.canPerformControl) {
           return CommandResult(
@@ -1390,13 +1636,16 @@ class IoTGatewayClient {
         device?.category == DeviceCategory.lightSwitch ||
         upperHwId.startsWith("OCAM") ||
         upperHwId.contains("SOCKET");
-    final isMeter = (device?.modelCode.toUpperCase() == 'SMART_METER_PRO') ||
-        upperHwId.contains("SMARTMETTER") ||
-        upperHwId.contains("SMARTMETER") ||
-        upperHwId.contains("METER");
     final isBms = (device?.modelCode.toUpperCase() == 'SMART_BMS_PRO') ||
         upperHwId.contains("BMS") ||
         (device?.modelCode.toUpperCase().contains("BMS") ?? false);
+    final isMeter = !isBms &&
+        ((device?.modelCode.toUpperCase() == 'SMART_METER_PRO') ||
+            (device?.category == DeviceCategory.energyManage) ||
+            upperHwId.contains("SMARTMETTER") ||
+            upperHwId.contains("SMARTMETER") ||
+            upperHwId.contains("METER") ||
+            upperHwId.contains("CONGTO"));
     final isCamera = dynamicCat == DeviceCategory.camera ||
         device?.category == DeviceCategory.camera ||
         upperHwId.startsWith("CAM");
@@ -1407,13 +1656,50 @@ class IoTGatewayClient {
     }
 
     Future<bool> trySendBleFallback() async {
+      // Chuẩn bị mã lệnh + JSON payload nếu là Công tơ điện tử (cmd 9 gửi kèm JSON 4 ngưỡng)
+      String? meterRawCode;
+      String? meterJsonPayload;
+      if (isMeter) {
+        final actUp = action.toUpperCase().trim();
+        if (actUp == "METER_POWER_ON" || actUp == "METER_ON" || actUp == "TURN_ON" || actUp == "1") {
+          meterRawCode = "1";
+        } else if (actUp == "METER_POWER_OFF" || actUp == "METER_OFF" || actUp == "TURN_OFF" || actUp == "2") {
+          meterRawCode = "2";
+        } else if (actUp == "RESET" || actUp == "METER_RESET" || actUp == "3") {
+          meterRawCode = "3";
+        } else if (actUp == "DAILY_CLOSING" || actUp == "CLOSE_DAILY_KWH" || actUp == "4") {
+          meterRawCode = "4";
+        } else if (actUp == "ACK_FAULT" || actUp == "6") {
+          meterRawCode = "6";
+        } else if (actUp == "START_TELEMETRY" || actUp == "7") {
+          meterRawCode = "7";
+        } else if (actUp == "STOP_TELEMETRY" || actUp == "8") {
+          meterRawCode = "8";
+        } else if (actUp == "CONFIG_METER_LIMITS" || actUp == "CONFIG_POWER_LIMIT" || actUp == "9") {
+          meterRawCode = "9";
+          meterJsonPayload = jsonEncode({
+            'cmd': 9,
+            'max_voltage': parameters?['max_voltage'] ?? device?.currentProperties['max_voltage'] ?? 250,
+            'min_voltage': parameters?['min_voltage'] ?? device?.currentProperties['min_voltage'] ?? 190,
+            'max_current': parameters?['max_current'] ?? device?.currentProperties['max_current'] ?? 63,
+            'max_power': parameters?['max_power'] ?? parameters?['power_limit_w'] ?? device?.currentProperties['max_power'] ?? 12000,
+          });
+        }
+      }
+
       // Ưu tiên tuyệt đối luồng Offline BLE 2 chiều ĐỘNG từ Protocol Registry (/protocol -> GET /api/protocols/catalog)
       final dynamicAction = isSocket ? resolvedSocketAction : action;
       final dynamicResult = await BleDeviceControlService().sendDynamicOfflineCommand(
         hardwareId: hardwareId,
         action: dynamicAction,
-        rawCommand: isBms ? (parameters?['raw_command']?.toString() ?? action) : null,
+        rawCommand: isBms
+            ? (parameters?['raw_command']?.toString() ?? action)
+            : (isMeter ? meterRawCode : null),
+        jsonPayload: meterJsonPayload,
         userId: device?.ownerId ?? AuthService().currentUser?.id,
+        onJsonPayloadReceived: isMeter
+            ? (parsedJson) => applySmartMeterJsonPayload(hardwareId, parsedJson)
+            : null,
       );
       if (dynamicResult != null) {
         return dynamicResult;
@@ -1470,7 +1756,7 @@ class IoTGatewayClient {
         ? false
         : (dynamicOfflineBle != null
             ? dynamicOfflineBle.supported
-            : (isSocket || isBms || (!isMeter && !isCamera)));
+            : (isSocket || isBms || isMeter || !isCamera));
     bool triedBle = false;
     bool bleSuccess = false;
 
@@ -1492,7 +1778,7 @@ class IoTGatewayClient {
                 ? "CLOSE"
                 : action == "STOP_DOOR"
                     ? "STOP"
-                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6")
+                    : (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || (action == "6" && !isMeter))
                         ? "REVERSE_DIRECTION"
                         : action == "TOGGLE_RELAY"
                             ? resolvedSocketAction
@@ -1511,12 +1797,14 @@ class IoTGatewayClient {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer $userToken',
+            if (stepUpToken != null && stepUpToken.isNotEmpty) 'X-StepUp-Token': stepUpToken,
           },
           body: jsonEncode({
             'hardwareId': hardwareId,
             'command': beAction,
             'action': beAction,
             'parameters': enrichedParams,
+            if (stepUpToken != null && stepUpToken.isNotEmpty) 'stepUpToken': stepUpToken,
           }),
         ).timeout(Duration(milliseconds: httpTimeoutMs));
 
@@ -1736,7 +2024,8 @@ class IoTGatewayClient {
           message: "Đang di chuyển cửa cuốn tới vị trí $target%...",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || action == "6") {
+      } else if ((action == "REVERSE_DIRECTION" || action == "REVERSE_DOOR" || (action == "6" && !isMeter)) &&
+          device.category == DeviceCategory.rollerDoor) {
         device.isReverseDirection = !device.isReverseDirection;
         device.currentProperties['is_reverse_direction'] = device.isReverseDirection;
         unawaited(saveDevicesToLocalCache());
@@ -1777,35 +2066,83 @@ class IoTGatewayClient {
         if (parameters?["days"] != null) {
           device.accessDays = List<bool>.from(parameters!["days"]);
         }
-      } else if (action == "METER_POWER_ON" || action == "METER_ON" || (action == "TURN_ON" && device.category == DeviceCategory.energyManage)) {
+      } else if (isMeter &&
+          (action == "METER_POWER_ON" || action == "METER_ON" || action == "TURN_ON" || action == "1")) {
         device.currentProperties['is_meter_on'] = true;
         device.currentProperties['relay_status'] = 'ON';
+        device.currentProperties['power_status'] = 'ON';
+        unawaited(saveDevicesToLocalCache());
         _deviceUpdateStream.add(device);
         return CommandResult(
           success: true,
           latencyMs: netLatency,
-          message: "Đã bật công tơ điện",
+          message: "Đã bật nguồn công tơ điện",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "METER_POWER_OFF" || action == "METER_OFF" || (action == "TURN_OFF" && device.category == DeviceCategory.energyManage)) {
+      } else if (isMeter &&
+          (action == "METER_POWER_OFF" || action == "METER_OFF" || action == "TURN_OFF" || action == "2")) {
         device.currentProperties['is_meter_on'] = false;
         device.currentProperties['relay_status'] = 'OFF';
+        device.currentProperties['power_status'] = 'OFF';
+        unawaited(saveDevicesToLocalCache());
         _deviceUpdateStream.add(device);
         return CommandResult(
           success: true,
           latencyMs: netLatency,
-          message: "Đã tắt công tơ điện",
+          message: "Đã ngắt nguồn công tơ điện",
           cryptoSignature: cryptoSig,
         );
-      } else if (action == "RESET" && (device.category == DeviceCategory.energyManage || hardwareId.toLowerCase().contains("meter"))) {
-        device.currentProperties['alarm'] = null;
-        device.currentProperties['is_meter_on'] = true;
-        device.currentProperties['relay_status'] = 'ON';
+      } else if (isMeter && (action == "RESET" || action == "METER_RESET" || action == "3")) {
+        applySmartMeterJsonPayload(hardwareId, const {'cmd': 3});
+        unawaited(saveDevicesToLocalCache());
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã đặt lại 4 thông số cài đặt về giá trị mặc định ban đầu",
+          cryptoSignature: cryptoSig,
+        );
+      } else if (isMeter && (action == "ACK_FAULT" || action == "6")) {
+        applySmartMeterJsonPayload(hardwareId, const {'cmd': 6});
+        unawaited(saveDevicesToLocalCache());
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã xác nhận đã xem cảnh báo lỗi",
+          cryptoSignature: cryptoSig,
+        );
+      } else if (isMeter && (action == "START_TELEMETRY" || action == "7")) {
+        device.currentProperties['telemetry_streaming'] = true;
         _deviceUpdateStream.add(device);
         return CommandResult(
           success: true,
           latencyMs: netLatency,
-          message: "Đã xóa cảnh báo và cấp điện lại",
+          message: "Đang nhận dữ liệu thời gian thực",
+          cryptoSignature: cryptoSig,
+        );
+      } else if (isMeter && (action == "STOP_TELEMETRY" || action == "8")) {
+        device.currentProperties['telemetry_streaming'] = false;
+        _deviceUpdateStream.add(device);
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã dừng luồng dữ liệu liên tục",
+          cryptoSignature: cryptoSig,
+        );
+      } else if (isMeter && (action == "CONFIG_METER_LIMITS" || action == "CONFIG_POWER_LIMIT" || action == "9")) {
+        applySmartMeterJsonPayload(hardwareId, {
+          'cmd': 9,
+          if (parameters?['max_voltage'] != null) 'max_voltage': parameters!['max_voltage'],
+          if (parameters?['min_voltage'] != null) 'min_voltage': parameters!['min_voltage'],
+          if (parameters?['max_current'] != null) 'max_current': parameters!['max_current'],
+          if (parameters?['max_power'] != null) 'max_power': parameters!['max_power'],
+          if (parameters?['power_limit_w'] != null && parameters?['max_power'] == null)
+            'max_power': parameters!['power_limit_w'],
+        });
+        unawaited(saveDevicesToLocalCache());
+        return CommandResult(
+          success: true,
+          latencyMs: netLatency,
+          message: "Đã lưu cấu hình thông số bảo vệ công tơ",
           cryptoSignature: cryptoSig,
         );
       } else if (action == "TOGGLE_RELAY" || action == "TURN_ON" || action == "TURN_OFF") {

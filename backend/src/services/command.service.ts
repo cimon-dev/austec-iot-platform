@@ -131,17 +131,34 @@ export class CommandService {
       if (isBms) {
         actionCode = req.command.trim();
       } else if (isMeter) {
-        if (req.command === 'TURN_ON' || req.command === 'ON' || req.command === 'METER_POWER_ON' || req.command === '13') {
-          actionCode = '13';
-        } else if (req.command === 'TURN_OFF' || req.command === 'OFF' || req.command === 'METER_POWER_OFF' || req.command === '14') {
-          actionCode = '14';
-        } else if (req.command === 'RESET' || req.command === 'CLEAR_ALERT' || req.command === '0') {
-          actionCode = '0';
-        } else if (req.command === 'DAILY_CLOSING' || req.command === '20' || req.command === '3') {
-          actionCode = '20';
-        } else if (req.command === 'CONFIG_POWER_LIMIT' || (req.params && req.params.power_limit !== undefined)) {
-          const pLimit = Number(req.params?.power_limit) || 5000;
-          actionCode = JSON.stringify({ power_limit: pLimit });
+        if (req.command === 'TURN_ON' || req.command === 'ON' || req.command === 'METER_POWER_ON' || req.command === '1') {
+          actionCode = '1';
+        } else if (req.command === 'TURN_OFF' || req.command === 'OFF' || req.command === 'METER_POWER_OFF' || req.command === '2') {
+          actionCode = '2';
+        } else if (req.command === 'RESET' || req.command === 'METER_RESET' || req.command === 'CLEAR_ALERT' || req.command === '3') {
+          actionCode = '3';
+        } else if (req.command === 'DAILY_CLOSING' || req.command === '4') {
+          actionCode = '4';
+        } else if (req.command === 'ACK_FAULT' || req.command === 'CONFIRM_ERROR' || req.command === '6') {
+          actionCode = '6';
+        } else if (req.command === 'START_TELEMETRY' || req.command === 'METER_STREAM_START' || req.command === '7') {
+          actionCode = '7';
+        } else if (req.command === 'STOP_TELEMETRY' || req.command === 'METER_STREAM_STOP' || req.command === '8') {
+          actionCode = '8';
+        } else if (
+          req.command === 'CONFIG_METER_LIMITS' ||
+          req.command === 'CONFIG_POWER_LIMIT' ||
+          req.command === '9' ||
+          (req.params && (req.params.max_voltage !== undefined || req.params.max_power !== undefined || req.params.power_limit !== undefined))
+        ) {
+          const curP = currentState?.currentProperties || {};
+          actionCode = JSON.stringify({
+            cmd: 9,
+            max_voltage: Number(req.params?.max_voltage ?? curP.max_voltage ?? curP.default_max_voltage ?? 250),
+            min_voltage: Number(req.params?.min_voltage ?? curP.min_voltage ?? curP.default_min_voltage ?? 180),
+            max_current: Number(req.params?.max_current ?? curP.max_current ?? curP.default_max_current ?? 30),
+            max_power: Number(req.params?.max_power ?? req.params?.power_limit ?? curP.max_power ?? curP.default_max_power ?? 5000),
+          });
         }
       } else if (isSocket) {
         if (req.command === 'TURN_ON' || req.command === 'ON' || req.command === '13' || req.command === '1') {
@@ -251,8 +268,14 @@ export class CommandService {
       }
 
       const isRfLearn = canonicalAction === 'RF_SETUP' || req.command === 'RF_SETUP' || req.command === 'RF_PAIR_NEW' || req.command === '11';
+      const isTelemetryToggle =
+        isMeter &&
+        (canonicalAction === 'START_TELEMETRY' ||
+          canonicalAction === 'STOP_TELEMETRY' ||
+          actionCode === '7' ||
+          actionCode === '8');
       const firstAttemptTimeoutMs = (!skipStrictAck && !isRfLearn && ackTimeoutMs <= 4500)
-        ? Math.min(2500, ackTimeoutMs)
+        ? Math.min(isTelemetryToggle ? 1800 : 2500, ackTimeoutMs)
         : ackTimeoutMs;
 
       const sendOnceAndWaitAck = async (timeoutMs: number) => {
@@ -273,7 +296,7 @@ export class CommandService {
       let ack = await sendOnceAndWaitAck(firstAttemptTimeoutMs);
 
       // Tự động gửi lại thêm 1 lần (Retry) khi lệnh thường bị timeout do mạng Wi-Fi chập chờn — tránh vội báo lỗi & lật Offline sai
-      if (!ack.success && !skipStrictAck && !isRfLearn) {
+      if (!ack.success && !skipStrictAck && !isRfLearn && !isTelemetryToggle) {
         console.log(`[CommandService] 🔁 [${req.hardwareId}] Lần 1 chưa có ACK cho '${req.command}' -> Tự động gửi lại lần 2...`);
         ack = await sendOnceAndWaitAck(2500);
       }
@@ -281,7 +304,7 @@ export class CommandService {
       rawAckPayload = ack.payload;
       if (!ack.success) {
         let deviceStillOnline = false;
-        if (!isRfLearn) {
+        if (!isRfLearn && !isTelemetryToggle) {
           // Xác minh lại 1 nhịp hỏi sống trước khi kết luận thiết bị đã thật sự Offline
           deviceStillOnline = await this.mqttGateway.isHardwareOnline(req.hardwareId, req.actorId, true);
           if (!deviceStillOnline) {
@@ -322,18 +345,40 @@ export class CommandService {
     // 3. Cập nhật trạng thái sau khi thực thi lệnh vào Hot Cache (ưu tiên canonicalAction động từ Registry)
     const updatedProperties = { ...(currentState?.currentProperties || {}) };
     if (isMeter) {
-      if (canonicalAction === 'TURN_ON' || actionCode === '13') {
+      if (canonicalAction === 'TURN_ON' || actionCode === '1') {
         updatedProperties.is_meter_on = true;
         updatedProperties.relay_status = 'ON';
-      } else if (canonicalAction === 'TURN_OFF' || actionCode === '14') {
+      } else if (canonicalAction === 'TURN_OFF' || actionCode === '2') {
         updatedProperties.is_meter_on = false;
         updatedProperties.relay_status = 'OFF';
-      } else if (canonicalAction === 'RESET' || actionCode === '0' || actionCode === 'RESET') {
+      } else if (canonicalAction === 'RESET' || actionCode === '3') {
         updatedProperties.alarm = null;
-        updatedProperties.is_meter_on = true;
-        updatedProperties.relay_status = 'ON';
-      } else if ((canonicalAction === 'CONFIG_POWER_LIMIT' || req.command === 'CONFIG_POWER_LIMIT') && req.params?.power_limit) {
-        updatedProperties.power_limit_w = req.params.power_limit;
+        updatedProperties.active_fault = null;
+        updatedProperties.err_voltage = -1;
+        updatedProperties.err_current = -1;
+        updatedProperties.err_power = -1;
+        updatedProperties.leak_current = 0;
+        if (updatedProperties.default_max_voltage !== undefined) updatedProperties.max_voltage = updatedProperties.default_max_voltage;
+        if (updatedProperties.default_min_voltage !== undefined) updatedProperties.min_voltage = updatedProperties.default_min_voltage;
+        if (updatedProperties.default_max_current !== undefined) updatedProperties.max_current = updatedProperties.default_max_current;
+        if (updatedProperties.default_max_power !== undefined) updatedProperties.max_power = updatedProperties.default_max_power;
+      } else if (canonicalAction === 'ACK_FAULT' || actionCode === '6') {
+        updatedProperties.alarm = null;
+        updatedProperties.active_fault = null;
+        updatedProperties.err_voltage = -1;
+        updatedProperties.err_current = -1;
+        updatedProperties.err_power = -1;
+        updatedProperties.leak_current = 0;
+      } else if (canonicalAction === 'START_TELEMETRY' || actionCode === '7') {
+        updatedProperties.is_telemetry_streaming = true;
+      } else if (canonicalAction === 'STOP_TELEMETRY' || actionCode === '8') {
+        updatedProperties.is_telemetry_streaming = false;
+      } else if (canonicalAction === 'CONFIG_METER_LIMITS' || canonicalAction === 'CONFIG_POWER_LIMIT' || actionCode.includes('"cmd":9')) {
+        if (req.params?.max_voltage !== undefined) updatedProperties.max_voltage = Number(req.params.max_voltage);
+        if (req.params?.min_voltage !== undefined) updatedProperties.min_voltage = Number(req.params.min_voltage);
+        if (req.params?.max_current !== undefined) updatedProperties.max_current = Number(req.params.max_current);
+        if (req.params?.max_power !== undefined) updatedProperties.max_power = Number(req.params.max_power);
+        else if (req.params?.power_limit !== undefined) updatedProperties.max_power = Number(req.params.power_limit);
       }
     } else if (isSocket) {
       if (canonicalAction === 'TURN_ON' || actionCode === '13') {

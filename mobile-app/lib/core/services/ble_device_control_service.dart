@@ -13,14 +13,40 @@ class BleDeviceControlService {
 
   BluetoothDevice? _connectedDevice;
   String? _lastHardwareId;
+  final Map<String, StreamSubscription<List<int>>> _meterBleStreamSubs = {};
+
+  /// Tách JSON payload từ gói BLE TX theo chuẩn `{user}/{hwId}/action/{code}/OK/{json}`
+  static Map<String, dynamic>? extractJsonFromBleReply(String rawReply) {
+    final clean = rawReply.trim();
+    final braceIdx = clean.indexOf('{');
+    final endIdx = clean.lastIndexOf('}');
+    if (braceIdx >= 0 && endIdx > braceIdx) {
+      try {
+        final decoded = jsonDecode(clean.substring(braceIdx, endIdx + 1));
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Xin tăng BLE MTU lên 512 byte (Android) để truyền/nhận trọn vẹn chuỗi JSON payload (cmd 4, 5, 7, 9) không bị cắt cụt
+  Future<void> _tryNegotiateLargeMtu(BluetoothDevice device) async {
+    if (kIsWeb) return;
+    try {
+      await device.requestMtu(512).timeout(const Duration(milliseconds: 1200));
+    } catch (_) {}
+  }
 
   // UUIDs chuẩn phần cứng ESP32-C3 CodeCuaCuonBLE
   static const String serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
   static const String rxCharUuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
   static const String txCharUuid = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 
-  /// Kiểm tra gói BLE TX mạch trả về có khớp chuẩn xác nhận 2 chiều `/OK` hay không:
+  /// Kiểm tra gói BLE TX mạch trả về có khớp chuẩn xác nhận 2 chiều `/OK` hoặc `/OK/{json}` hay không:
   /// - Dạng cơ bản: `{user}/{hwId}/action/{code}/OK`
+  /// - Dạng có dữ liệu JSON: `{user}/{hwId}/action/{code}/OK/{json}`
   /// - Dạng mở rộng: `{user}/{hwId}/action/thongtin1/thongtin2/.../OK`
   bool _matchesTwoWayBleTxOk(
     String rawReply, {
@@ -36,8 +62,11 @@ class BleDeviceControlService {
     final lowSent = sentPayload.trim().toLowerCase();
 
     if (lowExp.isNotEmpty && low == lowExp) return true;
-    if (lowSent.isNotEmpty && low == '$lowSent/ok') return true;
-    if (low.endsWith('/action/$lowCode/ok') ||
+    if (lowSent.isNotEmpty && (low == '$lowSent/ok' || low.startsWith('$lowSent/ok/'))) return true;
+    if (low.contains('/action/$lowCode/ok/') ||
+        low.contains('/$lowCode/ok/') ||
+        low.contains('/ok/{') ||
+        low.endsWith('/action/$lowCode/ok') ||
         low == '$lowCode/ok' ||
         low.endsWith('/$lowCode/ok') ||
         low.endsWith('/ok') ||
@@ -52,6 +81,7 @@ class BleDeviceControlService {
     required String userId,
     required String hardwareId,
     required String code,
+    String? jsonPayload,
     List<String>? extraSegments,
   }) {
     final u32 = userId.length > 32 ? userId.substring(0, 32) : userId;
@@ -59,26 +89,41 @@ class BleDeviceControlService {
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
+    final cleanJson = (jsonPayload ?? '').trim();
     final effectiveCode = cleanExtras.isNotEmpty
         ? '$code/${cleanExtras.join('/')}'
         : code;
-    return template
+
+    String rendered = template
         .replaceAll('{user_32chars}', u32)
         .replaceAll('{userId}', userId)
         .replaceAll('{user}', userId)
         .replaceAll('{hwId}', hardwareId)
         .replaceAll('{code}', effectiveCode);
+
+    if (rendered.contains('{json}')) {
+      if (cleanJson.isNotEmpty) {
+        rendered = rendered.replaceAll('{json}', cleanJson);
+      } else {
+        rendered = rendered.replaceAll('/{json}', '').replaceAll('{json}', '');
+      }
+    } else if (cleanJson.isNotEmpty) {
+      rendered = '$rendered/$cleanJson';
+    }
+    return rendered;
   }
 
   /// Điều khiển Offline 2 chiều ĐỘNG hoàn toàn theo quy chuẩn thống nhất Austec:
-  /// - Chiều gửi (RX): `{user}/{hwId}/action/{code}` hoặc `{user}/{hwId}/action/{code}/{thongtin1}/{thongtin2}/...`
-  /// - Chiều trả về (TX): `{user}/{hwId}/action/{code}/OK` hoặc `{user}/{hwId}/action/{code}/{thongtin1}/{thongtin2}/.../OK`
+  /// - Chiều gửi (RX): `{user}/{hwId}/action/{code}` hoặc `{user}/{hwId}/action/{code}/{json}`
+  /// - Chiều trả về (TX): `{user}/{hwId}/action/{code}/OK` hoặc `{user}/{hwId}/action/{code}/OK/{json}`
   Future<bool?> sendDynamicOfflineCommand({
     required String hardwareId,
     required String action,
     String? rawCommand,
+    String? jsonPayload,
     String? userId,
     List<String>? extraSegments,
+    void Function(Map<String, dynamic> parsedJson)? onJsonPayloadReceived,
   }) async {
     if (kIsWeb) return false;
     final spec = DeviceProvisioningCatalog.resolveOfflineBle(hardwareId);
@@ -94,7 +139,9 @@ class BleDeviceControlService {
     final rule = DeviceProvisioningCatalog.resolveCommandRule(hardwareId, action);
     final code = (rawCommand != null && rawCommand.trim().isNotEmpty)
         ? rawCommand.trim()
-        : (rule != null && rule.sendCode.isNotEmpty ? rule.sendCode : action.trim());
+        : (rule != null && rule.sendCode.isNotEmpty && !rule.sendCode.trim().startsWith('{')
+            ? rule.sendCode.trim()
+            : action.trim());
 
     final uid = (userId != null && userId.trim().isNotEmpty)
         ? userId.trim()
@@ -106,6 +153,7 @@ class BleDeviceControlService {
       userId: uid,
       hardwareId: hardwareId,
       code: code,
+      jsonPayload: jsonPayload,
       extraSegments: extraSegments,
     );
     final usesUserVar = tpl.contains('{user}') || tpl.contains('{user_32chars}') || tpl.contains('{userId}');
@@ -115,6 +163,7 @@ class BleDeviceControlService {
             userId: uid,
             hardwareId: hardwareId,
             code: code,
+            jsonPayload: null,
             extraSegments: extraSegments,
           )
         : '$primaryPayload/OK';
@@ -178,6 +227,7 @@ class BleDeviceControlService {
         } catch (_) {}
         await targetDevice.connect(license: License.nonprofit, timeout: const Duration(seconds: 4)).timeout(const Duration(seconds: 5));
       }
+      await _tryNegotiateLargeMtu(targetDevice);
 
       final services = await targetDevice.discoverServices().timeout(const Duration(seconds: 4));
       BluetoothCharacteristic? rxChar;
@@ -253,6 +303,12 @@ class BleDeviceControlService {
               charUuid: txChar?.uuid.toString(),
               payload: reply,
             );
+            final parsedJson = extractJsonFromBleReply(reply);
+            if (parsedJson != null && onJsonPayloadReceived != null) {
+              try {
+                onJsonPayloadReceived(parsedJson);
+              } catch (_) {}
+            }
             if (!ackCompleter.isCompleted &&
                 _matchesTwoWayBleTxOk(
                   reply,
@@ -318,6 +374,132 @@ class BleDeviceControlService {
     } catch (e) {
       debugPrint("[BLE Dynamic Control] ⚠️ Lỗi điều khiển Offline BLE động [$hardwareId]: $e");
       return false;
+    }
+  }
+
+  /// Bắt đầu lắng nghe luồng dữ liệu liên tục qua BLE (cmd 7 -> nhận liên tục action/7/OK/{json} & action/5/OK/{json}) khi Công tơ mất Wi-Fi
+  Future<bool> startMeterBleTelemetry({
+    required String hardwareId,
+    String? userId,
+    required void Function(Map<String, dynamic> payload) onJsonData,
+  }) async {
+    if (kIsWeb) return false;
+    final key = hardwareId.toLowerCase().trim();
+    await stopMeterBleTelemetry(hardwareId: hardwareId, sendStopCmd: false);
+
+    final uid = (userId != null && userId.trim().isNotEmpty)
+        ? userId.trim()
+        : (AuthService().currentUser?.id ?? 'USR-330967');
+
+    try {
+      final cleanHw = key;
+      BluetoothDevice? targetDevice;
+      for (final dev in FlutterBluePlus.connectedDevices) {
+        final n = dev.platformName.toLowerCase();
+        if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+          targetDevice = dev;
+          break;
+        }
+      }
+      if (targetDevice == null) {
+        for (final r in FlutterBluePlus.lastScanResults) {
+          final n = (r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName).toLowerCase();
+          if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+            targetDevice = r.device;
+            break;
+          }
+        }
+      }
+      if (targetDevice == null) {
+        try {
+          if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
+          await FlutterBluePlus.startScan(timeout: const Duration(milliseconds: 1800));
+          final results = await FlutterBluePlus.scanResults.first.timeout(
+            const Duration(milliseconds: 1900),
+            onTimeout: () => FlutterBluePlus.lastScanResults,
+          );
+          for (final r in results) {
+            final n = (r.device.platformName.isNotEmpty ? r.device.platformName : r.advertisementData.advName).toLowerCase();
+            if (n == cleanHw || n.contains(cleanHw) || (n.isNotEmpty && cleanHw.contains(n))) {
+              targetDevice = r.device;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+      if (targetDevice == null) return false;
+
+      if (!targetDevice.isConnected) {
+        await targetDevice.connect(license: License.nonprofit, timeout: const Duration(seconds: 4)).timeout(const Duration(seconds: 5));
+      }
+      await _tryNegotiateLargeMtu(targetDevice);
+      final services = await targetDevice.discoverServices().timeout(const Duration(seconds: 4));
+
+      BluetoothCharacteristic? rxChar;
+      BluetoothCharacteristic? txChar;
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          final u = c.uuid.toString().replaceAll('-', '').toUpperCase();
+          if (rxChar == null && (u.contains('6E400002') || c.properties.write || c.properties.writeWithoutResponse)) {
+            rxChar = c;
+          }
+          if (txChar == null && (u.contains('6E400003') || c.properties.notify || c.properties.indicate)) {
+            txChar = c;
+          }
+        }
+      }
+      if (rxChar == null || txChar == null) return false;
+
+      await txChar.setNotifyValue(true);
+      _meterBleStreamSubs[key] = txChar.onValueReceived.listen((bytes) {
+        final reply = utf8.decode(bytes, allowMalformed: true).trim();
+        BleDebugLogger.logIncoming(
+          hardwareId: hardwareId,
+          deviceName: targetDevice?.platformName,
+          phase: 'CONTROL',
+          charUuid: txChar?.uuid.toString(),
+          payload: reply,
+        );
+        final parsed = extractJsonFromBleReply(reply);
+        if (parsed != null) {
+          onJsonData(parsed);
+        }
+      });
+
+      final startPayload = '$uid/$hardwareId/action/7';
+      final withoutResp = rxChar.properties.writeWithoutResponse && !rxChar.properties.write;
+      await rxChar.write(utf8.encode(startPayload), withoutResponse: withoutResp).timeout(const Duration(seconds: 2));
+      BleDebugLogger.logOutgoing(
+        hardwareId: hardwareId,
+        deviceName: targetDevice.platformName,
+        phase: 'CONTROL',
+        charUuid: rxChar.uuid.toString(),
+        payload: startPayload,
+      );
+      _connectedDevice = targetDevice;
+      _lastHardwareId = hardwareId;
+      return true;
+    } catch (e) {
+      debugPrint("[BLE Meter Stream] ⚠️ Không thể mở luồng BLE cmd 7 [$hardwareId]: $e");
+      return false;
+    }
+  }
+
+  Future<void> stopMeterBleTelemetry({
+    required String hardwareId,
+    String? userId,
+    bool sendStopCmd = true,
+  }) async {
+    final key = hardwareId.toLowerCase().trim();
+    await _meterBleStreamSubs[key]?.cancel();
+    _meterBleStreamSubs.remove(key);
+    if (sendStopCmd && !kIsWeb) {
+      await sendDynamicOfflineCommand(
+        hardwareId: hardwareId,
+        action: 'STOP_TELEMETRY',
+        rawCommand: '8',
+        userId: userId,
+      );
     }
   }
 

@@ -5,6 +5,7 @@ import '../../../core/constants/app_theme.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/iot_gateway_client.dart';
 
 class DeviceHistoryScreen extends StatefulWidget {
   final DeviceItem device;
@@ -26,6 +27,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
   bool _isLoading = false;
   int _meterTab = 0; // 0: Biểu đồ tiêu thụ, 1: Bảng sự cố
   int _meterChartPeriod = 0; // 0: Theo Ngày, 1: Theo Tháng, 2: Theo Năm (3 năm)
+  Map<String, dynamic>? _energyStats;
 
   @override
   void initState() {
@@ -102,9 +104,20 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
       }
     } catch (e) {
       debugPrint('[DeviceHistoryScreen] Lỗi tải lịch sử từ Cloud: $e');
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
+
+    // Nếu là Công tơ điện tử -> tải thêm dữ liệu thống kê điện năng Ngày/Tháng/Năm thực tế từ DB
+    final isMeter = widget.device.category == DeviceCategory.energyManage ||
+        widget.device.modelCode.contains('SmartMetter') ||
+        widget.device.hardwareId.contains('SmartMetter');
+    if (isMeter && !widget.device.id.startsWith('mock_')) {
+      final stats = await IoTGatewayClient().fetchSmartMeterEnergyStats(widget.device.hardwareId);
+      if (stats != null && mounted) {
+        setState(() => _energyStats = stats);
+      }
+    }
+
+    if (mounted) setState(() => _isLoading = false);
   }
 
   void _openDatePicker() async {
@@ -294,9 +307,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        "BẢNG SỰ CỐ (MÃ 10-14)",
+                        "LỊCH SỬ SỰ CỐ",
                         style: TextStyle(
-                          color: _meterTab == 1 ? Colors.white : Colors.white70,
+                          color: _meterTab == 1 ? Colors.white : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
                           fontSize: 11.5,
                           fontWeight: FontWeight.bold,
                         ),
@@ -319,39 +332,68 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
   }
 
   Widget _buildMeterChartTab(bool isDark, Color textCol) {
-    // 3 chu kỳ: 0 Theo Ngày, 1 Theo Tháng, 2 Theo Năm (3 năm 2024, 2025, 2026)
+    // 3 chu kỳ: 0 Theo Ngày (7 ngày gần nhất), 1 Theo Tháng (12 tháng), 2 Theo Năm (3 năm)
     final periods = ["Theo Ngày", "Theo Tháng", "Theo Năm (3 năm)"];
-    final List<Map<String, dynamic>> barData = _meterChartPeriod == 0
-        ? [
-            {"label": "00h", "val": 0.8},
-            {"label": "04h", "val": 0.5},
-            {"label": "08h", "val": 2.4},
-            {"label": "12h", "val": 3.8},
-            {"label": "16h", "val": 2.9},
-            {"label": "20h", "val": 4.2},
-          ]
-        : _meterChartPeriod == 1
-            ? [
-                {"label": "T1", "val": 310},
-                {"label": "T2", "val": 285},
-                {"label": "T3", "val": 340},
-                {"label": "T4", "val": 390},
-                {"label": "T5", "val": 420},
-                {"label": "T6", "val": 450},
-                {"label": "T7", "val": 480},
-                {"label": "T8", "val": 460},
-                {"label": "T9", "val": 395},
-                {"label": "T10", "val": 350},
-                {"label": "T11", "val": 320},
-                {"label": "T12", "val": 330},
-              ]
-            : [
-                {"label": "2024", "val": 3840},
-                {"label": "2025", "val": 4120},
-                {"label": "2026", "val": 1482},
-              ];
+    final props = widget.device.currentProperties;
+    double readNum(dynamic v, double fallback) {
+      if (v is num) return v.toDouble();
+      if (v is String) return double.tryParse(v) ?? fallback;
+      return fallback;
+    }
 
-    final maxVal = barData.map((e) => (e['val'] as num).toDouble()).reduce((a, b) => a > b ? a : b);
+    final double todayKwh = readNum(_energyStats?['todayKwh'] ?? props['daily_kwh'], 0.0);
+    final double totalKwh = readNum(_energyStats?['totalKwh'] ?? props['total_kwh'] ?? props['kwh'], 0.0);
+
+    List<Map<String, dynamic>> parseSeries(dynamic rawList) {
+      if (rawList is List && rawList.isNotEmpty) {
+        return rawList.whereType<Map>().map((e) {
+          return {
+            'label': (e['label'] ?? '').toString(),
+            'val': readNum(e['kwh'] ?? e['val'], 0.0),
+          };
+        }).toList();
+      }
+      return [];
+    }
+
+    final now = DateTime.now();
+    final List<Map<String, dynamic>> dailySeries = parseSeries(_energyStats?['daily']);
+    final List<Map<String, dynamic>> monthlySeries = parseSeries(_energyStats?['monthly']);
+    final List<Map<String, dynamic>> yearlySeries = parseSeries(_energyStats?['yearly']);
+
+    final List<Map<String, dynamic>> barData = _meterChartPeriod == 0
+        ? (dailySeries.isNotEmpty
+            ? dailySeries
+            : List.generate(7, (i) {
+                final d = now.subtract(Duration(days: 6 - i));
+                return {
+                  'label': "${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}",
+                  'val': i == 6 ? todayKwh : 0.0,
+                };
+              }))
+        : _meterChartPeriod == 1
+            ? (monthlySeries.isNotEmpty
+                ? monthlySeries
+                : List.generate(12, (i) {
+                    return {
+                      'label': "T${i + 1}",
+                      'val': (i + 1 == now.month) ? todayKwh : 0.0,
+                    };
+                  }))
+            : (yearlySeries.isNotEmpty
+                ? yearlySeries
+                : [
+                    {'label': "${now.year - 2}", 'val': 0.0},
+                    {'label': "${now.year - 1}", 'val': 0.0},
+                    {'label': "${now.year}", 'val': totalKwh},
+                  ]);
+
+    final double sumSeries = barData.fold<double>(0.0, (acc, e) => acc + (e['val'] as num).toDouble());
+    final double maxVal = barData.isEmpty
+        ? 1.0
+        : barData.map((e) => (e['val'] as num).toDouble()).reduce((a, b) => a > b ? a : b);
+
+    final bool hasFault = props['active_fault'] is Map && (props['active_fault'] as Map)['acknowledged'] != true;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -398,7 +440,11 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                       style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      _meterChartPeriod == 0 ? "Hôm nay: 14.6 kWh" : (_meterChartPeriod == 1 ? "Năm nay: 4,530 kWh" : "3 năm: 9,442 kWh"),
+                      _meterChartPeriod == 0
+                          ? "Hôm nay: ${todayKwh.toStringAsFixed(2)} kWh"
+                          : (_meterChartPeriod == 1
+                              ? "Năm nay: ${sumSeries.toStringAsFixed(1)} kWh"
+                              : "3 năm: ${sumSeries.toStringAsFixed(1)} kWh"),
                       style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                   ],
@@ -411,28 +457,30 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: barData.map((item) {
                       final val = (item['val'] as num).toDouble();
-                      final heightFrac = maxVal > 0 ? (val / maxVal).clamp(0.08, 1.0) : 0.08;
+                      final heightFrac = maxVal > 0 ? (val / maxVal).clamp(0.06, 1.0) : 0.06;
 
                       return Column(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           Text(
-                            val >= 1000 ? "${(val / 1000).toStringAsFixed(1)}k" : val.toStringAsFixed(val < 10 ? 1 : 0),
+                            val >= 1000
+                                ? "${(val / 1000).toStringAsFixed(1)}k"
+                                : val.toStringAsFixed(val < 10 ? 1 : 0),
                             style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextPrimary, fontSize: 9.5, fontWeight: FontWeight.bold),
                           ),
                           const SizedBox(height: 4),
                           Container(
-                            width: _meterChartPeriod == 1 ? 16 : 28,
+                            width: _meterChartPeriod == 1 ? 16 : 26,
                             height: 110 * heightFrac,
-                            decoration: const BoxDecoration(
-                              color: AppTheme.brandBlue,
-                              borderRadius: BorderRadius.vertical(top: Radius.circular(4)),
+                            decoration: BoxDecoration(
+                              color: val > 0 ? AppTheme.brandBlue : (isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0)),
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            item['label'],
-                            style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10, fontWeight: FontWeight.w600),
+                            item['label'].toString(),
+                            style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 9.5, fontWeight: FontWeight.w600),
                           ),
                         ],
                       );
@@ -444,7 +492,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Tóm tắt điện năng
+          // Tóm tắt điện năng thực tế
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -457,23 +505,30 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
               children: [
                 Column(
                   children: [
-                    Text("Trung bình", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    Text("Hôm nay", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
-                    Text("312 kWh/tháng", style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text("${todayKwh.toStringAsFixed(2)} kWh", style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
-                    Text("Giờ cao điểm", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    Text("Tổng tích lũy", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
-                    const Text("18h - 22h", style: TextStyle(color: AppTheme.amberWarning, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text("${totalKwh.toStringAsFixed(2)} kWh", style: const TextStyle(color: AppTheme.brandBlue, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
                     Text("Trạng thái", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
-                    const Text("Bình thường", style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    Text(
+                      hasFault ? "Có cảnh báo" : "Bình thường",
+                      style: TextStyle(
+                        color: hasFault ? AppTheme.crimsonDanger : AppTheme.emeraldSuccess,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ],
                 ),
               ],

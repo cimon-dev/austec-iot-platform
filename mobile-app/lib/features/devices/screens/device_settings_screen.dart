@@ -36,7 +36,304 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
   bool _isSaving = false;
   bool _isDeleting = false;
+  bool _isResettingMeter = false;
   final Map<String, dynamic> _dynamicPropValues = {};
+
+  double _meterNum(String key, double fallback) {
+    final v = widget.device.currentProperties[key];
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v.trim()) ?? fallback;
+    return fallback;
+  }
+
+  Future<void> _showMeterThresholdsPopup() async {
+    final isDark = AppTheme.isDarkMode;
+    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
+
+    final maxVCtrl = TextEditingController(text: _meterNum('max_voltage', 250).toStringAsFixed(0));
+    final minVCtrl = TextEditingController(text: _meterNum('min_voltage', 190).toStringAsFixed(0));
+    final maxICtrl = TextEditingController(text: _meterNum('max_current', 63).toStringAsFixed(1));
+    final maxPCtrl = TextEditingController(
+      text: _meterNum('max_power', _meterNum('power_limit_w', 12000)).toStringAsFixed(0),
+    );
+
+    final defMaxV = _meterNum('default_max_voltage', 250);
+    final defMinV = _meterNum('default_min_voltage', 190);
+    final defMaxI = _meterNum('default_max_current', 63);
+    final defMaxP = _meterNum('default_max_power', 12000);
+
+    bool isSubmitting = false;
+    String? errorMsg;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: !isSubmitting,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          Widget buildField(String label, String unit, TextEditingController ctrl) {
+            return TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.w700, fontFamily: "monospace"),
+              decoration: InputDecoration(
+                labelText: label,
+                labelStyle: TextStyle(color: subCol, fontSize: 12.5),
+                suffixText: unit,
+                suffixStyle: const TextStyle(color: AppTheme.brandBlue, fontWeight: FontWeight.bold, fontSize: 12),
+                isDense: true,
+                filled: true,
+                fillColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppTheme.brandBlue, width: 1.5),
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: AppTheme.brandBlue.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: const Icon(Icons.tune_rounded, color: AppTheme.brandBlue, size: 19),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "Chỉnh sửa thông số cài đặt",
+                    style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Cài đặt ngưỡng bảo vệ điện áp, dòng tải và công suất tối đa cho công tơ.",
+                    style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
+                  ),
+                  const SizedBox(height: 14),
+                  buildField("Điện áp tối đa (Ngưỡng trên)", "V", maxVCtrl),
+                  const SizedBox(height: 10),
+                  buildField("Điện áp tối thiểu (Ngưỡng dưới)", "V", minVCtrl),
+                  const SizedBox(height: 10),
+                  buildField("Dòng tải tối đa", "A", maxICtrl),
+                  const SizedBox(height: 10),
+                  buildField("Công suất tối đa", "W", maxPCtrl),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      "Mặc định ghép nối: ${defMinV.toInt()}–${defMaxV.toInt()}V • ${defMaxI.toStringAsFixed(1)}A • ${defMaxP.toInt()}W",
+                      style: TextStyle(color: subCol, fontSize: 10.5, fontFamily: "monospace"),
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorMsg!,
+                      style: const TextStyle(color: AppTheme.crimsonDanger, fontSize: 11.5, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSubmitting ? null : () => Navigator.of(dlgCtx).pop(),
+                child: const Text("Hủy"),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.brandBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        final maxV = double.tryParse(maxVCtrl.text.trim().replaceAll(',', '.'));
+                        final minV = double.tryParse(minVCtrl.text.trim().replaceAll(',', '.'));
+                        final maxI = double.tryParse(maxICtrl.text.trim().replaceAll(',', '.'));
+                        final maxP = double.tryParse(maxPCtrl.text.trim().replaceAll(',', '.'));
+
+                        if (maxV == null || minV == null || maxI == null || maxP == null) {
+                          setDlgState(() => errorMsg = "Vui lòng nhập đầy đủ số hợp lệ cho cả 4 thông số.");
+                          return;
+                        }
+                        if (minV <= 0 || maxV <= 0 || maxI <= 0 || maxP <= 0) {
+                          setDlgState(() => errorMsg = "Các giá trị ngưỡng bảo vệ phải lớn hơn 0.");
+                          return;
+                        }
+                        if (minV >= maxV) {
+                          setDlgState(() => errorMsg = "Điện áp tối thiểu phải nhỏ hơn điện áp tối đa.");
+                          return;
+                        }
+
+                        setDlgState(() {
+                          errorMsg = null;
+                          isSubmitting = true;
+                        });
+
+                        final res = await _gateway.sendCommand(
+                          hardwareId: widget.device.hardwareId,
+                          action: "CONFIG_METER_LIMITS",
+                          parameters: {
+                            'max_voltage': maxV,
+                            'min_voltage': minV,
+                            'max_current': maxI,
+                            'max_power': maxP,
+                          },
+                        );
+
+                        if (!ctx.mounted) return;
+                        setDlgState(() => isSubmitting = false);
+
+                        if (res.success) {
+                          widget.device.currentProperties['max_voltage'] = maxV;
+                          widget.device.currentProperties['min_voltage'] = minV;
+                          widget.device.currentProperties['max_current'] = maxI;
+                          widget.device.currentProperties['max_power'] = maxP;
+                          widget.device.currentProperties['power_limit_w'] = maxP;
+                          _dynamicPropValues['power_limit_w'] = maxP;
+                          if (mounted) setState(() {});
+                          Navigator.of(dlgCtx).pop();
+                          AppToast.showSuccess("Đã cập nhật 4 thông số bảo vệ công tơ thành công!");
+                        } else {
+                          setDlgState(() {
+                            errorMsg = res.message.isNotEmpty
+                                ? res.message
+                                : "Công tơ không phản hồi. Vui lòng kiểm tra kết nối.";
+                          });
+                        }
+                      },
+                child: isSubmitting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text("Lưu thông số", style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    maxVCtrl.dispose();
+    minVCtrl.dispose();
+    maxICtrl.dispose();
+    maxPCtrl.dispose();
+  }
+
+  Future<void> _handleResetSmartMeterWithOtp() async {
+    if (_isResettingMeter) return;
+    final isDark = AppTheme.isDarkMode;
+    final defMaxV = _meterNum('default_max_voltage', 250);
+    final defMinV = _meterNum('default_min_voltage', 190);
+    final defMaxI = _meterNum('default_max_current', 63);
+    final defMaxP = _meterNum('default_max_power', 12000);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.restart_alt_rounded, color: AppTheme.amberWarning),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Đặt lại công tơ (Reset)",
+                style: TextStyle(color: AppTheme.amberWarning, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          "Thao tác này yêu cầu xác thực OTP và sẽ đưa 4 thông số bảo vệ đang sử dụng về lại giá trị mặc định ban đầu khi ghép nối:\n\n"
+          "• Điện áp: ${defMinV.toInt()} V – ${defMaxV.toInt()} V\n"
+          "• Dòng tải tối đa: ${defMaxI.toStringAsFixed(1)} A\n"
+          "• Công suất tối đa: ${defMaxP.toInt()} W",
+          style: TextStyle(color: isDark ? AppTheme.textSecondary : Colors.grey[800], fontSize: 13, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text("Hủy"),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.amberWarning, foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text("Tiếp tục xác thực OTP"),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final stepUpToken = await StepUpVerifySheet.show(
+      context,
+      purpose: 'RESET_SMART_METER',
+      title: 'Xác thực đặt lại Công tơ điện tử',
+      warningDetail:
+          "Đặt lại Công tơ '${widget.device.name}' (${widget.device.hardwareId}) về 4 thông số cài đặt mặc định ban đầu.",
+      isDanger: true,
+    );
+    if (stepUpToken == null || !mounted) return;
+
+    setState(() => _isResettingMeter = true);
+    final res = await _gateway.sendCommand(
+      hardwareId: widget.device.hardwareId,
+      action: "RESET",
+      stepUpToken: stepUpToken,
+    );
+
+    if (!mounted) return;
+    setState(() => _isResettingMeter = false);
+
+    if (res.success) {
+      setState(() {
+        widget.device.currentProperties['max_voltage'] = defMaxV;
+        widget.device.currentProperties['min_voltage'] = defMinV;
+        widget.device.currentProperties['max_current'] = defMaxI;
+        widget.device.currentProperties['max_power'] = defMaxP;
+        widget.device.currentProperties['power_limit_w'] = defMaxP;
+        _dynamicPropValues['power_limit_w'] = defMaxP;
+      });
+      AppToast.showSuccess("Đã đặt lại công tơ về 4 thông số mặc định thành công!");
+    } else {
+      AppToast.showError(
+        res.message.isNotEmpty
+            ? res.message
+            : "Không thể đặt lại công tơ. Vui lòng kiểm tra kết nối hoặc xác thực OTP.",
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -991,9 +1288,13 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       hwLower.startsWith('at-door')
     );
     final hasRfRemote = isCentralDoor;
-    final isSmartMetter = widget.device.category == DeviceCategory.energyManage ||
-      widget.device.modelCode.contains('SmartMetter') ||
-      widget.device.hardwareId.contains('SmartMetter');
+    final bool isBms = hwLower.contains('bms') || modelLower.contains('bms');
+    final isSmartMetter = !isBms &&
+        (widget.device.category == DeviceCategory.energyManage ||
+            modelLower.contains('meter') ||
+            hwLower.contains('smartmetter') ||
+            hwLower.contains('smartmeter') ||
+            hwLower.contains('congto'));
 
     return Scaffold(
       backgroundColor: bgCol,
@@ -1211,51 +1512,102 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
             // CÀI ĐẶT RIÊNG CHO CÔNG TƠ ĐIỆN TỬ CHỐNG GIẬT
             if (isSmartMetter) ...[
-              _buildSectionHeader("CÀI ĐẶT CÔNG SUẤT VÀ BẢO VỆ ĐIỆN TỬ"),
+              _buildSectionHeader("THÔNG SỐ BẢO VỆ CÔNG TƠ"),
               Container(
-                padding: const EdgeInsets.all(16),
                 decoration: _cardBox(isDark),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text("Giới hạn công suất ngắt điện", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppTheme.brandBlue.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: AppTheme.brandBlue.withValues(alpha: 0.3)),
-                          ),
-                          child: Text(
-                            "${(_dynamicPropValues['power_limit_w'] ?? 4500)} W",
-                            style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: "monospace"),
-                          ),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppTheme.brandBlue.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                      ],
+                        child: const Icon(Icons.tune_rounded, color: AppTheme.brandBlue, size: 21),
+                      ),
+                      title: Text(
+                        "Chỉnh sửa thông số cài đặt",
+                        style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        "Điện áp ${_meterNum('min_voltage', 190).toInt()}–${_meterNum('max_voltage', 250).toInt()}V • Dòng ${_meterNum('max_current', 63).toStringAsFixed(1)}A • Công suất ${_meterNum('max_power', _meterNum('power_limit_w', 12000)).toInt()}W",
+                        style: TextStyle(
+                          color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                      trailing: Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        size: 14,
+                        color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                      ),
+                      onTap: _showMeterThresholdsPopup,
                     ),
-                    const SizedBox(height: 8),
-                    Slider(
-                      value: ((_dynamicPropValues['power_limit_w'] as num?)?.toDouble() ?? 4500.0).clamp(1000.0, 10000.0),
-                      min: 1000.0,
-                      max: 10000.0,
-                      divisions: 18,
-                      activeColor: AppTheme.cyanAccent,
-                      inactiveColor: isDark ? const Color(0xFF26324A) : Colors.grey[300],
-                      onChanged: (val) {
-                        setState(() => _dynamicPropValues['power_limit_w'] = val.round());
-                      },
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Column(
+                        children: [
+                          Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 14),
+                          _buildMetaRow("Điện áp tối đa", "${_meterNum('max_voltage', 250).toStringAsFixed(0)} V", isCode: true),
+                          const SizedBox(height: 7),
+                          _buildMetaRow("Điện áp tối thiểu", "${_meterNum('min_voltage', 190).toStringAsFixed(0)} V", isCode: true),
+                          const SizedBox(height: 7),
+                          _buildMetaRow("Dòng tải tối đa", "${_meterNum('max_current', 63).toStringAsFixed(1)} A", isCode: true),
+                          const SizedBox(height: 7),
+                          _buildMetaRow(
+                            "Công suất tối đa",
+                            "${_meterNum('max_power', _meterNum('power_limit_w', 12000)).toStringAsFixed(0)} W",
+                            isCode: true,
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 10),
                     Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 1),
-                    const SizedBox(height: 10),
-                    _buildMetaRow("Ngưỡng cắt điện áp cao", "260 VAC", isCode: true),
-                    const SizedBox(height: 8),
-                    _buildMetaRow("Ngưỡng cắt điện áp thấp", "170 VAC", isCode: true),
-                    const SizedBox(height: 8),
-                    _buildMetaRow("Dòng rò ngắt chống giật", "30 mA", isCode: true),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppTheme.amberWarning.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: _isResettingMeter
+                            ? const Padding(
+                                padding: EdgeInsets.all(10),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.amberWarning),
+                              )
+                            : const Icon(Icons.restart_alt_rounded, color: AppTheme.amberWarning, size: 22),
+                      ),
+                      title: Text(
+                        "Đặt lại công tơ (Reset)",
+                        style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        "Khôi phục 4 thông số cài đặt về mặc định ban đầu • Yêu cầu xác nhận OTP",
+                        style: TextStyle(
+                          color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                      trailing: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppTheme.amberWarning.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.45)),
+                        ),
+                        child: const Text(
+                          "OTP",
+                          style: TextStyle(color: AppTheme.amberWarning, fontSize: 10, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      onTap: _isResettingMeter ? null : _handleResetSmartMeterWithOtp,
+                    ),
                   ],
                 ),
               ),
