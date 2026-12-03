@@ -172,7 +172,7 @@ export class DevicesController {
   }
 
   // Devices & Inventory
-  @Get('/devices', authenticate)
+  @Get('/devices', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getDevices(req: Request, res: Response) {
     try {
       const page = Number(req.query.page) || 1;
@@ -250,7 +250,7 @@ export class DevicesController {
   }
 
   // RF Remotes
-  @Get('/rf-remotes', authenticate)
+  @Get('/rf-remotes', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getRfRemotes(req: Request, res: Response) {
     try {
       const remotes = await this.service.getRfRemotes(req.query.hardwareId as string);
@@ -281,7 +281,7 @@ export class DevicesController {
   }
 
   // Firmware
-  @Get('/firmware', authenticate)
+  @Get('/firmware', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getFirmwareReleases(req: Request, res: Response) {
     try {
       const releases = await this.service.getFirmwareReleases(req.query.modelCode as string);
@@ -312,7 +312,7 @@ export class DevicesController {
   }
 
   // OTA Campaigns
-  @Get('/ota/campaigns', authenticate)
+  @Get('/ota/campaigns', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getOtaCampaigns(_req: Request, res: Response) {
     try {
       const campaigns = await this.service.getOtaCampaigns();
@@ -322,7 +322,7 @@ export class DevicesController {
     }
   }
 
-  @Get('/ota/campaigns/:id', authenticate)
+  @Get('/ota/campaigns/:id', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getOtaCampaignDetails(req: Request, res: Response) {
     try {
       const details = await this.service.getOtaCampaignDetails(Number(req.params.id));
@@ -346,7 +346,7 @@ export class DevicesController {
     }
   }
 
-  @Post('/ota/retry/:id', authenticate, requireRole(['ADMIN']))
+  @Post('/ota/retry/:id', authenticate, requireRole(['ADMIN']), requireStepUp('OTA_ADMIN'))
   public async retryOtaDeviceRecord(req: Request, res: Response) {
     try {
       const record = await this.service.retryOtaDeviceRecord(Number(req.params.id));
@@ -367,7 +367,7 @@ export class DevicesController {
     }
   }
 
-  @Post('/guides')
+  @Post('/guides', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async upsertInstallationGuide(req: Request, res: Response) {
     try {
       const guide = await this.service.upsertInstallationGuide(req.body);

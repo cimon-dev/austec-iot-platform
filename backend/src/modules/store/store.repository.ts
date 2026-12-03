@@ -307,48 +307,86 @@ export class StoreRepository {
   }
 
   public async createOrder(data: any): Promise<any> {
-    const id = data.id || `ORD-${Date.now()}`;
-    try {
-      const res = await this.client.query(
+    // Luôn tạo ID phía server, cưỡng bức status = 'PENDING', và tính lại đơn giá/tổng tiền từ bảng products (chống giả mạo giá!)
+    const id = `ORD-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const rawItems = Array.isArray(data.items) ? data.items : [];
+    if (rawItems.length === 0) {
+      throw new Error('Đơn hàng phải có ít nhất 1 sản phẩm hợp lệ.');
+    }
+
+    return await this.client.transaction(async (client) => {
+      const verifiedItems: Array<{
+        productId: string;
+        productName: string;
+        unitPrice: number;
+        quantity: number;
+        imageUrl: string;
+      }> = [];
+      let serverTotalAmount = 0;
+
+      for (const item of rawItems) {
+        const productId = String(item.productId || item.id || '').trim();
+        const quantity = Math.floor(Number(item.quantity) || 0);
+        if (!productId || quantity <= 0 || quantity > 999) {
+          throw new Error('Sản phẩm hoặc số lượng đặt hàng không hợp lệ.');
+        }
+
+        const pRes = await client.query(
+          'SELECT id, name, price, image_url, is_published FROM products WHERE id = $1 LIMIT 1',
+          [productId]
+        );
+        if (pRes.rows.length === 0) {
+          throw new Error(`Không tìm thấy sản phẩm mã "${productId}" trong gian hàng.`);
+        }
+        const prod = pRes.rows[0];
+        if (prod.is_published === false) {
+          throw new Error(`Sản phẩm "${prod.name}" hiện đã ngừng kinh doanh.`);
+        }
+        const unitPrice = Number(prod.price) || 0;
+        serverTotalAmount += unitPrice * quantity;
+        verifiedItems.push({
+          productId: String(prod.id),
+          productName: String(prod.name),
+          unitPrice,
+          quantity,
+          imageUrl: String(prod.image_url || ''),
+        });
+      }
+
+      const res = await client.query(
         `INSERT INTO orders (id, customer_id, customer_name, customer_phone, shipping_address, total_amount, status, notes, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, NOW(), NOW())
          RETURNING *`,
         [
           id,
-          data.customerId || 'cust',
-          data.customerName || '',
-          data.customerPhone || '',
-          data.shippingAddress || '',
-          Number(data.totalAmount) || 0,
-          data.status || 'PENDING',
-          data.notes || '',
+          data.customerId || '',
+          String(data.customerName || '').trim(),
+          String(data.customerPhone || '').trim(),
+          String(data.shippingAddress || '').trim(),
+          serverTotalAmount,
+          String(data.notes || '').trim(),
         ]
       );
 
-      // Persist order items if provided
-      if (Array.isArray(data.items) && data.items.length > 0) {
-        for (const item of data.items) {
-          try {
-            await this.client.query(
-              `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, image_url)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [
-                id,
-                item.productId || item.id || '',
-                item.productName || item.name || '',
-                Number(item.unitPrice || item.price) || 0,
-                Number(item.quantity) || 1,
-                item.imageUrl || item.imagePath || '',
-              ]
-            );
-          } catch (_) {}
-        }
+      for (const v of verifiedItems) {
+        await client.query(
+          `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, image_url)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [id, v.productId, v.productName, v.unitPrice, v.quantity, v.imageUrl]
+        );
       }
 
-      return res.rows[0];
-    } catch {
-      return { id, ...data };
-    }
+      const savedRow = res.rows[0];
+      return {
+        ...savedRow,
+        totalAmount: Number(savedRow.total_amount ?? serverTotalAmount),
+        customerId: savedRow.customer_id,
+        customerName: savedRow.customer_name,
+        customerPhone: savedRow.customer_phone,
+        shippingAddress: savedRow.shipping_address,
+        items: verifiedItems,
+      };
+    });
   }
 
   // ==========================================

@@ -1,7 +1,35 @@
 import crypto from 'crypto';
 import { Request, Response } from 'express';
 import { Controller, Delete, Get, Post } from '../../core/decorators/index.js';
+import { authenticate } from '../../core/middlewares/auth.middleware.js';
+import { createRateLimiter } from '../../core/middlewares/security.middleware.js';
 import { ProtocolRegistryService } from './protocol-registry.service.js';
+
+const devPinLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  keyPrefix: 'dev-pin',
+  message: 'Thử mã PIN Dev quá nhiều lần. Vui lòng thử lại sau.',
+});
+
+function redactSensitiveBlePayload(raw: string): string {
+  // Che mật khẩu Wi-Fi trong chuỗi BLE onboarding: onboard/{ssid}/{pass}/{user}/{ip}/{port} hoặc {ssid},{pass},...
+  if (/^onboard\//i.test(raw)) {
+    const parts = raw.split('/');
+    if (parts.length >= 3) {
+      parts[2] = '******';
+      return parts.join('/');
+    }
+  }
+  if (/^PAIR:/i.test(raw)) {
+    const rest = raw.slice(5).split(',');
+    if (rest.length >= 2) {
+      rest[1] = '******';
+      return `PAIR:${rest.join(',')}`;
+    }
+  }
+  return raw.replace(/("pass(?:word)?"\s*:\s*")([^"]*)(")/gi, '$1******$3');
+}
 
 export interface BleDebugLogEntry {
   id: string;
@@ -23,7 +51,7 @@ const bleDebugLogs: BleDebugLogEntry[] = [];
 
 function normalizeBleLogItem(raw: any): BleDebugLogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
-  const payload = String(raw.payload ?? '').slice(0, 2048);
+  const payload = redactSensitiveBlePayload(String(raw.payload ?? '').slice(0, 2048));
   const hardwareId = String(raw.hardwareId ?? raw.hwId ?? 'UNKNOWN').trim().slice(0, 120) || 'UNKNOWN';
   if (!payload && !raw.status) return null;
 
@@ -71,7 +99,8 @@ function verifyDevPin(req: Request): { ok: boolean; status?: number; error?: str
     };
   }
 
-  const provided = String(req.headers['x-dev-pin'] || req.query.pin || '').trim();
+  // Chỉ nhận PIN qua header x-dev-pin (KHÔNG nhận qua query string ?pin= tránh lộ vào server logs)
+  const provided = String(req.headers['x-dev-pin'] || '').trim();
   if (!provided) {
     return { ok: false, status: 401, error: 'Thiếu mã PIN Dev (header x-dev-pin).' };
   }
@@ -106,7 +135,7 @@ export class ProtocolRegistryController {
    * GET /api/dev/protocols/versions
    * Trả về toàn bộ lịch sử phiên bản (v1, v2, v3...) cho trang Dev local (/protocol).
    */
-  @Get('/dev/protocols/versions')
+  @Get('/dev/protocols/versions', devPinLimiter)
   public async getDevVersions(req: Request, res: Response) {
     const auth = verifyDevPin(req);
     if (!auth.ok) {
@@ -124,7 +153,7 @@ export class ProtocolRegistryController {
    * POST /api/dev/protocols/versions
    * Xác nhận cập nhật tổng thể → lưu phiên bản mới (+1) vào PostgreSQL & hot-reload RAM + EMQX ngay lập tức.
    */
-  @Post('/dev/protocols/versions')
+  @Post('/dev/protocols/versions', devPinLimiter)
   public async publishDevVersion(req: Request, res: Response) {
     const auth = verifyDevPin(req);
     if (!auth.ok) {
@@ -165,7 +194,7 @@ export class ProtocolRegistryController {
    * Mobile App gửi log giao tiếp BLE (RX gửi xuống & TX mạch trả về) để soi realtime trên /protocol
    * kể cả khi mạch phần cứng đang offline (chỉ cần điện thoại có mạng).
    */
-  @Post('/protocols/ble-logs')
+  @Post('/protocols/ble-logs', authenticate)
   public async ingestBleLogs(req: Request, res: Response) {
     const body = req.body || {};
     const items = Array.isArray(body.logs) ? body.logs : [body];
@@ -189,7 +218,7 @@ export class ProtocolRegistryController {
    * GET /api/dev/protocols/ble-logs
    * Trang /protocol poll danh sách gói BLE mới nhất.
    */
-  @Get('/dev/protocols/ble-logs')
+  @Get('/dev/protocols/ble-logs', devPinLimiter)
   public async getDevBleLogs(req: Request, res: Response) {
     const auth = verifyDevPin(req);
     if (!auth.ok) {
@@ -214,7 +243,7 @@ export class ProtocolRegistryController {
    * DELETE /api/dev/protocols/ble-logs
    * Xóa bộ đệm log BLE trên Backend.
    */
-  @Delete('/dev/protocols/ble-logs')
+  @Delete('/dev/protocols/ble-logs', devPinLimiter)
   public async clearDevBleLogs(req: Request, res: Response) {
     const auth = verifyDevPin(req);
     if (!auth.ok) {

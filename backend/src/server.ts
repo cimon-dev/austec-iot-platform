@@ -31,27 +31,33 @@ import { createApp, UnifiedUser } from './app.js';
 export { createApp, UnifiedUser };
 
 if (process.env.NODE_ENV !== 'test') {
-  const { server, persistAll } = createApp();
+  const { server, wss } = createApp();
   const PORT = process.env.PORT || process.env.BACKEND_PORT || 4000;
   server.listen(PORT, () => {
     console.log(
-      `[AUSTEC IOT BACKEND] Server HTTP & WebSocket đang chạy mượt mà tại http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws/chat)`
+      `[AUSTEC IOT BACKEND] Server HTTP & WebSocket đang chạy tại http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws/chat)`
     );
   });
 
-  const handleExit = () => {
+  let shuttingDown = false;
+  const handleExit = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Nhận tín hiệu ${signal}, đang đóng kết nối an toàn...`);
     try {
-      persistAll(true);
-    } catch (_) {}
-    process.exit(0);
+      wss.close();
+      server.close(() => {
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 5000).unref();
+    } catch (_) {
+      process.exit(0);
+    }
   };
-  process.on('SIGINT', handleExit);
-  process.on('SIGTERM', handleExit);
+  process.on('SIGINT', () => handleExit('SIGINT'));
+  process.on('SIGTERM', () => handleExit('SIGTERM'));
 
-  process.on('uncaughtException', (err) => {
-    console.error('[Server] uncaughtException caught:', err?.message || err);
-  });
   process.on('unhandledRejection', (reason) => {
-    console.error('[Server] unhandledRejection caught:', reason);
+    console.error('[Server] unhandledRejection:', reason);
   });
 }

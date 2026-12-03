@@ -158,7 +158,7 @@ export class StoreController {
   // ==========================================
   // ADMIN STORE MANAGEMENT
   // ==========================================
-  @Get('/admin/products', authenticate)
+  @Get('/admin/products', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getAdminProducts(_req: Request, res: Response) {
     try {
       const products = await this.service.getAdminProducts();
@@ -204,7 +204,7 @@ export class StoreController {
     }
   }
 
-  @Get('/admin/orders', authenticate)
+  @Get('/admin/orders', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getOrders(_req: Request, res: Response) {
     try {
       const orders = await this.service.getOrders();

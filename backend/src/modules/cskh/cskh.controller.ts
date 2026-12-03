@@ -26,7 +26,9 @@ export class CskhController {
   @Get('/active-chat', authenticate)
   public async getActiveChat(req: AuthenticatedRequest, res: Response) {
     try {
-      const customerId = (req.query.customerId as string) || req.user?.id;
+      const user = req.user!;
+      const isStaff = (user.role === 'ADMIN' || user.role === 'CSKH') && (!user.aud || user.aud === 'admin');
+      const customerId = isStaff ? ((req.query.customerId as string) || user.id) : user.id;
       if (!customerId) {
         return res.status(400).json({ success: false, error: 'Thiếu customerId' });
       }
@@ -45,9 +47,11 @@ export class CskhController {
   @Post('/tickets', authenticate)
   public async createTicket(req: AuthenticatedRequest, res: Response) {
     try {
+      const user = req.user!;
+      const isStaff = (user.role === 'ADMIN' || user.role === 'CSKH') && (!user.aud || user.aud === 'admin');
       const parsed = CreateTicketSchema.parse({
         ...req.body,
-        customerId: req.body.customerId || req.user?.id,
+        customerId: isStaff ? (req.body.customerId || user.id) : user.id,
       });
       const ticket = await this.service.createTicket(parsed);
       res.status(201).json({ success: true, message: 'Đã tạo yêu cầu hỗ trợ thành công!', ticket });
@@ -70,11 +74,23 @@ export class CskhController {
   @Post('/tickets/:ticketId/messages', authenticate)
   public async sendMessage(req: AuthenticatedRequest, res: Response) {
     try {
+      const user = req.user!;
+      const ticketId = String(req.params.ticketId || req.body.ticketId || '').trim();
+      const isStaff = (user.role === 'ADMIN' || user.role === 'CSKH') && (!user.aud || user.aud === 'admin');
+      if (!isStaff && this.client.getConnected()) {
+        const ownCheck = await this.client.query(
+          'SELECT customer_id FROM support_tickets WHERE id = $1 LIMIT 1',
+          [ticketId]
+        );
+        if (ownCheck.rows.length > 0 && ownCheck.rows[0].customer_id !== user.id) {
+          return res.status(403).json({ success: false, error: 'Bạn không có quyền gửi tin nhắn vào phiếu hỗ trợ này.' });
+        }
+      }
       const parsed = SendMessageSchema.parse({
         ...req.body,
-        ticketId: req.params.ticketId || req.body.ticketId,
-        senderId: req.user?.id,
-        senderRole: req.user?.role === 'CUSTOMER' ? 'CUSTOMER' : 'CSKH',
+        ticketId,
+        senderId: user.id,
+        senderRole: isStaff ? 'CSKH' : 'CUSTOMER',
       });
       const message = await this.service.sendMessage(parsed);
       res.status(201).json({ success: true, message: 'Gửi tin nhắn thành công!', data: message });
@@ -91,7 +107,9 @@ export class CskhController {
   @Post('/active-chat/messages', authenticate)
   public async sendActiveChatMessage(req: AuthenticatedRequest, res: Response) {
     try {
-      const customerId = req.body.customerId || req.user?.id || '00000000-0000-0000-0000-000000000001';
+      const user = req.user!;
+      const isStaff = (user.role === 'ADMIN' || user.role === 'CSKH') && (!user.aud || user.aud === 'admin');
+      const customerId = isStaff ? (req.body.customerId || user.id) : user.id;
       const text = req.body.text || req.body.message || '';
       const attachments = req.body.attachmentUrls || req.body.images || [];
 
@@ -174,8 +192,6 @@ export class CskhController {
   public async createRequest(req: AuthenticatedRequest, res: Response) {
     try {
       const {
-        id,
-        customerId,
         customerName,
         customerPhone,
         customerEmail,
@@ -187,7 +203,8 @@ export class CskhController {
         replyChannel,
       } = req.body;
       const user = req.user!;
-      const ticketId = id || `REQ-${Date.now().toString().slice(-6)}`;
+      // Luôn sinh ID mới phía server — tuyệt đối không dùng ON CONFLICT DO UPDATE (chống ghi đè phiếu người khác)
+      const ticketId = `REQ-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       const now = new Date().toISOString();
 
       if (this.client.getConnected()) {
@@ -196,14 +213,10 @@ export class CskhController {
              id, customer_id, customer_name, customer_phone, customer_email,
              hardware_id, device_name, request_type, request_type_name,
              description, images, reply_channel, status, created_at, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'PENDING', $13, $13)
-           ON CONFLICT (id) DO UPDATE SET
-             description = EXCLUDED.description,
-             status = 'PENDING',
-             updated_at = EXCLUDED.updated_at`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'PENDING', $13, $13)`,
           [
             ticketId,
-            customerId || user.id,
+            user.id,
             customerName || user.fullName || 'Khách hàng',
             customerPhone || user.phoneNumber || '',
             customerEmail || user.email || '',
@@ -233,7 +246,7 @@ export class CskhController {
    * PUT /api/cskh/requests/:requestId/response
    * Quản trị viên / CSKH phản hồi phiếu yêu cầu hỗ trợ kỹ thuật
    */
-  @Put('/requests/:requestId/response', authenticate)
+  @Put('/requests/:requestId/response', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async respondToRequest(req: AuthenticatedRequest, res: Response) {
     try {
       const requestId = String(req.params.requestId);

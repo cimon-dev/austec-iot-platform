@@ -123,16 +123,15 @@ export class AutomationSchedulerService {
               actorIp: '127.0.0.1 (Scheduler)',
             });
 
-            // Gửi thông báo đến chủ sở hữu thiết bị
-            const notifId = `NOTIF-SCHED-${Date.now()}`;
+            // Gửi thông báo đến chủ sở hữu thiết bị (đúng schema cột target_user_id)
             await this.postgresService.query(
-              `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-               VALUES ($1, $2, $3, $4, 'AUTO_SCHEDULE', false, NOW()::text)`,
+              `INSERT INTO notifications (title, message, category, channel, target, target_role, target_user_id, status, type, is_read, created_at)
+               VALUES ($1, $2, 'AUTOMATION', 'APP_PUSH', $3, 'CUSTOMER', $4, 'SENT', 'AUTO_SCHEDULE', false, NOW()::text)`,
               [
-                notifId,
-                ownerId,
                 `Lịch trình tự động: ${devName}`,
                 `Hệ thống đã kích hoạt lịch hẹn '${sch.title || actionToExecute}' (${actionToExecute}) trên thiết bị '${devName}'. Kết quả: ${cmdRes.success ? 'Thành công' : 'Không có phản hồi'}.`,
+                `Thiết bị ${devName}`,
+                ownerId,
               ]
             );
           } catch (cmdErr: any) {

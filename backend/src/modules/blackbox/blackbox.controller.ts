@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { BlackboxService } from './blackbox.service.js';
 import { QueryBlackboxLogsSchema, CreateBlackboxLogSchema } from './dto/blackbox.dto.js';
 import { Controller, Get, Post } from '../../core/decorators/index.js';
-import { authenticate, requireRole } from '../../core/middlewares/auth.middleware.js';
+import { authenticate, AuthenticatedRequest, requireRole } from '../../core/middlewares/auth.middleware.js';
 
 @Controller()
 export class BlackboxController {
@@ -21,11 +21,15 @@ export class BlackboxController {
     }
   }
 
-  @Post('/blackbox/logs', authenticate)
-  @Post('/logs', authenticate)
-  public async createLog(req: Request, res: Response) {
+  @Post('/blackbox/logs', authenticate, requireRole(['ADMIN', 'CSKH']))
+  @Post('/logs', authenticate, requireRole(['ADMIN', 'CSKH']))
+  public async createLog(req: AuthenticatedRequest, res: Response) {
     try {
-      const parsed = CreateBlackboxLogSchema.parse(req.body);
+      const parsed = CreateBlackboxLogSchema.parse({
+        ...req.body,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+      });
       const log = await this.service.logCommand(parsed);
       res.status(201).json({ success: true, message: 'Ghi log hộp đen thành công!', log });
     } catch (err: any) {
@@ -34,4 +38,3 @@ export class BlackboxController {
     }
   }
 }
-

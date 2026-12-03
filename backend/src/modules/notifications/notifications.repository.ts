@@ -238,7 +238,24 @@ export class NotificationsRepository {
 
     const type = dto.type || 'INFO';
     const createdAt = scheduledAt || new Date().toISOString().replace('T', ' ').slice(0, 19);
-    const deliveredCount = target.includes('Tất cả') ? 4300 : 1200;
+    // Đếm đúng số người dùng thực tế trong bảng users thay vì số giả 4300/1200
+    let deliveredCount = 0;
+    try {
+      if (targetUserId) {
+        deliveredCount = 1;
+      } else if (targetRole === 'ALL') {
+        const cnt = await this.client.query(`SELECT COUNT(*)::int AS c FROM public.users WHERE is_active = true`);
+        deliveredCount = Number(cnt.rows[0]?.c || 0);
+      } else {
+        const cnt = await this.client.query(
+          `SELECT COUNT(*)::int AS c FROM public.users WHERE is_active = true AND role = $1`,
+          [targetRole]
+        );
+        deliveredCount = Number(cnt.rows[0]?.c || 0);
+      }
+    } catch (_) {
+      deliveredCount = 0;
+    }
     const readRate = 0;
 
     // Media & Advertisement / Campaign fields

@@ -5,14 +5,17 @@ import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import {
-  LegacyDataMigrator,
   DynamicSchemaEngine,
   HotCacheClient,
 } from '@austec/database';
 
 // Core
 import { postgresClient } from './core/database/postgres.client.js';
-import { AuthService, AuthenticatedRequest } from './services/auth.service.js';
+import {
+  securityHeaders,
+  globalErrorHandler,
+} from './core/middlewares/security.middleware.js';
+import { AuthService, AuthUser, TokenAudience } from './services/auth.service.js';
 import { BlackboxService } from './services/blackbox.service.js';
 import { ProvisioningService } from './services/provisioning.service.js';
 import { CommandService } from './services/command.service.js';
@@ -21,9 +24,9 @@ import { PersistenceService } from './services/persistence.service.js';
 import { PostgresService } from './services/postgres.service.js';
 import { MqttGateway } from './services/mqtt.gateway.js';
 import { AutomationSchedulerService } from './services/automation-scheduler.service.js';
-import { INITIAL_SEED_USERS, seedDatabase } from './scripts/seed.js';
+import { seedDatabase } from './scripts/seed.js';
 
-// Feature Module Routers (NestJS Resource Standard)
+// Feature Module Routers
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { uploadRouter } from './modules/upload/upload.routes.js';
 import { createSettingsRouter } from './modules/settings/settings.routes.js';
@@ -62,6 +65,7 @@ export interface UnifiedUser {
   adminPortalStatus?: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   avatarUrl?: string;
   isActive: boolean;
+  tokenVersion?: number;
   registeredAt: string;
   updatedAt?: string;
   updatedBy?: string;
@@ -70,28 +74,74 @@ export interface UnifiedUser {
 
 interface ExtendedWebSocket extends WebSocket {
   isAlive?: boolean;
+  allowedHardwareIds?: Set<string>;
   userData?: {
     role: 'ADMIN' | 'CSKH' | 'CUSTOMER';
-    customerId?: string;
-    userId?: string;
-    customerName?: string;
-    customerPhone?: string;
+    aud: TokenAudience;
+    customerId: string;
+    userId: string;
+    customerName: string;
+    customerPhone: string;
     currentConversationId?: string;
+  };
+}
+
+function buildCorsOptions(): cors.CorsOptions {
+  const rawOrigins = (process.env.CORS_ORIGIN || '').trim();
+  if (!rawOrigins) {
+    return {
+      origin: true,
+      credentials: true,
+    };
+  }
+  const allowedList = rawOrigins
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  return {
+    origin(origin, callback) {
+      // Cho phép mobile apps / server-to-server (không có Origin header) hoặc origin nằm trong allowlist
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const clean = origin.replace(/\/+$/, '');
+      if (allowedList.includes('*') || allowedList.includes(clean)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`CORS blocked for origin: ${origin}`));
+      }
+    },
+    credentials: true,
   };
 }
 
 export function createApp() {
   const app = express();
-  app.use(cors());
-  app.use(express.json());
+  app.set('trust proxy', 1);
+  app.use(securityHeaders);
+  app.use(cors(buildCorsOptions()));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-  // Static files & Media upload
-  app.use('/uploads', express.static(path.resolve(process.cwd(), 'public/uploads')));
+  // Static files & Media upload (chặn thực thi script / inline XSS trên các file local)
+  app.use(
+    '/uploads',
+    (_req, res, next) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'attachment');
+      next();
+    },
+    express.static(path.resolve(process.cwd(), 'public/uploads'))
+  );
 
-  // Phục vụ tải trực tiếp file APK cho tính năng In-App OTA Update
+  // Phục vụ tải file APK cho môi trường test nội bộ
   const publicDownloads = path.resolve(process.cwd(), 'public/downloads');
   if (!fs.existsSync(publicDownloads)) {
-    try { fs.mkdirSync(publicDownloads, { recursive: true }); } catch (_) {}
+    try {
+      fs.mkdirSync(publicDownloads, { recursive: true });
+    } catch (_) {}
   }
   app.use('/downloads', express.static(publicDownloads));
 
@@ -100,174 +150,206 @@ export function createApp() {
     app.use('/downloads', express.static(rootDistApk));
   }
 
-
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/chat' });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
-  });
-
-  // Database Client Init & Seed
+  // Database Client Init & Seed (PostgreSQL là nguồn dữ liệu duy nhất)
   const persistenceService = new PersistenceService();
   const postgresService = persistenceService.getPostgresService() || new PostgresService();
   const protocolRegistry = new ProtocolRegistryService(postgresClient);
 
-  postgresClient.connect().then(ok => {
+  const schemaEngine = new DynamicSchemaEngine();
+  const hotCache = new HotCacheClient();
+  const blackboxService = new BlackboxService();
+
+  // Không nạp dữ liệu mock hay file JSON — chỉ giữ mảng rỗng làm cache đồng bộ từ PostgreSQL
+  const usersStore: UnifiedUser[] = [];
+  const productsStore: any[] = [];
+  const permissionsStore: any[] = [];
+  const provisioningService = new ProvisioningService([], []);
+  const commandService = new CommandService(blackboxService, hotCache, undefined, protocolRegistry);
+  const supportService = new SupportService(hotCache);
+  const persistAll = (_force = false) => {
+    // No-op: PostgreSQL là Single Source of Truth
+  };
+
+  async function loadAllowedHardwareIdsForUser(user: AuthUser): Promise<Set<string>> {
+    const allowed = new Set<string>();
+    if (!postgresClient.getConnected()) return allowed;
+    try {
+      let rawPhone = (user.phoneNumber || '').trim();
+      if (!rawPhone) {
+        const uRes = await postgresClient.query(
+          'SELECT phone_number FROM public.users WHERE id = $1 LIMIT 1',
+          [user.id]
+        );
+        if (uRes.rows[0]?.phone_number) rawPhone = String(uRes.rows[0].phone_number).trim();
+      }
+      const cleanPhone = rawPhone.replace(/[\s.-]/g, '');
+
+      const [permRes, instRes] = await Promise.all([
+        postgresClient.query(
+          `SELECT DISTINCT LOWER(hardware_id) AS hw FROM device_permissions
+           WHERE user_id = $1
+              OR (phone_number = $2 AND $2 != '')
+              OR (REPLACE(REPLACE(phone_number, ' ', ''), '.', '') = $3 AND $3 != '')`,
+          [user.id, rawPhone, cleanPhone]
+        ),
+        postgresClient.query(
+          `SELECT DISTINCT LOWER(hardware_id) AS hw FROM device_instances
+           WHERE owner_id = $1
+              OR (owner_phone = $2 AND $2 != '')
+              OR (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $3 AND $3 != '')`,
+          [user.id, rawPhone, cleanPhone]
+        ),
+      ]);
+      for (const r of permRes.rows) if (r.hw) allowed.add(String(r.hw));
+      for (const r of instRes.rows) if (r.hw) allowed.add(String(r.hw));
+    } catch (_) {}
+    return allowed;
+  }
+
+  function isVerifiedAdminStaffSocket(client: ExtendedWebSocket): boolean {
+    return Boolean(
+      client.userData &&
+        (client.userData.role === 'ADMIN' || client.userData.role === 'CSKH') &&
+        client.userData.aud === 'admin'
+    );
+  }
+
+  function broadcastDeviceStateScoped(hardwareId: string, state: any): void {
+    const hwLower = String(hardwareId || '').trim().toLowerCase();
+    const payloadStr = JSON.stringify({ type: 'DEVICE_STATE_CHANGE', hardwareId, state });
+    wss.clients.forEach((rawClient) => {
+      const client = rawClient as ExtendedWebSocket;
+      if (client.readyState !== WebSocket.OPEN || !client.userData) return;
+      if (isVerifiedAdminStaffSocket(client) || client.allowedHardwareIds?.has(hwLower)) {
+        client.send(payloadStr);
+      }
+    });
+  }
+
+  const mqttGateway = new MqttGateway(
+    postgresService,
+    blackboxService,
+    hotCache,
+    (hwId, state) => {
+      broadcastDeviceStateScoped(hwId, state);
+    },
+    protocolRegistry
+  );
+  protocolRegistry.onUpdate(() => {
+    mqttGateway.syncDynamicSubscriptions();
+  });
+
+  if (process.env.NODE_ENV !== 'test') {
+    const mqttPort = Number(process.env.MQTT_BROKER_PORT || 1883);
+    mqttGateway.start(mqttPort).catch((e) => console.warn('[Server] MQTT Gateway warning:', e.message));
+  }
+  commandService.setMqttGateway(mqttGateway);
+
+  const automationScheduler = new AutomationSchedulerService(postgresService, commandService);
+  if (process.env.NODE_ENV !== 'test') {
+    automationScheduler.start(60000);
+  }
+
+  postgresClient.connect().then((ok) => {
     if (ok) {
-      protocolRegistry.init().catch(err => {
+      protocolRegistry.init().catch((err) => {
         console.warn('[Server] Lỗi init ProtocolRegistry:', err.message);
       });
       if (postgresService) {
-        postgresService.initTables().then(async () => {
-          await postgresService.seedInitialMetadata();
-          await seedDatabase();
-          try {
-            const uRes = await postgresClient.query('SELECT * FROM public.users');
-            if (uRes.rows.length > 0) {
-              for (const r of uRes.rows) {
-                const uEnt: UnifiedUser = {
-                  id: r.id,
-                  empID: r.emp_id || undefined,
-                  fullName: r.full_name,
-                  email: r.email,
-                  phoneNumber: r.phone_number || undefined,
-                  company: r.company || undefined,
-                  department: r.department || undefined,
-                  role: r.role,
-                  roleTitle: r.role_title || undefined,
-                  password: r.password || undefined,
-                  googleId: r.google_id || undefined,
-                  authProvider: r.auth_provider || 'local',
-                  hasPassword: r.has_password !== undefined ? Boolean(r.has_password) : Boolean(r.password),
-                  emailVerified: Boolean(r.email_verified),
-                  phoneVerified: Boolean(r.phone_verified),
-                  approvalStatus: r.approval_status || 'APPROVED',
-                  adminPortalStatus:
-                    r.admin_portal_status ||
-                    (r.role === 'ADMIN' || r.role === 'CSKH'
-                      ? r.approval_status || 'APPROVED'
-                      : 'NONE'),
-                  address: r.address || undefined,
-                  province: r.province || undefined,
-                  avatarUrl: r.avatar_url || undefined,
-                  isActive: r.is_active ?? true,
-                  registeredAt: r.registered_at || new Date().toISOString(),
-                  updatedAt: r.updated_at || undefined,
-                  updatedBy: r.updated_by || undefined,
-                  devices: typeof r.devices === 'string' ? JSON.parse(r.devices) : (r.devices || []),
-                };
-                const idx = usersStore.findIndex(u => u.id === uEnt.id);
-                if (idx >= 0) {
-                  usersStore[idx] = uEnt;
-                } else {
-                  usersStore.push(uEnt);
+        postgresService
+          .initTables()
+          .then(async () => {
+            await postgresService.seedInitialMetadata();
+            await seedDatabase();
+            try {
+              const uRes = await postgresClient.query('SELECT * FROM public.users');
+              if (uRes.rows.length > 0) {
+                usersStore.length = 0;
+                for (const r of uRes.rows) {
+                  usersStore.push({
+                    id: r.id,
+                    empID: r.emp_id || undefined,
+                    fullName: r.full_name,
+                    email: r.email,
+                    phoneNumber: r.phone_number || undefined,
+                    company: r.company || undefined,
+                    department: r.department || undefined,
+                    role: r.role,
+                    roleTitle: r.role_title || undefined,
+                    password: r.password || undefined,
+                    googleId: r.google_id || undefined,
+                    authProvider: r.auth_provider || 'local',
+                    hasPassword: r.has_password !== undefined ? Boolean(r.has_password) : Boolean(r.password),
+                    emailVerified: Boolean(r.email_verified),
+                    phoneVerified: Boolean(r.phone_verified),
+                    approvalStatus: r.approval_status || 'APPROVED',
+                    adminPortalStatus:
+                      r.admin_portal_status ||
+                      (r.role === 'ADMIN' || r.role === 'CSKH'
+                        ? r.approval_status || 'APPROVED'
+                        : 'NONE'),
+                    address: r.address || undefined,
+                    province: r.province || undefined,
+                    avatarUrl: r.avatar_url || undefined,
+                    isActive: r.is_active ?? true,
+                    tokenVersion: Number(r.token_version || 0),
+                    registeredAt: r.registered_at || new Date().toISOString(),
+                    updatedAt: r.updated_at || undefined,
+                    updatedBy: r.updated_by || undefined,
+                    devices: typeof r.devices === 'string' ? JSON.parse(r.devices) : r.devices || [],
+                  });
                 }
+                console.log(`[Server] Đã tải ${uRes.rows.length} tài khoản người dùng từ PostgreSQL.`);
               }
-              console.log(`[Server] Đã đồng bộ ${uRes.rows.length} tài khoản người dùng từ PostgreSQL vào bộ nhớ.`);
+            } catch (e: any) {
+              console.warn('[Server] Không thể đọc users từ PostgreSQL:', e.message);
             }
-          } catch (e: any) {
-            console.warn('[Server] Không thể đồng bộ users từ PostgreSQL:', e.message);
-          }
-        }).catch(err => {
-          console.warn('[Server] Lỗi init/seed Postgres:', err.message);
-        });
+          })
+          .catch((err) => {
+            console.warn('[Server] Lỗi init/seed Postgres:', err.message);
+          });
       }
     }
   });
 
-  // Core Services & Data Migration
-  const migrator = new LegacyDataMigrator();
-  const migrated = migrator.migrateAll();
-
-  const schemaEngine = new DynamicSchemaEngine();
-  migrated.migratedProperties.forEach(p => schemaEngine.registerProperty(p));
-  migrated.migratedModels.forEach(m => schemaEngine.registerModel(m));
-
-  const hotCache = new HotCacheClient();
-  const blackboxService = new BlackboxService();
-
-  // Restore persistence payload
-  const existingBackup = persistenceService.load();
-  let usersStore: UnifiedUser[] = existingBackup?.users?.length ? existingBackup.users : [...INITIAL_SEED_USERS];
-  let productsStore = existingBackup?.products || [...migrated.migratedProducts];
-  let permissionsStore = existingBackup?.permissions || [];
-  let supportRequestsStore = existingBackup?.requests || [];
-
-  const provisioningService = new ProvisioningService(
-    existingBackup?.deviceInventory || [],
-    existingBackup?.deviceInstances || []
-  );
-  const commandService = new CommandService(blackboxService, hotCache, undefined, protocolRegistry);
-  const supportService = new SupportService(hotCache);
-
-  const mqttGateway = new MqttGateway(postgresService, blackboxService, hotCache, (hwId, state) => {
-    wss.clients.forEach(client => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(JSON.stringify({ type: 'DEVICE_STATE_CHANGE', hardwareId: hwId, state }));
-      }
-    });
-  }, protocolRegistry);
-  protocolRegistry.onUpdate(() => {
-    mqttGateway.syncDynamicSubscriptions();
-  });
-  mqttGateway.start(1883).catch(e => console.warn('[Server] MQTT Gateway warning:', e.message));
-  commandService.setMqttGateway(mqttGateway);
-
-  const automationScheduler = new AutomationSchedulerService(postgresService, commandService);
-  automationScheduler.start(60000);
-
-  if (existingBackup?.supportTickets && existingBackup?.supportMessages) {
-    supportService.importData({
-      tickets: existingBackup.supportTickets,
-      messages: existingBackup.supportMessages,
-    });
-  }
-
-  const persistAll = (force = false) => {
-    persistenceService.save({
-      users: usersStore,
-      products: productsStore,
-      permissions: permissionsStore,
-      requests: supportRequestsStore,
-      supportTickets: supportService.exportData().tickets,
-      supportMessages: supportService.exportData().messages,
-      deviceInventory: provisioningService.exportData().inventory,
-      deviceInstances: provisioningService.exportData().instances,
-      blackboxLogs: blackboxService.queryLogs({ limit: 1000 }),
-    }, force);
-  };
-
-  supportService.onUpdate = () => persistAll();
-
-  // Populate hot cache from real instances
-  (existingBackup?.deviceInstances || []).forEach(inst => {
-    hotCache.setDeviceState(inst.hardwareId, {
-      ...inst.currentProperties,
-      isOnline: inst.isOnline,
-      lastHeartbeat: inst.lastHeartbeat,
+  // Health & Readiness check (phản ánh đúng trạng thái DB & MQTT)
+  app.get('/api/health', (_req, res) => {
+    const dbConnected = postgresClient.getConnected();
+    const mqttStatus = mqttGateway.getStatus();
+    const healthy = process.env.STRICT_HEALTH_CHECK === 'true' ? dbConnected : true;
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
+      dbConnected,
+      mqttConnected: Boolean(mqttStatus?.isRunning),
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
     });
   });
 
   // ==========================================
-  // MOUNT FEATURE MODULE ROUTERS (DECORATOR BASED)
+  // MOUNT FEATURE MODULE ROUTERS
   // ==========================================
   app.use('/api', uploadRouter);
   app.use('/api', dashboardRouter);
-
   app.use('/api', createSettingsRouter(postgresClient));
   app.use('/api', createStoreRouter(postgresClient, productsStore, persistAll));
   app.use('/api', createUsersRouter(usersStore, permissionsStore, persistAll, postgresClient));
-  app.use('/api', createDevicesRouter({
-    postgresClient,
-    postgresService,
-    provisioningService,
-    commandService,
-    mqttGateway,
-    protocolRegistry,
-    wss,
-    persistAll,
-  }));
+  app.use(
+    '/api',
+    createDevicesRouter({
+      postgresClient,
+      postgresService,
+      provisioningService,
+      commandService,
+      mqttGateway,
+      protocolRegistry,
+      wss,
+      persistAll,
+    })
+  );
   app.use('/api', createBlackboxRouter(postgresClient));
   app.use('/api', createCskhRouter(postgresClient));
   app.use('/api', createChatRouter(postgresClient));
@@ -276,33 +358,80 @@ export function createApp() {
   app.use('/api', createProtocolsRouter(protocolRegistry));
 
   // ==========================================
-  // MEDIAMTX DIRECT HOOKS & AUTH ALIASES
+  // MEDIAMTX ROOT ALIASES (ĐỒNG BỘ LOGIC AN TOÀN VỚI DeviceOperationsController)
   // ==========================================
-  app.post('/api/media/auth', (_req, res) => {
-    res.status(200).send('OK');
+  app.post('/api/media/auth', async (req, res) => {
+    try {
+      const { action, path: rawPath, query, ip } = req.body || {};
+      const pathStr = String(rawPath || '').trim();
+      const clientIp = String(ip || '').trim();
+      const isLoopback = clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === '::ffff:127.0.0.1';
+      if (isLoopback) {
+        res.status(200).send('OK');
+        return;
+      }
+      const hwId = pathStr.replace(/^(raw|live|raw_playback|playback)\//, '').trim();
+      if (!hwId || !/^[a-zA-Z0-9_-]{3,80}$/.test(hwId)) {
+        res.status(403).send('Invalid stream path');
+        return;
+      }
+      if (process.env.MEDIAMTX_AUTH_REQUIRED === 'true') {
+        if (action === 'read') {
+          const params = new URLSearchParams(String(query || ''));
+          const token = params.get('token') || '';
+          const verified = token ? AuthService.verifyStreamToken(token, hwId) : null;
+          if (!verified) {
+            res.status(401).send('Unauthorized stream token');
+            return;
+          }
+        } else if (action === 'publish' && (pathStr.startsWith('raw/') || pathStr.startsWith('raw_playback/'))) {
+          if (postgresClient.getConnected()) {
+            const exists = await postgresClient.query(
+              'SELECT 1 FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1',
+              [hwId]
+            );
+            if (exists.rows.length === 0) {
+              res.status(403).send('Unknown camera device');
+              return;
+            }
+          }
+        }
+      }
+      res.status(200).send('OK');
+    } catch (_) {
+      res.status(500).send('Auth error');
+    }
   });
 
   app.post('/api/media/hook/publish', async (req, res) => {
     try {
-      const pathStr = req.body?.path || req.query?.path || '';
-      const hwId = String(pathStr).replace(/^live\//, '').trim();
+      const hookSecret = (process.env.MEDIAMTX_HOOK_SECRET || '').trim();
+      if (hookSecret) {
+        const provided = String(req.headers['x-mediamtx-secret'] || req.query.secret || '').trim();
+        if (provided !== hookSecret) {
+          res.status(401).json({ success: false, error: 'Unauthorized MediaMTX hook' });
+          return;
+        }
+      }
+      const pathStr = String(req.body?.path || req.query?.path || '').trim();
+      const isPlaybackPath = pathStr.startsWith('playback/');
+      const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
-        console.log(`[MediaMTX Hook Root] 🎥 Camera [${hwId}] BẮT ĐẦU phát luồng RTSP!`);
+        if (!isPlaybackPath) {
+          commandService.markCameraStreamPublished(hwId, true);
+        }
         if (postgresClient.getConnected()) {
           await postgresClient.query(
             `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
             [hwId]
           );
         }
-        wss.clients.forEach((c: any) => {
-          if (c.readyState === 1) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId: hwId,
-              state: { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() }
-            }));
-          }
-        });
+        broadcastDeviceStateScoped(
+          hwId,
+          isPlaybackPath
+            ? { isOnline: true, is_playback: true, lastHeartbeat: new Date().toISOString() }
+            : { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() }
+        );
       }
       res.status(200).json({ success: true });
     } catch (e: any) {
@@ -312,25 +441,36 @@ export function createApp() {
 
   app.post('/api/media/hook/unpublish', async (req, res) => {
     try {
-      const pathStr = req.body?.path || req.query?.path || '';
-      const hwId = String(pathStr).replace(/^live\//, '').trim();
+      const hookSecret = (process.env.MEDIAMTX_HOOK_SECRET || '').trim();
+      if (hookSecret) {
+        const provided = String(req.headers['x-mediamtx-secret'] || req.query.secret || '').trim();
+        if (provided !== hookSecret) {
+          res.status(401).json({ success: false, error: 'Unauthorized MediaMTX hook' });
+          return;
+        }
+      }
+      const pathStr = String(req.body?.path || req.query?.path || '').trim();
+      const isPlaybackPath = pathStr.startsWith('playback/');
+      const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
       if (hwId) {
-        console.log(`[MediaMTX Hook Root] ⚠️ Camera [${hwId}] ĐÃ NGẮT luồng RTSP!`);
+        if (!isPlaybackPath) {
+          commandService.markCameraStreamPublished(hwId, false);
+        }
         if (postgresClient.getConnected()) {
           await postgresClient.query(
-            `UPDATE device_instances SET is_online = false, last_heartbeat = NOW()::text WHERE LOWER(hardware_id) = LOWER($1)`,
-            [hwId]
+            `UPDATE device_instances
+             SET current_properties = COALESCE(current_properties, '{}'::jsonb) || $1::jsonb,
+                 last_heartbeat = NOW()::text
+             WHERE LOWER(hardware_id) = LOWER($2)`,
+            [JSON.stringify(isPlaybackPath ? { is_playback: false } : { is_streaming: false }), hwId]
           );
         }
-        wss.clients.forEach((c: any) => {
-          if (c.readyState === 1) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId: hwId,
-              state: { isOnline: false, isStreaming: false, lastHeartbeat: new Date().toISOString() }
-            }));
-          }
-        });
+        broadcastDeviceStateScoped(
+          hwId,
+          isPlaybackPath
+            ? { is_playback: false, lastHeartbeat: new Date().toISOString() }
+            : { isStreaming: false, lastHeartbeat: new Date().toISOString() }
+        );
       }
       res.status(200).json({ success: true });
     } catch (e: any) {
@@ -339,14 +479,12 @@ export function createApp() {
   });
 
   const chatRepository = new ChatRepository(postgresClient);
-
-  // WebSocket Chat Event Handlers
   const wsClients = new Set<ExtendedWebSocket>();
 
   function formatLiveMessage(m: any) {
     const d = new Date(m.createdAt);
     const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    const isCSKH = m.senderRole === 'CSKH';
+    const isCSKH = m.senderRole === 'CSKH' || m.senderRole === 'ADMIN';
     const attachments = m.attachmentUrls || m.images || [];
     return {
       id: m.id,
@@ -366,48 +504,38 @@ export function createApp() {
   }
 
   function enrichTicket(t: any, formattedMessages: any[]) {
-    const customer = usersStore.find(u => u.id === t.customerId);
+    const customer = usersStore.find((u) => u.id === t.customerId);
     const lastMsg = formattedMessages.length > 0 ? formattedMessages[formattedMessages.length - 1] : undefined;
-    const device = t.selectedDevice || customer?.devices?.[0];
+    const device = t.selectedDevice || null;
     return {
       id: t.id,
       customerId: t.customerId,
       customerName: customer?.fullName || t.subject?.replace('Kênh hỗ trợ 1-1 cho khách hàng ', '') || 'Khách hàng Austec',
       customerPhone: customer?.phoneNumber || '---',
       customerEmail: customer?.email || '',
-      hardwareId: t.hardwareId || device?.hardwareId || 'AT-DOOR-88239A01',
-      deviceName: device?.deviceName || device?.modelName || customer?.devices?.[0]?.modelName || 'Cửa cuốn Austec Titadoor A900 Super',
+      hardwareId: t.hardwareId || device?.hardwareId || '',
+      deviceName: device?.deviceName || device?.modelName || '',
       subject: t.subject,
       status: t.status,
       priority: t.priority,
-      selectedDevice: t.selectedDevice || device,
+      selectedDevice: device,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
       messages: formattedMessages,
-      lastMessage: lastMsg ? {
-        text: lastMsg.text,
-        sender: lastMsg.senderRole === 'CSKH' ? 'CSKH' : 'CUSTOMER',
-        time: lastMsg.time,
-      } : undefined,
-      technicalSnapshot: {
-        model: device?.modelName || customer?.devices?.[0]?.modelName || "Austec Titadoor A900 Super",
-        hardwareId: t.hardwareId || device?.hardwareId || 'AT-DOOR-88239A01',
-        firmware: "v2.4.1",
-        signal: "-65 dBm",
-        status: "ONLINE",
-        safetyBrake: "Hoạt động tốt",
-        childLock: "Bật",
-        doorCycleCount: 1420,
-        voltage: "220V / 50Hz",
-        motorTemp: "42°C",
-      },
+      lastMessage: lastMsg
+        ? {
+            text: lastMsg.text,
+            sender: lastMsg.senderRole === 'CSKH' || lastMsg.senderRole === 'ADMIN' ? 'CSKH' : 'CUSTOMER',
+            time: lastMsg.time,
+          }
+        : undefined,
     };
   }
 
   const broadcastToCustomer = (customerId: string, data: any) => {
     const jsonStr = JSON.stringify(data);
     for (const c of wsClients) {
-      if (c.readyState === WebSocket.OPEN && c.userData?.role === 'CUSTOMER' && c.userData?.customerId === customerId) {
+      if (c.readyState === WebSocket.OPEN && c.userData?.userId === customerId) {
         c.send(jsonStr);
       }
     }
@@ -416,114 +544,202 @@ export function createApp() {
   const broadcastToStaff = (data: any) => {
     const jsonStr = JSON.stringify(data);
     for (const c of wsClients) {
-      if (c.readyState === WebSocket.OPEN && (c.userData?.role === 'ADMIN' || c.userData?.role === 'CSKH' || !c.userData?.role)) {
+      if (c.readyState === WebSocket.OPEN && isVerifiedAdminStaffSocket(c)) {
         c.send(jsonStr);
       }
     }
   };
 
-  function broadcastAllTickets() {
-    const rawTickets = supportService.getAllOpenTickets();
-    const tickets = rawTickets
-      .filter(t => supportService.hasActiveMessages(t.id))
-      .map(t => {
-        const rawMsgs = supportService.getMessagesByTicket(t.id);
-        return enrichTicket(t, rawMsgs.map(m => formatLiveMessage(m)));
-      });
-    broadcastToStaff({
-      type: 'TICKETS_UPDATED',
-      tickets,
+  async function authenticateWsSocket(ws: ExtendedWebSocket, tokenStr: string): Promise<boolean> {
+    const verified = tokenStr ? AuthService.verifyToken(tokenStr) : null;
+    if (!verified) return false;
+
+    // Xác minh tài khoản còn hoạt động & đúng token_version trong DB
+    let resolvedRole = verified.role;
+    let resolvedName = verified.fullName || verified.email || 'Người dùng Austec';
+    let resolvedPhone = verified.phoneNumber || '';
+    if (postgresClient.getConnected()) {
+      try {
+        const res = await postgresClient.query(
+          `SELECT role, full_name, phone_number, is_active, approval_status, admin_portal_status, COALESCE(token_version, 0) AS token_version
+           FROM public.users WHERE id = $1 LIMIT 1`,
+          [verified.id]
+        );
+        if (res.rows.length === 0) return false;
+        const row = res.rows[0];
+        if (row.is_active === false || row.approval_status === 'PENDING' || row.approval_status === 'REJECTED') {
+          return false;
+        }
+        const tokenTv = typeof verified.tv === 'number' ? verified.tv : 0;
+        if (tokenTv !== Number(row.token_version || 0)) {
+          return false;
+        }
+        resolvedRole = row.role;
+        resolvedName = row.full_name || resolvedName;
+        resolvedPhone = row.phone_number || resolvedPhone;
+      } catch (_) {}
+    }
+
+    const aud: TokenAudience = verified.aud === 'admin' && (resolvedRole === 'ADMIN' || resolvedRole === 'CSKH')
+      ? 'admin'
+      : 'customer';
+
+    ws.userData = {
+      role: resolvedRole,
+      aud,
+      userId: verified.id,
+      customerId: verified.id,
+      customerName: resolvedName,
+      customerPhone: resolvedPhone,
+    };
+    ws.allowedHardwareIds = await loadAllowedHardwareIdsForUser({
+      ...verified,
+      role: resolvedRole,
+      phoneNumber: resolvedPhone,
     });
+    return true;
   }
 
-  wss.on('connection', (ws: ExtendedWebSocket) => {
+  // Heartbeat dọn socket chết mỗi 30 giây
+  const wsPingInterval = setInterval(() => {
+    wss.clients.forEach((raw) => {
+      const ws = raw as ExtendedWebSocket;
+      if (ws.isAlive === false) {
+        wsClients.delete(ws);
+        ws.terminate();
+        return;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    });
+  }, 30_000);
+  if (typeof wsPingInterval.unref === 'function') {
+    wsPingInterval.unref();
+  }
+
+  wss.on('connection', (ws: ExtendedWebSocket, req) => {
     ws.isAlive = true;
-    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
     wsClients.add(ws);
+
+    // Khởi chạy xác thực token ban đầu (?token=... hoặc header Authorization) dưới dạng Promise
+    // để đăng ký ws.on('message') ĐỒNG BỘ ngay lập tức (tránh bỏ sót gói JOIN gửi ngay lúc onopen!)
+    const initialAuthPromise: Promise<boolean> = (async () => {
+      try {
+        const urlObj = new URL(req.url || '/ws/chat', 'http://localhost');
+        const queryToken = (urlObj.searchParams.get('token') || '').trim();
+        const authHdr = String(req.headers.authorization || '');
+        const headerToken = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
+        const initialToken = queryToken || headerToken;
+        if (initialToken) {
+          const ok = await authenticateWsSocket(ws, initialToken);
+          if (!ok) {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'ERROR', error: 'Unauthorized: Phiên WebSocket không hợp lệ hoặc đã hết hạn.' }));
+            }
+            ws.close(4401, 'Unauthorized');
+            return false;
+          }
+        }
+      } catch (_) {}
+      return true;
+    })();
 
     ws.on('message', async (raw) => {
       try {
+        const initialOk = await initialAuthPromise;
+        if (!initialOk || ws.readyState !== WebSocket.OPEN) return;
+
         const payload = JSON.parse(raw.toString());
         const { type } = payload;
 
-        switch (type) {
-          case 'JOIN': {
-            const cid = payload.customerId || payload.userId || '00000000-0000-0000-0000-000000000001';
-            ws.userData = {
-              role: payload.role || 'CUSTOMER',
-              customerId: cid,
-              userId: cid,
-              customerName: payload.customerName || 'Khách Hàng Austec',
-              customerPhone: payload.customerPhone || '',
-            };
-            ws.send(JSON.stringify({
+        if (type === 'PING') {
+          ws.send(JSON.stringify({ type: 'PONG' }));
+          return;
+        }
+
+        if (type === 'JOIN') {
+          const joinToken = String(payload.token || '').trim();
+          if (joinToken) {
+            const ok = await authenticateWsSocket(ws, joinToken);
+            if (!ok) {
+              ws.send(JSON.stringify({ type: 'ERROR', error: 'Unauthorized: JWT không hợp lệ.' }));
+              ws.close(4401, 'Unauthorized');
+              return;
+            }
+          }
+          if (!ws.userData) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'Unauthorized: Vui lòng cung cấp JWT hợp lệ khi kết nối WebSocket.' }));
+            ws.close(4401, 'Unauthorized');
+            return;
+          }
+
+          ws.send(
+            JSON.stringify({
               type: 'JOINED',
               success: true,
               role: ws.userData.role,
               customerId: ws.userData.customerId,
-            }));
+            })
+          );
 
-            // Nếu là nhân viên CSKH/Admin vừa vào, gửi toàn bộ tickets đang có (kết hợp cả DB và SupportService)
-            if (ws.userData.role === 'ADMIN' || ws.userData.role === 'CSKH') {
-              try {
-                const cskhRepo = new CskhRepository(postgresClient);
-                const dbTickets = await cskhRepo.getTickets();
-                const rawTickets = supportService.getAllOpenTickets();
-                const memTickets = rawTickets
-                  .filter(t => supportService.hasActiveMessages(t.id))
-                  .map(t => {
-                    const rawMsgs = supportService.getMessagesByTicket(t.id);
-                    return enrichTicket(t, rawMsgs.map(m => formatLiveMessage(m)));
-                  });
+          if (isVerifiedAdminStaffSocket(ws)) {
+            try {
+              const cskhRepo = new CskhRepository(postgresClient);
+              const dbTickets = await cskhRepo.getTickets();
+              const rawTickets = supportService.getAllOpenTickets();
+              const memTickets = rawTickets
+                .filter((t) => supportService.hasActiveMessages(t.id))
+                .map((t) => {
+                  const rawMsgs = supportService.getMessagesByTicket(t.id);
+                  return enrichTicket(t, rawMsgs.map((m) => formatLiveMessage(m)));
+                });
 
-                // Merge deduplicated
-                const merged = [...dbTickets];
-                for (const mt of memTickets) {
-                  if (!merged.some(dt => dt.id === mt.id)) {
-                    merged.push(mt as any);
-                  }
+              const merged = [...dbTickets];
+              for (const mt of memTickets) {
+                if (!merged.some((dt) => dt.id === mt.id)) {
+                  merged.push(mt as any);
                 }
-                ws.send(JSON.stringify({ type: 'TICKETS_UPDATED', tickets: merged }));
-              } catch (e: any) {
-                console.warn('[WebSocket] Error loading tickets on JOIN:', e.message);
-                const rawTickets = supportService.getAllOpenTickets();
-                const tickets = rawTickets
-                  .filter(t => supportService.hasActiveMessages(t.id))
-                  .map(t => {
-                    const rawMsgs = supportService.getMessagesByTicket(t.id);
-                    return enrichTicket(t, rawMsgs.map(m => formatLiveMessage(m)));
-                  });
-                ws.send(JSON.stringify({ type: 'TICKETS_UPDATED', tickets }));
               }
-            } else if (ws.userData.customerId) {
-              // Nếu là Customer, gửi lại ticket hiện tại của họ nếu có
-              const myTicket = supportService.findActiveCustomerTicket(ws.userData.customerId);
-              if (myTicket) {
-                const rawMsgs = supportService.getMessagesByTicket(myTicket.id);
-                const enriched = enrichTicket(myTicket, rawMsgs.map(m => formatLiveMessage(m)));
-                ws.send(JSON.stringify({
+              ws.send(JSON.stringify({ type: 'TICKETS_UPDATED', tickets: merged }));
+            } catch (e: any) {
+              console.warn('[WebSocket] Error loading tickets on JOIN:', e.message);
+            }
+          } else {
+            const myTicket = supportService.findActiveCustomerTicket(ws.userData.customerId);
+            if (myTicket) {
+              const rawMsgs = supportService.getMessagesByTicket(myTicket.id);
+              const enriched = enrichTicket(myTicket, rawMsgs.map((m) => formatLiveMessage(m)));
+              ws.send(
+                JSON.stringify({
                   type: 'JOINED',
                   success: true,
                   ticket: enriched,
-                  messages: rawMsgs.map(m => formatLiveMessage(m)),
-                }));
-              }
+                  messages: rawMsgs.map((m) => formatLiveMessage(m)),
+                })
+              );
             }
-            break;
           }
+          return;
+        }
 
-          case 'PING': {
-            ws.send(JSON.stringify({ type: 'PONG' }));
-            break;
-          }
+        // Mọi sự kiện còn lại BẮT BUỘC socket đã xác thực JWT
+        if (!ws.userData) {
+          ws.send(JSON.stringify({ type: 'ERROR', error: 'Unauthorized: Socket chưa xác thực JWT.' }));
+          return;
+        }
 
+        const isStaff = isVerifiedAdminStaffSocket(ws);
+
+        switch (type) {
           case 'START_CONVERSATION': {
-            const { customerId, customerName, customerPhone, hardwareId, message, images, attachmentUrls, selectedDevice } = payload;
-            const targetCustomerId = customerId || ws.userData?.customerId || '00000000-0000-0000-0000-000000000001';
-            const targetUser = usersStore.find(u => u.id === targetCustomerId);
-            const actualName = customerName || targetUser?.fullName || ws.userData?.customerName || 'Khách Hàng Austec';
-            const actualMsg = (message || '').toString().trim() || 'Xin chào CSKH Austec! Tôi cần hỗ trợ kỹ thuật về thiết bị của mình.';
-            const actualHwId = hardwareId || selectedDevice?.hardwareId || targetUser?.devices?.[0]?.hardwareId || 'AT-DOOR-88239A01';
+            const { hardwareId, message, images, attachmentUrls, selectedDevice } = payload;
+            const targetCustomerId = ws.userData.userId;
+            const actualName = ws.userData.customerName;
+            const actualMsg = (message || '').toString().trim() || 'Xin chào CSKH Austec! Tôi cần hỗ trợ kỹ thuật.';
+            const actualHwId = hardwareId || selectedDevice?.hardwareId || '';
             const actualAttachments = images || attachmentUrls || [];
 
             const result = await supportService.startConversation({
@@ -535,15 +751,17 @@ export function createApp() {
               selectedDevice,
             });
 
-            const formattedMessages = result.messages.map(m => formatLiveMessage(m));
+            const formattedMessages = result.messages.map((m) => formatLiveMessage(m));
             const enrichedTicket = enrichTicket(result.ticket, formattedMessages);
 
-            ws.send(JSON.stringify({
-              type: 'CONVERSATION_STARTED',
-              success: true,
-              ticket: enrichedTicket,
-              messages: formattedMessages,
-            }));
+            ws.send(
+              JSON.stringify({
+                type: 'CONVERSATION_STARTED',
+                success: true,
+                ticket: enrichedTicket,
+                messages: formattedMessages,
+              })
+            );
 
             broadcastToStaff({
               type: 'NEW_TICKET',
@@ -554,19 +772,23 @@ export function createApp() {
           }
 
           case 'SEND_MESSAGE': {
-            const { ticketId, customerId, sender, senderRole, text, message, images, attachmentUrls, selectedDevice, clientTempId } = payload;
+            const { ticketId, customerId, text, message, images, attachmentUrls, selectedDevice, clientTempId } = payload;
             const actualText = (text || message || '').toString().trim();
             const actualAttachments = images || attachmentUrls || [];
             if (!actualText && actualAttachments.length === 0) return;
 
-            // Xử lý trực tiếp nếu ticketId là conversation CSKH (cskh-conv-...)
-            if (ticketId && ticketId.startsWith('cskh-')) {
-              const isCSKH = sender === 'CSKH' || senderRole === 'CSKH' || ws.userData?.role === 'CSKH' || ws.userData?.role === 'ADMIN';
-              const role = isCSKH ? 'CSKH' : 'CUSTOMER';
-              const senderId = isCSKH ? (ws.userData?.customerId || 'admin-001') : (customerId || ws.userData?.customerId || 'customer');
-              const senderName = isCSKH ? 'Kỹ thuật viên Austec' : (ws.userData?.customerName || 'Khách Hàng Austec');
+            const role: 'CSKH' | 'CUSTOMER' = isStaff ? 'CSKH' : 'CUSTOMER';
+            const senderId = ws.userData.userId;
+            const senderName = isStaff ? ws.userData.customerName || 'Kỹ thuật viên Austec' : ws.userData.customerName;
 
-              await chatRepository.ensureCskhConversation(senderId, senderName);
+            if (ticketId && String(ticketId).startsWith('cskh-')) {
+              // Customer chỉ được nhắn vào phòng cskh của chính mình
+              if (!isStaff && !String(ticketId).endsWith(`-${senderId}`)) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'Forbidden: Không có quyền nhắn vào hội thoại này.' }));
+                break;
+              }
+              const targetCustId = isStaff ? (customerId || String(ticketId).replace(/^cskh-conv-/, '')) : senderId;
+              await chatRepository.ensureCskhConversation(targetCustId, senderName);
 
               const savedMsg = await chatRepository.saveMessage({
                 conversationId: ticketId,
@@ -580,16 +802,16 @@ export function createApp() {
                 metadata: selectedDevice ? { selectedDevice } : {},
               });
 
-              // ACK về sender
-              ws.send(JSON.stringify({
-                type: 'MESSAGE_ACK',
-                ticketId,
-                clientTempId,
-                conversationId: ticketId,
-                message: savedMsg,
-              }));
+              ws.send(
+                JSON.stringify({
+                  type: 'MESSAGE_ACK',
+                  ticketId,
+                  clientTempId,
+                  conversationId: ticketId,
+                  message: savedMsg,
+                })
+              );
 
-              // Broadcast tới khách hàng tham gia cuộc hội thoại (Mobile app)
               const convBroadcast = JSON.stringify({
                 type: 'NEW_CONVERSATION_MESSAGE',
                 conversationId: ticketId,
@@ -597,19 +819,18 @@ export function createApp() {
               });
 
               for (const c of wsClients) {
-                if (c !== ws && c.readyState === WebSocket.OPEN) {
-                  const inRoom = c.userData?.currentConversationId === ticketId;
-                  const isCustomerForTicket = c.userData?.customerId && ticketId.includes(c.userData.customerId);
-                  if (inRoom || isCustomerForTicket) {
+                if (c !== ws && c.readyState === WebSocket.OPEN && c.userData) {
+                  const inRoom = c.userData.currentConversationId === ticketId;
+                  const isCustomerForTicket = c.userData.userId === targetCustId;
+                  if (inRoom || isCustomerForTicket || isVerifiedAdminStaffSocket(c)) {
                     c.send(convBroadcast);
                   }
                 }
               }
 
-              // Broadcast tới nhân viên CSKH khác
               const d = new Date(savedMsg.createdAt || Date.now());
               const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-              const attUrls = (savedMsg.attachments || []).map((a: any) => typeof a === 'string' ? a : (a.url || ''));
+              const attUrls = (savedMsg.attachments || []).map((a: any) => (typeof a === 'string' ? a : a.url || ''));
               const cskhFormatted = {
                 id: savedMsg.id,
                 ticketId,
@@ -628,34 +849,34 @@ export function createApp() {
               const cskhStaffPayload = JSON.stringify({
                 type: 'NEW_MESSAGE',
                 ticketId,
-                customerId: senderId,
+                customerId: targetCustId,
                 message: cskhFormatted,
               });
 
               for (const c of wsClients) {
-                if (c !== ws && c.readyState === WebSocket.OPEN && (c.userData?.role === 'ADMIN' || c.userData?.role === 'CSKH' || !c.userData?.role)) {
+                if (c !== ws && c.readyState === WebSocket.OPEN && isVerifiedAdminStaffSocket(c)) {
                   c.send(cskhStaffPayload);
                 }
               }
-
               break;
             }
 
             let ticket: any;
             if (ticketId) {
               ticket = supportService.getTicketById(ticketId);
+              if (ticket && !isStaff && ticket.customerId !== ws.userData.userId) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'Forbidden: Không có quyền gửi tin vào ticket này.' }));
+                break;
+              }
             }
-            const targetCustomerId = customerId || ws.userData?.customerId;
+            const targetCustomerId = isStaff ? customerId || ticket?.customerId : ws.userData.userId;
             if (!ticket && targetCustomerId) {
               ticket = supportService.findActiveCustomerTicket(targetCustomerId);
             }
-            if (!ticket) {
-              ticket = supportService.getOrCreateCustomerTicket(targetCustomerId || '00000000-0000-0000-0000-000000000001');
+            if (!ticket && targetCustomerId) {
+              ticket = supportService.getOrCreateCustomerTicket(targetCustomerId);
             }
-
-            const isCSKH = sender === 'CSKH' || senderRole === 'CSKH' || ws.userData?.role === 'CSKH' || ws.userData?.role === 'ADMIN';
-            const role = isCSKH ? 'CSKH' : 'CUSTOMER';
-            const senderId = isCSKH ? (ws.userData?.customerId || 'cskh-001') : ticket.customerId;
+            if (!ticket) break;
 
             const newMsg = await supportService.sendMessage({
               ticketId: ticket.id,
@@ -670,72 +891,73 @@ export function createApp() {
             if (clientTempId) {
               formatted.clientTempId = clientTempId;
             }
-            const enriched = enrichTicket(ticket, supportService.getMessagesByTicket(ticket.id).map(m => formatLiveMessage(m)));
+            const enriched = enrichTicket(
+              ticket,
+              supportService.getMessagesByTicket(ticket.id).map((m) => formatLiveMessage(m))
+            );
 
-            // Gửi ACK về chính sender socket kèm clientTempId để cập nhật trạng thái đã gửi thành công
-            ws.send(JSON.stringify({
-              type: 'MESSAGE_ACK',
-              ticketId: ticket.id,
-              clientTempId,
-              message: formatted,
-            }));
+            ws.send(
+              JSON.stringify({
+                type: 'MESSAGE_ACK',
+                ticketId: ticket.id,
+                clientTempId,
+                message: formatted,
+              })
+            );
 
-            // Broadcast tới Customer (nếu sender không phải là chính customer socket này)
             for (const c of wsClients) {
-              if (c !== ws && c.readyState === WebSocket.OPEN && c.userData?.role === 'CUSTOMER' && c.userData?.customerId === ticket.customerId) {
-                c.send(JSON.stringify({
-                  type: 'NEW_MESSAGE',
-                  ticketId: ticket.id,
-                  message: formatted,
-                }));
+              if (c !== ws && c.readyState === WebSocket.OPEN && c.userData?.userId === ticket.customerId) {
+                c.send(
+                  JSON.stringify({
+                    type: 'NEW_MESSAGE',
+                    ticketId: ticket.id,
+                    message: formatted,
+                  })
+                );
               }
             }
 
-            // Broadcast tới Staff (ngoại trừ socket nhân viên vừa gửi để chống duplicate)
             for (const c of wsClients) {
-              if (c !== ws && c.readyState === WebSocket.OPEN && (c.userData?.role === 'ADMIN' || c.userData?.role === 'CSKH' || !c.userData?.role)) {
-                c.send(JSON.stringify({
-                  type: 'NEW_MESSAGE',
-                  ticketId: ticket.id,
-                  customerId: ticket.customerId,
-                  message: formatted,
-                  ticket: enriched,
-                }));
+              if (c !== ws && c.readyState === WebSocket.OPEN && isVerifiedAdminStaffSocket(c)) {
+                c.send(
+                  JSON.stringify({
+                    type: 'NEW_MESSAGE',
+                    ticketId: ticket.id,
+                    customerId: ticket.customerId,
+                    message: formatted,
+                    ticket: enriched,
+                  })
+                );
               }
             }
             break;
           }
 
-          // ==========================================
-          // MULTI-USER & GROUP CHAT REALTIME HANDLERS
-          // ==========================================
           case 'JOIN_CONVERSATION': {
-            const { conversationId, userId } = payload;
-            if (!ws.userData) {
-              ws.userData = { role: 'CUSTOMER', userId, customerId: userId };
-            }
-            if (userId) {
-              ws.userData.userId = userId;
-              ws.userData.customerId = userId;
+            const conversationId = String(payload.conversationId || '').trim();
+            if (!conversationId) break;
+            const isCskhOwn = conversationId.startsWith('cskh-') && (isStaff || conversationId.endsWith(`-${ws.userData.userId}`));
+            if (!isCskhOwn) {
+              const partRole = await chatRepository.getParticipantRole(conversationId, ws.userData.userId);
+              if (!partRole) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'Forbidden: Bạn không thuộc cuộc trò chuyện này.' }));
+                break;
+              }
             }
             ws.userData.currentConversationId = conversationId;
-
-            ws.send(JSON.stringify({
-              type: 'CONVERSATION_JOINED',
-              success: true,
-              conversationId,
-            }));
+            ws.send(
+              JSON.stringify({
+                type: 'CONVERSATION_JOINED',
+                success: true,
+                conversationId,
+              })
+            );
             break;
           }
 
           case 'LEAVE_CONVERSATION': {
-            if (ws.userData) {
-              delete ws.userData.currentConversationId;
-            }
-            ws.send(JSON.stringify({
-              type: 'CONVERSATION_LEFT',
-              success: true,
-            }));
+            delete ws.userData.currentConversationId;
+            ws.send(JSON.stringify({ type: 'CONVERSATION_LEFT', success: true }));
             break;
           }
 
@@ -748,15 +970,12 @@ export function createApp() {
               attachments,
               clientTempId,
               metadata,
-              senderId,
-              senderName,
-              senderRole,
               senderAvatar,
             } = payload;
 
-            const actualSenderId = senderId || ws.userData?.userId || ws.userData?.customerId || 'unknown';
-            const actualSenderRole = senderRole || ws.userData?.role || 'CUSTOMER';
-            const actualSenderName = senderName || ws.userData?.customerName || 'Người dùng Austec';
+            const actualSenderId = ws.userData.userId;
+            const actualSenderRole = isStaff ? ws.userData.role : 'CUSTOMER';
+            const actualSenderName = ws.userData.customerName;
             const actualContent = (content || text || '').toString().trim();
             const actualAttachments = attachments || [];
 
@@ -765,62 +984,79 @@ export function createApp() {
               break;
             }
 
-            if (conversationId.startsWith('cskh-')) {
-              await chatRepository.ensureCskhConversation(actualSenderId, actualSenderName);
+            const convIdStr = String(conversationId);
+            const isCskhConv = convIdStr.startsWith('cskh-');
+            if (isCskhConv) {
+              if (!isStaff && !convIdStr.endsWith(`-${actualSenderId}`)) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'Forbidden: Không có quyền nhắn vào hội thoại CSKH này.' }));
+                break;
+              }
+              const cskhOwnerId = isStaff ? convIdStr.replace(/^cskh-conv-/, '') : actualSenderId;
+              await chatRepository.ensureCskhConversation(cskhOwnerId, actualSenderName);
+            } else {
+              const partRole = await chatRepository.getParticipantRole(convIdStr, actualSenderId);
+              if (!partRole) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'Forbidden: Bạn không phải thành viên hội thoại này.' }));
+                break;
+              }
             }
 
             const savedMsg = await chatRepository.saveMessage({
-              conversationId,
+              conversationId: convIdStr,
               senderId: actualSenderId,
               senderRole: actualSenderRole,
               senderName: actualSenderName,
               senderAvatar,
-              messageType: messageType || (actualAttachments.length > 0
-                ? (actualAttachments[0].mediaType === 'video' ? 'VIDEO' : actualAttachments[0].mediaType === 'file' ? 'FILE' : 'IMAGE')
-                : 'TEXT'),
+              messageType:
+                messageType ||
+                (actualAttachments.length > 0
+                  ? actualAttachments[0].mediaType === 'video'
+                    ? 'VIDEO'
+                    : actualAttachments[0].mediaType === 'file'
+                    ? 'FILE'
+                    : 'IMAGE'
+                  : 'TEXT'),
               content: actualContent,
               attachments: actualAttachments,
               clientTempId,
               metadata,
             });
 
-            // 1. Phản hồi ACK ngay cho chính socket người gửi kèm clientTempId (chống duplicate)
-            ws.send(JSON.stringify({
-              type: 'MESSAGE_ACK',
-              clientTempId,
-              conversationId,
-              message: savedMsg,
-            }));
+            ws.send(
+              JSON.stringify({
+                type: 'MESSAGE_ACK',
+                clientTempId,
+                conversationId: convIdStr,
+                message: savedMsg,
+              })
+            );
 
-            // 2. Broadcast tin nhắn tới tất cả người tham gia khác (không gửi lại sender socket)
-            const participantIds = await chatRepository.getParticipantUserIds(conversationId);
+            const participantIds = await chatRepository.getParticipantUserIds(convIdStr);
             const broadcastPayload = JSON.stringify({
               type: 'NEW_CONVERSATION_MESSAGE',
-              conversationId,
+              conversationId: convIdStr,
               message: savedMsg,
             });
 
             for (const client of wsClients) {
-              if (client !== ws && client.readyState === WebSocket.OPEN) {
-                const inRoom = client.userData?.currentConversationId === conversationId;
-                const isPart = client.userData?.userId && participantIds.includes(client.userData.userId);
-                const isCustomerForTicket = client.userData?.customerId && conversationId.includes(client.userData.customerId);
-                const isStaffForCskh = (client.userData?.role === 'ADMIN' || client.userData?.role === 'CSKH') && conversationId.startsWith('cskh-');
-
+              if (client !== ws && client.readyState === WebSocket.OPEN && client.userData) {
+                const inRoom = client.userData.currentConversationId === convIdStr;
+                const isPart = participantIds.includes(client.userData.userId);
+                const isCustomerForTicket = isCskhConv && convIdStr.endsWith(`-${client.userData.userId}`);
+                const isStaffForCskh = isVerifiedAdminStaffSocket(client) && isCskhConv;
                 if (inRoom || isPart || isCustomerForTicket || isStaffForCskh) {
                   client.send(broadcastPayload);
                 }
               }
             }
 
-            // Đồng bộ sang giao diện CSKH Web Admin nếu là luồng hỗ trợ CSKH
-            if (conversationId.startsWith('cskh-')) {
+            if (isCskhConv) {
               const d = new Date(savedMsg.createdAt || Date.now());
               const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-              const attUrls = (savedMsg.attachments || []).map((a: any) => typeof a === 'string' ? a : (a.url || ''));
+              const attUrls = (savedMsg.attachments || []).map((a: any) => (typeof a === 'string' ? a : a.url || ''));
               const cskhFormatted = {
                 id: savedMsg.id,
-                ticketId: conversationId,
+                ticketId: convIdStr,
                 sender: actualSenderRole === 'CSKH' || actualSenderRole === 'ADMIN' ? 'CSKH' : 'user',
                 senderRole: actualSenderRole,
                 text: savedMsg.content,
@@ -835,14 +1071,14 @@ export function createApp() {
 
               const cskhTicketPayload = JSON.stringify({
                 type: 'NEW_MESSAGE',
-                ticketId: conversationId,
+                ticketId: convIdStr,
                 customerId: actualSenderId,
                 message: cskhFormatted,
                 ticket: {
-                  id: conversationId,
+                  id: convIdStr,
                   customerId: actualSenderId,
                   customerName: actualSenderName,
-                  customerPhone: ws.userData?.customerPhone || '---',
+                  customerPhone: ws.userData.customerPhone || '---',
                   subject: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC',
                   status: 'PROCESSING',
                   priority: 'NORMAL',
@@ -850,11 +1086,11 @@ export function createApp() {
                   updatedAt: savedMsg.createdAt,
                   messages: [cskhFormatted],
                   selectedDevice: savedMsg.metadata?.selectedDevice,
-                }
+                },
               });
 
               for (const client of wsClients) {
-                if (client !== ws && client.readyState === WebSocket.OPEN && (client.userData?.role === 'ADMIN' || client.userData?.role === 'CSKH' || !client.userData?.role)) {
+                if (client !== ws && client.readyState === WebSocket.OPEN && isVerifiedAdminStaffSocket(client)) {
                   client.send(cskhTicketPayload);
                 }
               }
@@ -864,8 +1100,8 @@ export function createApp() {
 
           case 'TYPING': {
             const { ticketId, customerId, isTyping } = payload;
-            if (ws.userData?.role === 'CUSTOMER') {
-              broadcastToStaff({ type: 'TYPING', ticketId, customerId: ws.userData?.customerId, isTyping });
+            if (!isStaff) {
+              broadcastToStaff({ type: 'TYPING', ticketId, customerId: ws.userData.userId, isTyping });
             } else if (customerId) {
               broadcastToCustomer(customerId, { type: 'TYPING', ticketId, isTyping });
             }
@@ -877,8 +1113,13 @@ export function createApp() {
       }
     });
 
-    ws.on('close', () => { wsClients.delete(ws); });
+    ws.on('close', () => {
+      wsClients.delete(ws);
+    });
   });
+
+  // Global error handler cuối cùng (ẩn stack trace trong Production)
+  app.use(globalErrorHandler);
 
   return {
     app,
@@ -895,6 +1136,8 @@ export function createApp() {
       commandService,
       supportService,
       persistenceService,
+      mqttGateway,
+      postgresService,
     },
     persistAll,
   };

@@ -4,11 +4,42 @@ import { WebSocket } from 'ws';
 import { Controller, Get, Post, Put, Patch, Delete } from '../../core/decorators/index.js';
 import {
   authenticate,
+  requireRole,
   AuthenticatedRequest,
   assertStepUpFromRequest,
 } from '../../core/middlewares/auth.middleware.js';
+import { AuthService } from '../../services/auth.service.js';
 import { PostgresClient, postgresClient } from '../../core/database/postgres.client.js';
 import type { ProtocolRegistryService } from '../protocols/protocol-registry.service.js';
+
+function escapeXml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildPublicMediaUrls(cleanId: string, pathPrefix: 'live' | 'playback') {
+  const mediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
+  const rtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
+  const webrtcPort = (process.env.STREAM_SERVER_PORT_WEBRTC || '8889').trim();
+  const hlsPort = (process.env.STREAM_SERVER_PORT_HLS || '8888').trim();
+
+  const publicWebrtcBase = (process.env.MEDIAMTX_PUBLIC_WEBRTC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const publicHlsBase = (process.env.MEDIAMTX_PUBLIC_HLS_BASE_URL || '').trim().replace(/\/+$/, '');
+
+  const webrtcUrl = publicWebrtcBase
+    ? `${publicWebrtcBase}/${pathPrefix}/${cleanId}`
+    : `http://${mediaHost}:${webrtcPort}/${pathPrefix}/${cleanId}`;
+  const hlsUrl = publicHlsBase
+    ? `${publicHlsBase}/${pathPrefix}/${cleanId}/index.m3u8`
+    : `http://${mediaHost}:${hlsPort}/${pathPrefix}/${cleanId}/index.m3u8`;
+  const rtspUrl = `rtsp://${mediaHost}:${rtspPort}/${pathPrefix}/${cleanId}`;
+
+  return { mediaHost, rtspPort, webrtcUrl, hlsUrl, rtspUrl };
+}
 
 export interface DeviceOperationsDependencies {
   client?: PostgresClient;
@@ -64,6 +95,132 @@ export class DeviceOperationsController {
     this.protocolRegistry = deps.protocolRegistry;
     this.wss = deps.wss;
     this.persistAll = deps.persistAll;
+  }
+
+  /**
+   * Phát sự kiện WebSocket theo đúng phạm vi quyền sở hữu thiết bị (không rò rỉ sang client chưa đăng nhập hoặc khác chủ)
+   * và đồng bộ nóng tập `allowedHardwareIds` trên các socket đang mở.
+   */
+  private broadcastDeviceEvent(
+    hardwareId: string | string[],
+    payload: Record<string, any>,
+    opts?: {
+      addUserIds?: string[];
+      removeUserIds?: string[];
+      revokeAllExceptUserId?: string;
+    }
+  ): void {
+    const hwIdStr = Array.isArray(hardwareId) ? hardwareId[0] : hardwareId;
+    const hwLower = String(hwIdStr || '').trim().toLowerCase();
+    if (!hwLower || !this.wss?.clients) return;
+
+    const addSet = new Set((opts?.addUserIds || []).filter(Boolean));
+    const removeSet = new Set((opts?.removeUserIds || []).filter(Boolean));
+    const msgStr = JSON.stringify(payload);
+
+    this.wss.clients.forEach((c: any) => {
+      if (c.readyState !== WebSocket.OPEN || !c.userData) return;
+      const uid = String(c.userData.id || '');
+      const isAdminStaff =
+        (c.userData.role === 'ADMIN' || c.userData.role === 'CSKH') &&
+        c.userData.aud === 'admin';
+      const hadAccess = Boolean(c.allowedHardwareIds?.has(hwLower));
+
+      if (addSet.has(uid)) {
+        if (!c.allowedHardwareIds) c.allowedHardwareIds = new Set<string>();
+        c.allowedHardwareIds.add(hwLower);
+      }
+
+      const shouldNotify =
+        isAdminStaff || hadAccess || addSet.has(uid) || removeSet.has(uid);
+      if (shouldNotify) {
+        try {
+          c.send(msgStr);
+        } catch (_) {}
+      }
+
+      if (removeSet.has(uid)) {
+        c.allowedHardwareIds?.delete(hwLower);
+      } else if (opts?.revokeAllExceptUserId && uid !== opts.revokeAllExceptUserId && !isAdminStaff) {
+        c.allowedHardwareIds?.delete(hwLower);
+      }
+    });
+  }
+
+  /**
+   * Kiểm tra quyền sở hữu / truy cập thiết bị dùng chung (chống IDOR trên toàn bộ endpoint thiết bị)
+   */
+  private async assertDeviceAccess(
+    req: AuthenticatedRequest,
+    res: Response,
+    hardwareId: string | string[],
+    opts?: { requireOwner?: boolean; requireHistory?: boolean }
+  ): Promise<{ allowed: boolean; isOwner: boolean }> {
+    const hwIdStr = Array.isArray(hardwareId) ? hardwareId[0] : hardwareId;
+    const user = req.user;
+    if (!user) {
+      res.status(401).json({ success: false, error: 'Unauthorized: Vui lòng đăng nhập.' });
+      return { allowed: false, isOwner: false };
+    }
+    if (user.role === 'ADMIN' && (!user.aud || user.aud === 'admin')) {
+      return { allowed: true, isOwner: true };
+    }
+    if (!this.client.getConnected()) {
+      res.status(503).json({ success: false, error: 'Cơ sở dữ liệu chưa sẵn sàng để kiểm tra quyền thiết bị.' });
+      return { allowed: false, isOwner: false };
+    }
+
+    let rawPhone = (user.phoneNumber || '').trim();
+    if (!rawPhone && user.id) {
+      try {
+        const uRow = await this.client.query('SELECT phone_number FROM users WHERE id = $1 LIMIT 1', [user.id]);
+        if (uRow.rows[0]?.phone_number) rawPhone = String(uRow.rows[0].phone_number).trim();
+      } catch (_) {}
+    }
+    const cleanPhone = rawPhone.replace(/[\s.-]/g, '');
+
+    const permRes = await this.client.query(
+      `SELECT role, can_control, can_view_history, can_config
+       FROM device_permissions
+       WHERE LOWER(hardware_id) = LOWER($1) AND (
+         user_id = $2 OR
+         (phone_number = $3 AND $3 != '') OR
+         (REPLACE(REPLACE(phone_number, ' ', ''), '.', '') = $4 AND $4 != '')
+       )
+       LIMIT 1`,
+      [hwIdStr, user.id, rawPhone, cleanPhone]
+    );
+
+    if (permRes.rows.length > 0) {
+      const perm = permRes.rows[0];
+      const isOwner = perm.role === 'OWNER';
+      if (opts?.requireOwner && !isOwner) {
+        res.status(403).json({ success: false, error: 'Chỉ chủ sở hữu thiết bị mới được thực hiện thao tác này.' });
+        return { allowed: false, isOwner: false };
+      }
+      if (opts?.requireHistory && !isOwner && perm.can_view_history === false) {
+        res.status(403).json({ success: false, error: 'Bạn không có quyền xem lịch sử thiết bị này.' });
+        return { allowed: false, isOwner: false };
+      }
+      return { allowed: true, isOwner };
+    }
+
+    const instRes = await this.client.query(
+      `SELECT owner_id FROM device_instances
+       WHERE LOWER(hardware_id) = LOWER($1) AND (
+         owner_id = $2 OR
+         (owner_phone = $3 AND $3 != '') OR
+         (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $4 AND $4 != '')
+       )
+       LIMIT 1`,
+      [hwIdStr, user.id, rawPhone, cleanPhone]
+    );
+    if (instRes.rows.length > 0) {
+      return { allowed: true, isOwner: true };
+    }
+
+    res.status(403).json({ success: false, error: 'Bạn không có quyền truy cập thiết bị này.' });
+    return { allowed: false, isOwner: false };
   }
 
   /**
@@ -428,13 +585,52 @@ export class DeviceOperationsController {
 
       if (this.client.getConnected()) {
         const invRes = await this.client.query(
-          `SELECT hardware_id, model_name, device_type FROM device_inventory WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
+          `SELECT hardware_id, model_name, device_type, qr_code_hash FROM device_inventory WHERE LOWER(hardware_id) = LOWER($1) OR hardware_id = $1 LIMIT 1`,
           [hardwareId]
         );
         const resolvedHwId = invRes.rows.length > 0 ? invRes.rows[0].hardware_id : hardwareId;
         const resolvedDeviceType = isKnownHardwareType
           ? defaultDeviceType
           : (invRes.rows.length > 0 && invRes.rows[0].device_type ? invRes.rows[0].device_type : defaultDeviceType);
+
+        // Nếu có qrHash được gửi lên và trong kho có lưu qr_code_hash -> xác minh khớp
+        const invQrHash = invRes.rows[0]?.qr_code_hash ? String(invRes.rows[0].qr_code_hash).trim() : '';
+        const qrMatched = Boolean(qrHash && invQrHash && String(qrHash).trim() === invQrHash);
+        if (qrHash && invQrHash && !qrMatched) {
+          res.status(403).json({ success: false, error: 'Mã QR xác thực thiết bị không khớp với hồ sơ kho.' });
+          return;
+        }
+
+        // Chống chiếm quyền thiết bị từ xa (không phá luồng reset cứng BLE thật):
+        // Nếu thiết bị ĐANG thuộc chủ khác VÀ đang Online dưới quyền chủ cũ (chưa gửi /onboard dưới tài khoản mới, không phải BLE_ONLY_BYPASS) -> chặn
+        const existingInst = await this.client.query(
+          `SELECT owner_id, is_online, current_properties FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
+          [resolvedHwId]
+        );
+        if (existingInst.rows.length > 0) {
+          const curOwnerId = existingInst.rows[0].owner_id ? String(existingInst.rows[0].owner_id).trim() : '';
+          const isOwnedByOther = Boolean(curOwnerId && curOwnerId !== targetUser.id);
+          if (isOwnedByOther && targetUser.role !== 'ADMIN' && !qrMatched) {
+            const matchedProto = this.protocolRegistry?.matchDevice(resolvedHwId);
+            const isBleBypass = matchedProto?.device?.pairing?.onlineVerifyMode === 'BLE_ONLY_BYPASS';
+            const hotState = this.mqttGateway?.getDeviceState?.(resolvedHwId);
+            const onboardedForCaller =
+              hotState &&
+              (String(hotState.ownerId || '') === targetUser.id ||
+                (targetUser.id.length > 32 && String(hotState.ownerId || '') === targetUser.id.slice(0, 32)));
+            const isActivelyOnlineForOldOwner =
+              Boolean(existingInst.rows[0].is_online) && (!hotState || hotState.isOnline !== false);
+
+            if (!isBleBypass && !onboardedForCaller && isActivelyOnlineForOldOwner) {
+              res.status(403).json({
+                success: false,
+                error:
+                  'Thiết bị này đang thuộc quyền quản lý của một tài khoản khác và đang trực tuyến. Vui lòng yêu cầu chủ cũ chuyển quyền (OTP) hoặc reset cứng thiết bị tại chỗ rồi ghép nối lại qua Bluetooth.',
+              });
+              return;
+            }
+          }
+        }
 
         await this.client.query(
           `UPDATE device_inventory SET status = 'ACTIVE', device_type = $2, model_name = $3 WHERE hardware_id = $1`,
@@ -477,17 +673,20 @@ export class DeviceOperationsController {
            ON CONFLICT (id) DO UPDATE SET can_control = true, can_child_lock = true, can_config = true, role = 'OWNER', member_name = EXCLUDED.member_name, phone_number = EXCLUDED.phone_number`,
           [permId, resolvedHwId, targetUser.id, ownerFullName, ownerPhone]
         );
-        // Thông báo realtime để App của chủ cũ (nếu đang mở) tự gỡ thiết bị khỏi danh sách ngay lập tức
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'MEMBER_REVOKED',
-              hardwareId: resolvedHwId,
-              newOwnerId: targetUser.id,
-              timestamp: new Date().toISOString(),
-            }));
+        // Thông báo realtime để App của chủ cũ (nếu đang mở) tự gỡ thiết bị & cấp nóng quyền WS cho chủ mới
+        this.broadcastDeviceEvent(
+          resolvedHwId,
+          {
+            type: 'MEMBER_REVOKED',
+            hardwareId: resolvedHwId,
+            newOwnerId: targetUser.id,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            addUserIds: [targetUser.id],
+            revokeAllExceptUserId: targetUser.id,
           }
-        });
+        );
         const inst = instRes.rows[0];
         const warrantyUntil = formatSafeDate(inst?.warranty_end_at, '2028-10-23');
         const warrantyCode = `EW-${resolvedHwId.replace(/-/g, '').toUpperCase()}-24M`;
@@ -632,15 +831,11 @@ export class DeviceOperationsController {
 
         if (updateRes.rows.length > 0) {
           const row = updateRes.rows[0];
-          this.wss?.clients?.forEach((c: any) => {
-            if (c.readyState === WebSocket.OPEN) {
-              c.send(JSON.stringify({
-                type: 'DEVICE_UPDATED',
-                hardwareId,
-                name: row.custom_name,
-                customName: row.custom_name,
-              }));
-            }
+          this.broadcastDeviceEvent(hardwareId, {
+            type: 'DEVICE_UPDATED',
+            hardwareId,
+            name: row.custom_name,
+            customName: row.custom_name,
           });
 
           res.json({
@@ -758,15 +953,17 @@ export class DeviceOperationsController {
           }
         }
 
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_DELETED',
-              hardwareId,
-              userId: targetUser.id,
-            }));
-          }
-        });
+        this.broadcastDeviceEvent(
+          hardwareId,
+          {
+            type: 'DEVICE_DELETED',
+            hardwareId,
+            userId: targetUser.id,
+          },
+          isOwner
+            ? { revokeAllExceptUserId: '__NONE__' }
+            : { removeUserIds: [targetUser.id] }
+        );
 
         res.json({
           success: true,
@@ -820,15 +1017,11 @@ export class DeviceOperationsController {
         if (updateRes.rows.length > 0) {
           const row = updateRes.rows[0];
 
-          this.wss?.clients?.forEach((c: any) => {
-            if (c.readyState === WebSocket.OPEN) {
-              c.send(JSON.stringify({
-                type: 'DEVICE_PROPERTIES_UPDATE',
-                hardwareId,
-                properties: row.current_properties,
-                timestamp: new Date().toISOString(),
-              }));
-            }
+          this.broadcastDeviceEvent(hardwareId, {
+            type: 'DEVICE_PROPERTIES_UPDATE',
+            hardwareId,
+            properties: row.current_properties,
+            timestamp: new Date().toISOString(),
           });
 
           try {
@@ -878,57 +1071,59 @@ export class DeviceOperationsController {
         return;
       }
 
-      // 1. Kiểm tra quyền hạn của người dùng (RBAC & Permissions Enforcement)
-      let isCallerOwner = targetUser.role === 'ADMIN';
-      if (targetUser.role !== 'ADMIN') {
-        if (this.client.getConnected()) {
-          // Bổ sung số điện thoại của tài khoản người dùng nếu chưa có trong token
-          if (!targetUser.phoneNumber && targetUser.id) {
-            try {
-              const uRow = await this.client.query('SELECT phone_number FROM users WHERE id = $1', [targetUser.id]);
-              if (uRow.rows.length > 0 && uRow.rows[0].phone_number) {
-                targetUser.phoneNumber = uRow.rows[0].phone_number;
-              }
-            } catch (_) {}
-          }
+      // 1. Kiểm tra quyền hạn của người dùng (RBAC & Permissions Enforcement — Fail-Closed, không còn cửa hậu demo)
+      const isGlobalAdmin = targetUser.role === 'ADMIN' && (!targetUser.aud || targetUser.aud === 'admin');
+      let isCallerOwner = isGlobalAdmin;
+      if (!isGlobalAdmin) {
+        if (!this.client.getConnected()) {
+          res.status(503).json({
+            success: false,
+            error: 'Hệ thống cơ sở dữ liệu tạm gián đoạn, không thể xác minh quyền điều khiển thiết bị.',
+          });
+          return;
+        }
+        // Bổ sung số điện thoại của tài khoản người dùng nếu chưa có trong token
+        if (!targetUser.phoneNumber && targetUser.id) {
+          try {
+            const uRow = await this.client.query('SELECT phone_number FROM users WHERE id = $1', [targetUser.id]);
+            if (uRow.rows.length > 0 && uRow.rows[0].phone_number) {
+              targetUser.phoneNumber = uRow.rows[0].phone_number;
+            }
+          } catch (_) {}
+        }
 
-          const rawPhone = (targetUser.phoneNumber || '').trim();
-          const cleanPhone = rawPhone.replace(/[\s.-]/g, '');
+        const rawPhone = (targetUser.phoneNumber || '').trim();
+        const cleanPhone = rawPhone.replace(/[\s.-]/g, '');
 
-          const permRes = await this.client.query(
-            `SELECT * FROM device_permissions 
-             WHERE LOWER(hardware_id) = LOWER($1) AND (
-               user_id = $2 OR 
-               (phone_number = $3 AND $3 != '') OR 
-               (REPLACE(REPLACE(phone_number, ' ', ''), '.', '') = $4 AND $4 != '')
-             )`,
+        const permRes = await this.client.query(
+          `SELECT * FROM device_permissions 
+           WHERE LOWER(hardware_id) = LOWER($1) AND (
+             user_id = $2 OR 
+             (phone_number = $3 AND $3 != '') OR 
+             (REPLACE(REPLACE(phone_number, ' ', ''), '.', '') = $4 AND $4 != '')
+           )`,
+          [hardwareId, targetUser.id, rawPhone, cleanPhone]
+        );
+
+        if (permRes.rows.length === 0) {
+          // Chỉ cho phép nếu là chủ sở hữu trực tiếp của thiết bị trong device_instances
+          const instRes = await this.client.query(
+            `SELECT * FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) AND (
+              owner_id = $2 OR 
+              (owner_phone = $3 AND $3 != '') OR 
+              (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $4 AND $4 != '')
+            )`,
             [hardwareId, targetUser.id, rawPhone, cleanPhone]
           );
-
-          if (permRes.rows.length === 0) {
-            // Kiểm tra xem có phải là chủ sở hữu trực tiếp của thiết bị hoặc tài khoản demo/dev hợp lệ
-            const instRes = await this.client.query(
-              `SELECT * FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) AND (
-                owner_id = $2 OR 
-                (owner_phone = $3 AND $3 != '') OR 
-                (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $4 AND $4 != '') OR 
-                owner_id = 'USR-330967' OR 
-                owner_id = '00000000-0000-0000-0000-000000000001' OR 
-                $2 = 'USR-330967' OR 
-                $2 = '00000000-0000-0000-0000-000000000001' OR
-                owner_id IS NULL
-              )`,
-              [hardwareId, targetUser.id, rawPhone, cleanPhone]
-            );
-            if (instRes.rows.length === 0) {
-              res.status(403).json({
-                success: false,
-                error: 'Bạn không có quyền truy cập hoặc điều khiển thiết bị này',
-              });
-              return;
-            }
-            isCallerOwner = true;
-          } else {
+          if (instRes.rows.length === 0) {
+            res.status(403).json({
+              success: false,
+              error: 'Bạn không có quyền truy cập hoặc điều khiển thiết bị này',
+            });
+            return;
+          }
+          isCallerOwner = true;
+        } else {
             const perm = permRes.rows[0];
             isCallerOwner = perm.role === 'OWNER';
             const isStreamAction = command === 'STREAM_START' || command === 'STREAM_STOP' || command === '13' || command === '14' || command === 'TAKE_SNAPSHOT';
@@ -990,7 +1185,6 @@ export class DeviceOperationsController {
               }
             }
           }
-        }
       }
 
       // 1.5. KHÓA THIẾT BỊ REALTIME (CHỈ LƯU & XỬ LÝ TẠI SERVER/APP — KHÔNG GỬI XUỐNG MẠCH ESP32)
@@ -1043,18 +1237,14 @@ export class DeviceOperationsController {
           }
         }
 
-        // Bắn Realtime WebSocket tức thì cho TẤT CẢ các App (Chủ sở hữu & toàn bộ người dùng phụ)
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId,
-              state: {
-                is_child_lock: nextLocked,
-                timestamp: new Date().toISOString(),
-              },
-            }));
-          }
+        // Bắn Realtime WebSocket theo đúng phạm vi chủ sở hữu & thành viên được cấp quyền của thiết bị
+        this.broadcastDeviceEvent(hardwareId, {
+          type: 'DEVICE_STATE_CHANGE',
+          hardwareId,
+          state: {
+            is_child_lock: nextLocked,
+            timestamp: new Date().toISOString(),
+          },
         });
 
         res.json({
@@ -1410,7 +1600,7 @@ export class DeviceOperationsController {
             );
           }
           result.rfRemotes = remotes;
-        } else {
+        } else if (resolvedCategory === 'rollerDoor') {
           const rawCmdUpper = (canonicalCmd || command || '').toUpperCase();
           const normalizedDoorState =
             rawCmdUpper === 'CLOSE' || rawCmdUpper === 'CLOSE_DOOR' || rawCmdUpper === '2'
@@ -1431,7 +1621,7 @@ export class DeviceOperationsController {
             await this.client.query(
               `UPDATE device_instances 
                SET current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('door_state', $1::text, 'position_percent', $2::int),
-                   last_heartbeat = NOW()
+                   last_heartbeat = NOW()::text
                WHERE LOWER(hardware_id) = LOWER($3) OR hardware_id = $3`,
               [normalizedDoorState, explicitPos, hardwareId]
             );
@@ -1439,11 +1629,19 @@ export class DeviceOperationsController {
             await this.client.query(
               `UPDATE device_instances 
                SET current_properties = jsonb_set(COALESCE(current_properties, '{}'::jsonb), '{door_state}', to_jsonb($1::text)),
-                   last_heartbeat = NOW()
+                   last_heartbeat = NOW()::text
                WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
               [normalizedDoorState, hardwareId]
             );
           }
+        } else {
+          await this.client.query(
+            `UPDATE device_instances
+             SET current_properties = COALESCE(current_properties, '{}'::jsonb) || jsonb_build_object('last_command', $1::text),
+                 last_heartbeat = NOW()::text
+             WHERE LOWER(hardware_id) = LOWER($2) OR hardware_id = $2`,
+            [String(canonicalCmd || command), hardwareId]
+          );
         }
 
         // Ghi nhật ký vận hành thực tế đầy đủ gói tin động vào blackbox_logs
@@ -1496,25 +1694,26 @@ export class DeviceOperationsController {
 
       // Nếu lệnh STOP_TELEMETRY / STREAM_STOP bị bỏ qua do vẫn còn người khác đang xem -> không broadcast ngắt trạng thái xuống các App khác
       if (!result.skippedHardwareDispatch) {
-        const wsCmdUpper = (command || '').toUpperCase();
-        const wsDoorState =
-          wsCmdUpper === 'OPEN' || wsCmdUpper === 'OPEN_DOOR' || wsCmdUpper === '1'
-            ? 'OPENING'
-            : wsCmdUpper === 'CLOSE' || wsCmdUpper === 'CLOSE_DOOR' || wsCmdUpper === '2'
-            ? 'CLOSING'
-            : wsCmdUpper === 'STOP' || wsCmdUpper === 'STOP_DOOR' || wsCmdUpper === '3'
-            ? 'STOPPED'
-            : command;
-
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId,
-              state: { door_state: wsDoorState, open_state: wsDoorState, timestamp: new Date().toISOString() },
-            }));
-          }
-        });
+        const wsClass = this.protocolRegistry?.getDeviceClassification(hardwareId);
+        const wsCategory = wsClass?.category || 'othersControl';
+        const wsStatePayload: Record<string, any> = {
+          lastCommand: command,
+          timestamp: new Date().toISOString(),
+        };
+        if (wsCategory === 'rollerDoor') {
+          const wsCmdUpper = (command || '').toUpperCase();
+          const wsDoorState =
+            wsCmdUpper === 'OPEN' || wsCmdUpper === 'OPEN_DOOR' || wsCmdUpper === '1'
+              ? 'OPENING'
+              : wsCmdUpper === 'CLOSE' || wsCmdUpper === 'CLOSE_DOOR' || wsCmdUpper === '2'
+              ? 'CLOSING'
+              : wsCmdUpper === 'STOP' || wsCmdUpper === 'STOP_DOOR' || wsCmdUpper === '3'
+              ? 'STOPPED'
+              : command;
+          wsStatePayload.door_state = wsDoorState;
+          wsStatePayload.open_state = wsDoorState;
+        }
+        this.broadcastDeviceState(hardwareId, wsStatePayload);
       }
 
       res.json({
@@ -1527,13 +1726,58 @@ export class DeviceOperationsController {
     }
   }
 
+  private broadcastDeviceState(hardwareId: string, state: Record<string, any>): void {
+    const hwLower = String(hardwareId || '').trim().toLowerCase();
+    const msg = JSON.stringify({ type: 'DEVICE_STATE_CHANGE', hardwareId, state });
+    this.wss?.clients?.forEach((c: any) => {
+      if (c.readyState !== WebSocket.OPEN || !c.userData) return;
+      const isStaff = (c.userData.role === 'ADMIN' || c.userData.role === 'CSKH') && c.userData.aud === 'admin';
+      const allowedSet: Set<string> | undefined = c.allowedHardwareIds;
+      if (isStaff || (allowedSet && allowedSet.has(hwLower))) {
+        c.send(msg);
+      }
+    });
+  }
+
   /**
    * GET /api/devices/:hardwareId/camera/snapshot
-   * Lấy khung hình JPEG mới nhất từ Camera AI qua MQTT
+   * Lấy khung hình JPEG mới nhất từ Camera AI (yêu cầu Bearer token hoặc stream ?token=)
    */
   @Get('/:hardwareId/camera/snapshot')
-  public async getCameraSnapshot(req: Request, res: Response): Promise<void> {
-    const hwId = req.params.hardwareId;
+  public async getCameraSnapshot(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const hwId = String(req.params.hardwareId || '').trim();
+    const authHeader = req.headers.authorization;
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+
+    let authorized = false;
+    if (queryToken) {
+      const streamPayload = AuthService.verifyStreamToken(queryToken, hwId);
+      if (streamPayload) {
+        authorized = true;
+      } else {
+        const jwtUser = AuthService.verifyToken(queryToken);
+        if (jwtUser) {
+          req.user = jwtUser;
+          const access = await this.assertDeviceAccess(req, res, hwId);
+          if (!access.allowed) return;
+          authorized = true;
+        }
+      }
+    } else if (authHeader && authHeader.startsWith('Bearer ')) {
+      const jwtUser = AuthService.verifyToken(authHeader.slice(7).trim());
+      if (jwtUser) {
+        req.user = jwtUser;
+        const access = await this.assertDeviceAccess(req, res, hwId);
+        if (!access.allowed) return;
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      res.status(401).json({ success: false, error: 'Unauthorized: Cần xác thực để xem ảnh camera.' });
+      return;
+    }
+
     const snapshot = this.mqttGateway?.getCameraSnapshot(hwId);
     if (snapshot && snapshot.buffer) {
       res.setHeader('Content-Type', 'image/jpeg');
@@ -1541,43 +1785,46 @@ export class DeviceOperationsController {
       res.send(snapshot.buffer);
       return;
     }
-    // Placeholder SVG khi chưa có frame ảnh
+    // Placeholder SVG đã escape chống XSS
+    const safeHwId = escapeXml(hwId);
     res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.send(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
       <rect width="640" height="480" fill="#0b0f19"/>
       <circle cx="320" cy="210" r="45" fill="none" stroke="#00f2fe" stroke-width="3"/>
       <circle cx="320" cy="210" r="16" fill="#00f2fe"/>
       <text x="320" y="300" text-anchor="middle" fill="#00f2fe" font-family="sans-serif" font-size="16" font-weight="bold">CAMERA AI STANDBY</text>
-      <text x="320" y="330" text-anchor="middle" fill="#8892b0" font-family="sans-serif" font-size="13">Đang chờ khung hình từ thiết bị [${hwId}]...</text>
+      <text x="320" y="330" text-anchor="middle" fill="#8892b0" font-family="sans-serif" font-size="13">Đang chờ khung hình từ thiết bị [${safeHwId}]...</text>
     </svg>`);
   }
 
   /**
    * GET /api/devices/:hardwareId/camera/stream
-   * Lấy thông tin URL phát luồng Video thời gian thực (WebRTC / RTSP / HLS)
+   * Lấy thông tin URL phát luồng Video thời gian thực (WebRTC / RTSP / HLS) — yêu cầu xác thực quyền sở hữu
    */
-  @Get('/:hardwareId/camera/stream')
-  public async getCameraStream(req: Request, res: Response): Promise<void> {
+  @Get('/:hardwareId/camera/stream', authenticate)
+  public async getCameraStream(req: AuthenticatedRequest, res: Response): Promise<void> {
     const rawHwId = req.params.hardwareId;
     const cleanId = (Array.isArray(rawHwId) ? rawHwId[0] : rawHwId || '').trim();
-    const mediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
-    if (!mediaHost) {
+    const access = await this.assertDeviceAccess(req, res, cleanId);
+    if (!access.allowed) return;
+
+    const { mediaHost, webrtcUrl, hlsUrl, rtspUrl } = buildPublicMediaUrls(cleanId, 'live');
+    if (!mediaHost && !process.env.MEDIAMTX_PUBLIC_WEBRTC_BASE_URL) {
       res.status(500).json({
         success: false,
-        message: 'Chưa cấu hình MEDIAMTX_HOST trong file .env (không dùng host mặc định giả).',
+        message: 'Chưa cấu hình MEDIAMTX_HOST hoặc MEDIAMTX_PUBLIC_WEBRTC_BASE_URL trong file .env.',
       });
       return;
     }
-    const rtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
-    const webrtcPort = (process.env.STREAM_SERVER_PORT_WEBRTC || '8889').trim();
-    const hlsPort = (process.env.STREAM_SERVER_PORT_HLS || '8888').trim();
     const isOnline = (await this.mqttGateway?.isHardwareOnline(cleanId)) ?? true;
+    const streamToken = AuthService.signStreamToken(req.user!, cleanId, 900);
+    const appendToken = (url: string) =>
+      process.env.MEDIAMTX_AUTH_REQUIRED === 'true' ? `${url}?token=${encodeURIComponent(streamToken)}` : url;
 
-    // Stream URLs theo chuẩn MediaMTX
-    const webrtcUrl = `http://${mediaHost}:${webrtcPort}/live/${cleanId}`;
-    const rtspUrl = `rtsp://${mediaHost}:${rtspPort}/live/${cleanId}`;
-    const hlsUrl = `http://${mediaHost}:${hlsPort}/live/${cleanId}/index.m3u8`;
+    const finalWebrtc = appendToken(webrtcUrl);
+    const finalHls = appendToken(hlsUrl);
 
     res.json({
       success: true,
@@ -1585,15 +1832,16 @@ export class DeviceOperationsController {
       streamType: 'webrtc',
       mediaHost,
       isOnline,
+      streamToken,
       endpoints: {
-        webrtc: webrtcUrl,
+        webrtc: finalWebrtc,
         rtsp: rtspUrl,
-        hls: hlsUrl,
-        snapshot: `/api/devices/${cleanId}/camera/snapshot`
+        hls: finalHls,
+        snapshot: `/api/devices/${encodeURIComponent(cleanId)}/camera/snapshot?token=${encodeURIComponent(streamToken)}`
       },
       playback: {
         preferred: 'webrtc',
-        url: webrtcUrl,
+        url: finalWebrtc,
         fpsTarget: 20,
         latencyMs: 250
       }
@@ -1602,29 +1850,30 @@ export class DeviceOperationsController {
 
   /**
    * GET /api/devices/:hardwareId/camera/playback-stream
-   * Lấy thông tin URL phát luồng Xem lại lịch sử từ thẻ SD (MediaMTX raw_playback/<hwId> -> playback/<hwId>)
+   * Lấy thông tin URL phát luồng Xem lại lịch sử từ thẻ SD
    */
-  @Get('/:hardwareId/camera/playback-stream')
-  public async getCameraPlaybackStream(req: Request, res: Response): Promise<void> {
+  @Get('/:hardwareId/camera/playback-stream', authenticate)
+  public async getCameraPlaybackStream(req: AuthenticatedRequest, res: Response): Promise<void> {
     const rawHwId = req.params.hardwareId;
     const cleanId = (Array.isArray(rawHwId) ? rawHwId[0] : rawHwId || '').trim();
-    const mediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
-    if (!mediaHost) {
+    const access = await this.assertDeviceAccess(req, res, cleanId, { requireHistory: true });
+    if (!access.allowed) return;
+
+    const { mediaHost, rtspPort, webrtcUrl, hlsUrl, rtspUrl } = buildPublicMediaUrls(cleanId, 'playback');
+    if (!mediaHost && !process.env.MEDIAMTX_PUBLIC_WEBRTC_BASE_URL) {
       res.status(500).json({
         success: false,
         message: 'Chưa cấu hình MEDIAMTX_HOST trong file .env.',
       });
       return;
     }
-    const rtspPort = (process.env.STREAM_SERVER_PORT_RTSP || '8554').trim();
-    const webrtcPort = (process.env.STREAM_SERVER_PORT_WEBRTC || '8889').trim();
-    const hlsPort = (process.env.STREAM_SERVER_PORT_HLS || '8888').trim();
     const isOnline = (await this.mqttGateway?.isHardwareOnline(cleanId)) ?? true;
-
-    const webrtcUrl = `http://${mediaHost}:${webrtcPort}/playback/${cleanId}`;
-    const rtspUrl = `rtsp://${mediaHost}:${rtspPort}/playback/${cleanId}`;
+    const streamToken = AuthService.signStreamToken(req.user!, cleanId, 900);
+    const appendToken = (url: string) =>
+      process.env.MEDIAMTX_AUTH_REQUIRED === 'true' ? `${url}?token=${encodeURIComponent(streamToken)}` : url;
     const rawRtspPushUrl = `rtsp://${mediaHost}:${rtspPort}/raw_playback/${cleanId}`;
-    const hlsUrl = `http://${mediaHost}:${hlsPort}/playback/${cleanId}/index.m3u8`;
+    const finalWebrtc = appendToken(webrtcUrl);
+    const finalHls = appendToken(hlsUrl);
 
     res.json({
       success: true,
@@ -1632,19 +1881,48 @@ export class DeviceOperationsController {
       streamType: 'webrtc',
       mediaHost,
       isOnline,
+      streamToken,
       endpoints: {
-        webrtc: webrtcUrl,
+        webrtc: finalWebrtc,
         rtsp: rtspUrl,
         rawRtspPush: rawRtspPushUrl,
-        hls: hlsUrl,
+        hls: finalHls,
       },
       playback: {
         preferred: 'webrtc',
-        url: webrtcUrl,
+        url: finalWebrtc,
         fpsTarget: 15,
         latencyMs: 350,
       },
     });
+  }
+
+  /**
+   * POST /api/devices/:hardwareId/camera/sync-rtsp
+   * Gửi lệnh MQTT `rtsp:<host>:<port>` từ xa xuống ESP32-CAM để đổi VPS/Domain MediaMTX không cần nạp lại firmware
+   */
+  @Post('/:hardwareId/camera/sync-rtsp', authenticate, requireRole(['ADMIN']))
+  public async syncCameraRtspHost(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const hwId = String(req.params.hardwareId || '').trim();
+      const targetHost = String(req.body?.host || process.env.MEDIAMTX_HOST || '').trim();
+      const targetPort = Number(req.body?.port || process.env.STREAM_SERVER_PORT_RTSP || 8554);
+      if (!hwId || !targetHost) {
+        res.status(400).json({ success: false, error: 'Thiếu hardwareId hoặc host MediaMTX mới.' });
+        return;
+      }
+      const payload = `rtsp:${targetHost}:${targetPort}`;
+      const ok = await this.mqttGateway?.publishMessage(`devices/${hwId}/camera/cmd`, payload);
+      res.json({
+        success: Boolean(ok),
+        hardwareId: hwId,
+        topic: `devices/${hwId}/camera/cmd`,
+        payload,
+        message: `Đã gửi lệnh cập nhật máy chủ MediaMTX (${payload}) tới Camera ${hwId}.`,
+      });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message });
+    }
   }
 
   /**
@@ -1654,11 +1932,52 @@ export class DeviceOperationsController {
   @Post('/camera/media/auth')
   public async authenticateMediaStream(req: Request, res: Response): Promise<void> {
     try {
-      const { action, path } = req.body || {};
-      console.log(`[MediaMTX Auth] Yêu cầu ${action} luồng path: ${path}`);
+      const { action, path: rawPath, query, ip } = req.body || {};
+      const pathStr = String(rawPath || '').trim();
+      const clientIp = String(ip || '').trim();
+      const isLoopback = clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === '::ffff:127.0.0.1';
+
+      // FFmpeg nội bộ MediaMTX (raw -> live / raw_playback -> playback) luôn được phép qua loopback
+      if (isLoopback) {
+        res.status(200).send('OK');
+        return;
+      }
+
+      const hwId = pathStr.replace(/^(raw|live|raw_playback|playback)\//, '').trim();
+      if (!hwId || !/^[a-zA-Z0-9_-]{3,80}$/.test(hwId)) {
+        res.status(403).send('Invalid stream path');
+        return;
+      }
+
+      // Khi bật MEDIAMTX_AUTH_REQUIRED=true trên Production:
+      // - Luồng read (WebRTC/HLS): bắt buộc có ?token=<streamToken> hợp lệ khớp đúng hardwareId
+      // - Luồng publish từ ESP32-CAM hiện tại (raw/*): kiểm tra thiết bị tồn tại trong device_instances
+      if (process.env.MEDIAMTX_AUTH_REQUIRED === 'true') {
+        if (action === 'read') {
+          const params = new URLSearchParams(String(query || ''));
+          const token = params.get('token') || '';
+          const verified = token ? AuthService.verifyStreamToken(token, hwId) : null;
+          if (!verified) {
+            res.status(401).send('Unauthorized stream token');
+            return;
+          }
+        } else if (action === 'publish' && (pathStr.startsWith('raw/') || pathStr.startsWith('raw_playback/'))) {
+          if (this.client.getConnected()) {
+            const exists = await this.client.query(
+              'SELECT 1 FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1',
+              [hwId]
+            );
+            if (exists.rows.length === 0) {
+              res.status(403).send('Unknown camera device');
+              return;
+            }
+          }
+        }
+      }
+
       res.status(200).send('OK');
     } catch (_) {
-      res.status(200).send('OK');
+      res.status(500).send('Auth error');
     }
   }
 
@@ -1669,6 +1988,14 @@ export class DeviceOperationsController {
   @Post('/camera/media/hook/publish')
   public async onCameraPublish(req: Request, res: Response): Promise<void> {
     try {
+      const hookSecret = (process.env.MEDIAMTX_HOOK_SECRET || '').trim();
+      if (hookSecret) {
+        const provided = String(req.headers['x-mediamtx-secret'] || req.query.secret || '').trim();
+        if (provided !== hookSecret) {
+          res.status(401).json({ success: false, error: 'Unauthorized MediaMTX hook' });
+          return;
+        }
+      }
       const pathStr = String(req.body?.path || req.query?.path || '').trim();
       const isPlaybackPath = pathStr.startsWith('playback/');
       const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
@@ -1683,17 +2010,12 @@ export class DeviceOperationsController {
             [hwId]
           );
         }
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === 1) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId: hwId,
-              state: isPlaybackPath
-                ? { isOnline: true, is_playback: true, lastHeartbeat: new Date().toISOString() }
-                : { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() },
-            }));
-          }
-        });
+        this.broadcastDeviceState(
+          hwId,
+          isPlaybackPath
+            ? { isOnline: true, is_playback: true, lastHeartbeat: new Date().toISOString() }
+            : { isOnline: true, isStreaming: true, lastHeartbeat: new Date().toISOString() }
+        );
       }
       res.status(200).json({ success: true });
     } catch (e: any) {
@@ -1708,6 +2030,14 @@ export class DeviceOperationsController {
   @Post('/camera/media/hook/unpublish')
   public async onCameraUnpublish(req: Request, res: Response): Promise<void> {
     try {
+      const hookSecret = (process.env.MEDIAMTX_HOOK_SECRET || '').trim();
+      if (hookSecret) {
+        const provided = String(req.headers['x-mediamtx-secret'] || req.query.secret || '').trim();
+        if (provided !== hookSecret) {
+          res.status(401).json({ success: false, error: 'Unauthorized MediaMTX hook' });
+          return;
+        }
+      }
       const pathStr = String(req.body?.path || req.query?.path || '').trim();
       const isPlaybackPath = pathStr.startsWith('playback/');
       const hwId = pathStr.replace(/^(live|playback)\//, '').trim();
@@ -1725,17 +2055,12 @@ export class DeviceOperationsController {
             [JSON.stringify(isPlaybackPath ? { is_playback: false } : { is_streaming: false }), hwId]
           ).catch(() => {});
         }
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === 1) {
-            c.send(JSON.stringify({
-              type: 'DEVICE_STATE_CHANGE',
-              hardwareId: hwId,
-              state: isPlaybackPath
-                ? { is_playback: false, lastHeartbeat: new Date().toISOString() }
-                : { isStreaming: false, lastHeartbeat: new Date().toISOString() },
-            }));
-          }
-        });
+        this.broadcastDeviceState(
+          hwId,
+          isPlaybackPath
+            ? { is_playback: false, lastHeartbeat: new Date().toISOString() }
+            : { isStreaming: false, lastHeartbeat: new Date().toISOString() }
+        );
       }
       res.status(200).json({ success: true });
     } catch (e: any) {
@@ -1755,6 +2080,8 @@ export class DeviceOperationsController {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
         return;
       }
+      const access = await this.assertDeviceAccess(req, res, hardwareId);
+      if (!access.allowed) return;
 
       const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000);
       const todayKey = nowVn.toISOString().slice(0, 10);
@@ -1839,7 +2166,7 @@ export class DeviceOperationsController {
   @Get('/:hardwareId/history', authenticate)
   public async getDeviceHistory(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const hardwareId = req.params.hardwareId;
+      const hardwareId = String(req.params.hardwareId || '').trim();
       const limit = Math.min(parseInt(req.query.limit as string) || 120, 300);
       const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : '';
       const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : '';
@@ -1848,6 +2175,8 @@ export class DeviceOperationsController {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
         return;
       }
+      const access = await this.assertDeviceAccess(req, res, hardwareId, { requireHistory: true });
+      if (!access.allowed) return;
 
       if (this.client.getConnected()) {
         const params: any[] = [hardwareId];
@@ -2068,13 +2397,15 @@ export class DeviceOperationsController {
   @Get('/:hardwareId/members', authenticate)
   public async getDeviceMembers(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const hardwareId = req.params.hardwareId;
+      const hardwareId = String(req.params.hardwareId || '').trim();
       const targetUser = req.user!;
 
       if (!hardwareId) {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
         return;
       }
+      const access = await this.assertDeviceAccess(req, res, hardwareId);
+      if (!access.allowed) return;
 
       if (this.client.getConnected()) {
         const query = `
@@ -2086,11 +2417,11 @@ export class DeviceOperationsController {
         `;
         let result = await this.client.query(query, [hardwareId]);
 
-        // Nếu chưa có bất kỳ quyền nào trong bảng device_permissions (mới onboard), tự động tạo bản ghi OWNER cho chủ sở hữu
+        // Chỉ tự tạo bản ghi OWNER nếu caller thực sự là owner_id của device_instances
         if (result.rows.length === 0) {
           const instRes = await this.client.query(
-            `SELECT * FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) LIMIT 1`,
-            [hardwareId]
+            `SELECT * FROM device_instances WHERE LOWER(hardware_id) = LOWER($1) AND owner_id = $2 LIMIT 1`,
+            [hardwareId, targetUser.id]
           );
           if (instRes.rows.length > 0) {
             const inst = instRes.rows[0];
@@ -2151,11 +2482,13 @@ export class DeviceOperationsController {
   @Get('/:hardwareId/member-suggestions', authenticate)
   public async getMemberSuggestions(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const hardwareId = req.params.hardwareId;
+      const hardwareId = String(req.params.hardwareId || '').trim();
       if (!hardwareId) {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
         return;
       }
+      const access = await this.assertDeviceAccess(req, res, hardwareId, { requireOwner: true });
+      if (!access.allowed) return;
 
       if (this.client.getConnected()) {
         const currentUserId = req.user?.id || '';
@@ -2225,6 +2558,17 @@ export class DeviceOperationsController {
         return;
       }
 
+      const access = await this.assertDeviceAccess(req, res, hardwareId, { requireOwner: true });
+      if (!access.allowed) return;
+
+      const requestedRole = String(role || 'MEMBER').toUpperCase();
+      const safeMemberRole =
+        requestedRole === 'OWNER' && req.user?.role !== 'ADMIN'
+          ? 'MEMBER'
+          : ['MEMBER', 'GUEST', 'ADMIN', 'OWNER'].includes(requestedRole)
+            ? requestedRole
+            : 'MEMBER';
+
       if (this.client.getConnected()) {
         const cleanPhone = (phoneNumber || '').replace(/[\s.-]/g, '');
         let targetUserId = userId;
@@ -2293,7 +2637,7 @@ export class DeviceOperationsController {
           targetUserId,
           memberName,
           phoneNumber || '',
-          role || 'MEMBER',
+          safeMemberRole,
           canControl ?? true,
           canViewHistory ?? true,
           canChildLock ?? false,
@@ -2305,16 +2649,16 @@ export class DeviceOperationsController {
           now,
         ]);
 
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'MEMBER_ADDED',
-              hardwareId,
-              memberId: permId,
-              memberName,
-            }));
-          }
-        });
+        this.broadcastDeviceEvent(
+          hardwareId,
+          {
+            type: 'MEMBER_ADDED',
+            hardwareId,
+            memberId: permId,
+            memberName,
+          },
+          { addUserIds: [targetUserId] }
+        );
 
         res.json({
           success: true,
@@ -2357,6 +2701,16 @@ export class DeviceOperationsController {
         return;
       }
 
+      const access = await this.assertDeviceAccess(req, res, hardwareId, { requireOwner: true });
+      if (!access.allowed) return;
+
+      const safeUpdateRole =
+        role !== undefined
+          ? String(role).toUpperCase() === 'OWNER' && req.user?.role !== 'ADMIN'
+            ? undefined
+            : role
+          : undefined;
+
       if (this.client.getConnected()) {
         const daysJson = accessDays ? JSON.stringify(accessDays) : null;
         const updateQuery = `
@@ -2380,7 +2734,7 @@ export class DeviceOperationsController {
         const updateRes = await this.client.query(updateQuery, [
           memberName,
           phoneNumber,
-          role,
+          safeUpdateRole,
           canControl,
           canViewHistory,
           canChildLock,
@@ -2427,9 +2781,12 @@ export class DeviceOperationsController {
         return;
       }
 
+      const access = await this.assertDeviceAccess(req, res, hardwareId, { requireOwner: true });
+      if (!access.allowed) return;
+
       if (this.client.getConnected()) {
         const checkRes = await this.client.query(
-          `SELECT role FROM device_permissions WHERE (id = $1 OR user_id = $1) AND LOWER(hardware_id) = LOWER($2)`,
+          `SELECT role, user_id FROM device_permissions WHERE (id = $1 OR user_id = $1) AND LOWER(hardware_id) = LOWER($2)`,
           [memberId, hardwareId]
         );
         if (checkRes.rows.length > 0 && checkRes.rows[0].role === 'OWNER' && targetUser.role !== 'ADMIN') {
@@ -2437,20 +2794,22 @@ export class DeviceOperationsController {
           return;
         }
 
+        const revokedUserIds = checkRes.rows.map((r: any) => String(r.user_id || '')).filter(Boolean);
+
         await this.client.query(
           `DELETE FROM device_permissions WHERE (id = $1 OR user_id = $1) AND LOWER(hardware_id) = LOWER($2)`,
           [memberId, hardwareId]
         );
 
-        this.wss?.clients?.forEach((c: any) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({
-              type: 'MEMBER_REVOKED',
-              hardwareId,
-              memberId,
-            }));
-          }
-        });
+        this.broadcastDeviceEvent(
+          hardwareId,
+          {
+            type: 'MEMBER_REVOKED',
+            hardwareId,
+            memberId,
+          },
+          { removeUserIds: revokedUserIds }
+        );
 
         res.json({ success: true, message: 'Đã thu hồi quyền thành viên thành công!' });
         return;
@@ -2675,7 +3034,7 @@ export class DeviceOperationsController {
     }
   }
 
-  @Post('/:hardwareId/renew', authenticate)
+  @Post('/:hardwareId/renew', authenticate, requireRole(['ADMIN']))
   public async renewDeviceSubscription(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const hwId = String(req.params.hardwareId || '').trim();
@@ -2718,6 +3077,8 @@ export class DeviceOperationsController {
   public async rebootDevice(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const hwId = String(req.params.hardwareId || '').trim();
+      const access = await this.assertDeviceAccess(req, res, hwId, { requireOwner: true });
+      if (!access.allowed) return;
       if (this.mqttGateway && typeof this.mqttGateway.publishMessage === 'function') {
         await this.mqttGateway.publishMessage(`austec/${hwId}/command`, 'REBOOT').catch(() => {});
         await this.mqttGateway.publishMessage(`devices/${hwId}/cmd`, 'REBOOT').catch(() => {});
@@ -2743,15 +3104,19 @@ export class DevicePairingController {
     this.persistAll = deps.persistAll;
   }
 
-  @Post('/simulate-onboard')
-  public async simulateOnboard(req: Request, res: Response): Promise<void> {
+  @Post('/simulate-onboard', authenticate, requireRole(['ADMIN']))
+  public async simulateOnboard(req: AuthenticatedRequest, res: Response): Promise<void> {
+    if (process.env.NODE_ENV === 'production') {
+      res.status(404).json({ success: false, error: 'Endpoint simulate-onboard bị vô hiệu hóa ở môi trường Production.' });
+      return;
+    }
     try {
       const { hardwareId, userId, modelCode, customerName, ownerName } = req.body;
       if (!hardwareId) {
         res.status(400).json({ success: false, error: 'Thiếu hardwareId' });
         return;
       }
-      const targetUser = userId || '00000000-0000-0000-0000-000000000001';
+      const targetUser = userId || req.user!.id;
       const isCam = hardwareId.toUpperCase().startsWith('CAM');
       const isSocket = hardwareId.toUpperCase().startsWith('OCAM');
       const targetModel = modelCode || (isCam ? 'AI_CAMERA_360' : isSocket ? 'SMART_SOCKET_ECO' : 'DOOR_GERMAN_ALU');

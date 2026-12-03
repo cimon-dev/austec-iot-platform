@@ -348,6 +348,22 @@ export class ChatRepository {
     }
   }
 
+  public async getParticipantRole(
+    conversationId: string,
+    userId: string
+  ): Promise<'ADMIN' | 'MEMBER' | null> {
+    try {
+      const res = await this.client.query(
+        `SELECT role FROM chat_participants WHERE conversation_id = $1 AND user_id = $2 LIMIT 1`,
+        [conversationId, userId]
+      );
+      if (res.rows.length === 0) return null;
+      return String(res.rows[0].role || 'MEMBER').toUpperCase() === 'ADMIN' ? 'ADMIN' : 'MEMBER';
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Thêm thành viên vào nhóm chat
    */

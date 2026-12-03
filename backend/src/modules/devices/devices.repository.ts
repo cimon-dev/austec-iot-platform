@@ -1070,37 +1070,60 @@ export class DevicesRepository {
   }
 
   public async createOtaCampaign(data: any): Promise<any> {
-    const devRes = await this.client.query('SELECT di.*, u.full_name FROM device_inventory di LEFT JOIN users u ON di.customer_id = u.id');
-    let matchedDevices = devRes.rows;
+    const targetModel = String(data.targetModel || '').trim();
+    const targetVersion = String(data.targetVersion || '').trim();
+    if (!targetVersion) {
+      throw new Error('Thiếu phiên bản firmware đích (targetVersion).');
+    }
+
+    // Truy vấn đúng thiết bị thực tế trong device_instances (KHÔNG sinh thiết bị mẫu giả!)
+    const devRes = targetModel
+      ? await this.client.query(
+          `SELECT di.hardware_id, di.firmware_version_current AS firmware_version,
+                  COALESCE(u.full_name, di.owner_name, 'Chưa gán') AS full_name
+           FROM device_instances di
+           LEFT JOIN users u ON di.owner_id = u.id
+           WHERE LOWER(COALESCE(di.model_name, '')) LIKE LOWER($1)
+              OR LOWER(COALESCE(di.device_type, '')) LIKE LOWER($1)`,
+          [`%${targetModel}%`]
+        )
+      : await this.client.query(
+          `SELECT di.hardware_id, di.firmware_version_current AS firmware_version,
+                  COALESCE(u.full_name, di.owner_name, 'Chưa gán') AS full_name
+           FROM device_instances di
+           LEFT JOIN users u ON di.owner_id = u.id`
+        );
+
+    const matchedDevices = devRes.rows || [];
     if (matchedDevices.length === 0) {
-      matchedDevices = [
-        { hardware_id: 'AT-DOOR-88239A01', full_name: 'Nguyễn Mạnh Đức', firmware_version: 'v1.0.0' },
-        { hardware_id: 'AT-DOOR-88239A02', full_name: 'Dan Phung', firmware_version: 'v1.0.0' },
-        { hardware_id: 'amtuong1994', full_name: 'Phòng Lab (Mạch ESP32 Thật)', firmware_version: 'v1.0.0' },
-      ];
+      throw new Error(`Không tìm thấy thiết bị thực tế nào khớp model "${targetModel || 'Tất cả'}" để triển khai OTA.`);
     }
-    const campRes = await this.client.query(
-      `INSERT INTO ota_campaigns (campaign_name, target_model, target_version, rollout_type, status, total_devices, success_count, failed_count, in_progress_count, started_at)
-       VALUES ($1, $2, $3, $4, 'RUNNING', $5, 0, 0, $5, $6)
-       RETURNING *`,
-      [
-        data.name || `Chiến dịch nạp ${data.targetVersion} cho ${data.targetModel}`,
-        data.targetModel || 'DOOR_GERMAN_ALU',
-        data.targetVersion || 'v1.1.0',
-        data.rolloutType || 'ALL',
-        matchedDevices.length,
-        new Date().toISOString(),
-      ]
-    );
-    const camp = campRes.rows[0];
-    for (const d of matchedDevices) {
-      await this.client.query(
-        `INSERT INTO ota_device_records (campaign_id, hardware_id, customer_name, current_version, target_version, status, progress_pct, last_attempt_at)
-         VALUES ($1, $2, $3, $4, $5, 'DOWNLOADING', 15, $6)`,
-        [camp.id, d.hardware_id, d.full_name || 'Khách hàng Austec', d.firmware_version || 'v1.0.0', data.targetVersion || 'v1.1.0', new Date().toISOString()]
+
+    const nowIso = new Date().toISOString();
+    return await this.client.transaction(async (client) => {
+      const campRes = await client.query(
+        `INSERT INTO ota_campaigns (campaign_name, target_model, target_version, rollout_type, status, total_devices, success_count, failed_count, in_progress_count, started_at)
+         VALUES ($1, $2, $3, $4, 'PENDING', $5, 0, 0, 0, $6)
+         RETURNING *`,
+        [
+          data.name || `Chiến dịch nạp ${targetVersion} cho ${targetModel || 'Tất cả'}`,
+          targetModel || 'ALL',
+          targetVersion,
+          data.rolloutType || 'ALL',
+          matchedDevices.length,
+          nowIso,
+        ]
       );
-    }
-    return camp;
+      const camp = campRes.rows[0];
+      for (const d of matchedDevices) {
+        await client.query(
+          `INSERT INTO ota_device_records (campaign_id, hardware_id, customer_name, current_version, target_version, status, progress_pct, last_attempt_at)
+           VALUES ($1, $2, $3, $4, $5, 'QUEUED', 0, $6)`,
+          [camp.id, d.hardware_id, d.full_name || 'Khách hàng Austec', d.firmware_version || 'v1.0.0', targetVersion, nowIso]
+        );
+      }
+      return camp;
+    });
   }
 
   public async retryOtaDeviceRecord(recordId: number): Promise<any> {

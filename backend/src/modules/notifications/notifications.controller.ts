@@ -1,14 +1,14 @@
 import { Request, Response } from 'express';
 import { NotificationsService } from './notifications.service.js';
 import { Controller, Get, Post, Delete, Put } from '../../core/decorators/index.js';
-import { authenticate, requireRole } from '../../core/middlewares/auth.middleware.js';
+import { authenticate, AuthenticatedRequest, requireRole } from '../../core/middlewares/auth.middleware.js';
 
 @Controller()
 export class NotificationsController {
   constructor(private service: NotificationsService) {}
 
-  // Admin endpoint: gets all notifications (SENT, SCHEDULED, DRAFT)
-  @Get('/admin/notifications', authenticate)
+  // Admin endpoint: chỉ ADMIN / CSKH xem toàn bộ chiến dịch (SENT, SCHEDULED, DRAFT)
+  @Get('/admin/notifications', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getAdminNotifications(_req: Request, res: Response) {
     try {
       const notifications = await this.service.getAll();
@@ -18,15 +18,16 @@ export class NotificationsController {
     }
   }
 
-  // Public / Mobile endpoint: gets ONLY active notifications whose scheduled time has arrived (SENT)
-  @Get('/notifications')
-  @Get('/customer/notifications')
-  public async getClientNotifications(req: Request, res: Response) {
+  // Client endpoint: yêu cầu đăng nhập, luôn lấy userId & role từ JWT (không tin query string userId)
+  @Get('/notifications', authenticate)
+  @Get('/customer/notifications', authenticate)
+  public async getClientNotifications(req: AuthenticatedRequest, res: Response) {
     try {
+      const user = req.user!;
       const filter = {
-        userId: req.query.userId ? String(req.query.userId) : undefined,
+        userId: user.id,
         model: req.query.model ? String(req.query.model) : undefined,
-        role: req.query.role ? String(req.query.role) : 'CUSTOMER',
+        role: user.role || 'CUSTOMER',
         campaignType: req.query.campaignType ? String(req.query.campaignType) : undefined,
       };
       const notifications = await this.service.getPublicNotifications(filter);
@@ -63,9 +64,9 @@ export class NotificationsController {
     }
   }
 
-  @Put('/notifications/:id/read')
+  @Put('/notifications/:id/read', authenticate)
   @Put('/admin/notifications/:id/read', authenticate)
-  public async markAsRead(req: Request, res: Response) {
+  public async markAsRead(req: AuthenticatedRequest, res: Response) {
     try {
       const id = Number(req.params.id);
       await this.service.markAsRead(id);

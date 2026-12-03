@@ -1,39 +1,68 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import multer from 'multer';
 import { Controller, Post } from '../../core/decorators/index.js';
+import { authenticate, AuthenticatedRequest } from '../../core/middlewares/auth.middleware.js';
+import { createRateLimiter } from '../../core/middlewares/security.middleware.js';
 import { storageService } from '../../core/storage/cloudflare-r2.service.js';
+
+const uploadLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  keyPrefix: 'upload',
+  message: 'Bạn tải tệp quá nhanh. Vui lòng chờ một lát.',
+});
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/heic',
+  'image/heif',
+]);
+
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  ...ALLOWED_IMAGE_MIMES,
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/3gpp',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/wav',
+  'audio/ogg',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+]);
+
+function sanitizeFolder(raw: unknown, fallback: string): string {
+  const clean = String(raw || fallback)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 40);
+  return clean || fallback;
+}
 
 export const uploadMulter = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 50 * 1024 * 1024, // Tối đa 50MB cho tệp đa phương tiện & tài liệu
+    fileSize: 20 * 1024 * 1024, // Tối đa 20MB chống Memory DoS
   },
   fileFilter: (_req, file, cb) => {
-    // Chấp nhận ảnh, video, âm thanh và các định dạng tài liệu phổ biến
-    const allowedMimePrefixes = ['image/', 'video/', 'audio/', 'text/'];
-    const allowedSpecificMimes = [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/vnd.ms-excel',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      'application/zip',
-      'application/x-zip-compressed',
-      'application/x-rar-compressed',
-      'application/octet-stream',
-      'application/json',
-    ];
-
-    const isAllowed = 
-      allowedMimePrefixes.some(prefix => file.mimetype.startsWith(prefix)) ||
-      allowedSpecificMimes.includes(file.mimetype);
-
-    if (isAllowed) {
+    const mime = (file.mimetype || '').toLowerCase();
+    // Chặn tuyệt đối HTML, SVG, JS, octet-stream (chống Stored XSS)
+    if (ALLOWED_ATTACHMENT_MIMES.has(mime)) {
       cb(null, true);
     } else {
-      cb(new Error(`Định dạng tệp không được hỗ trợ (${file.mimetype}). Vui lòng chọn tệp ảnh, video hoặc tài liệu hợp lệ!`));
+      cb(new Error(`Định dạng tệp không được hỗ trợ (${file.mimetype}). Chỉ chấp nhận ảnh (JPG/PNG/WEBP), video, âm thanh, PDF và tài liệu Office.`));
     }
   },
 });
@@ -42,27 +71,27 @@ function detectMediaType(mimeType: string, filename: string): 'image' | 'video' 
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
   const ext = filename.split('.').pop()?.toLowerCase();
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'bmp'].includes(ext || '')) return 'image';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext || '')) return 'image';
   if (['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp'].includes(ext || '')) return 'video';
   return 'file';
 }
 
 @Controller('/upload')
 export class UploadController {
-  /**
-   * POST /api/upload/image
-   * Upload hình ảnh lên Cloudflare R2 (giữ tương thích)
-   */
-  @Post('/image', uploadMulter.single('file'))
-  public async uploadImage(req: Request, res: Response): Promise<void> {
+  @Post('/image', authenticate, uploadLimiter, uploadMulter.single('file'))
+  public async uploadImage(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const file = req.file;
       if (!file) {
         res.status(400).json({ success: false, error: 'Vui lòng đính kèm file ảnh hợp lệ!' });
         return;
       }
+      if (!ALLOWED_IMAGE_MIMES.has((file.mimetype || '').toLowerCase())) {
+        res.status(400).json({ success: false, error: 'Chỉ chấp nhận định dạng ảnh JPG, PNG, WEBP, GIF.' });
+        return;
+      }
 
-      const folder = (req.body.folder as string) || 'devices';
+      const folder = sanitizeFolder(req.body?.folder, 'devices');
       const result = await storageService.uploadFile(
         file.buffer,
         file.originalname,
@@ -72,7 +101,7 @@ export class UploadController {
 
       res.json({
         success: true,
-        message: 'Tải ảnh lên Cloudflare R2 thành công!',
+        message: 'Tải ảnh lên lưu trữ thành công!',
         url: result.url,
         key: result.key,
         filename: file.originalname,
@@ -89,14 +118,9 @@ export class UploadController {
     }
   }
 
-  /**
-   * POST /api/upload/file hoặc /api/upload/chat-attachment
-   * Nhận đa định dạng: hình ảnh, video, tài liệu tệp tin đính kèm
-   * Lưu trữ trực tiếp lên Cloudflare R2
-   */
-  @Post('/file', uploadMulter.single('file'))
-  @Post('/chat-attachment', uploadMulter.single('file'))
-  public async uploadAttachment(req: Request, res: Response): Promise<void> {
+  @Post('/file', authenticate, uploadLimiter, uploadMulter.single('file'))
+  @Post('/chat-attachment', authenticate, uploadLimiter, uploadMulter.single('file'))
+  public async uploadAttachment(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const file = req.file;
       if (!file) {
@@ -104,7 +128,7 @@ export class UploadController {
         return;
       }
 
-      const folder = (req.body.folder as string) || 'chat-attachments';
+      const folder = sanitizeFolder(req.body?.folder, 'chat-attachments');
       const result = await storageService.uploadFile(
         file.buffer,
         file.originalname,
@@ -116,7 +140,7 @@ export class UploadController {
 
       res.json({
         success: true,
-        message: 'Tải tệp đính kèm lên Cloudflare R2 thành công!',
+        message: 'Tải tệp đính kèm thành công!',
         url: result.url,
         key: result.key,
         filename: file.originalname,
@@ -128,7 +152,7 @@ export class UploadController {
       console.error('[UploadController] Lỗi tải tệp đính kèm:', err);
       res.status(500).json({
         success: false,
-        error: err.message || 'Lỗi xử lý khi tải tệp lên Cloudflare R2!',
+        error: err.message || 'Lỗi xử lý khi tải tệp lên máy chủ lưu trữ!',
       });
     }
   }

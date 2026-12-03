@@ -66,4 +66,8 @@ export class ChatService {
   public async getParticipantUserIds(conversationId: string): Promise<string[]> {
     return this.repo.getParticipantUserIds(conversationId);
   }
+
+  public async getParticipantRole(conversationId: string, userId: string): Promise<'ADMIN' | 'MEMBER' | null> {
+    return this.repo.getParticipantRole(conversationId, userId);
+  }
 }

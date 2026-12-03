@@ -14,6 +14,31 @@ import { authenticate } from '../../core/middlewares/auth.middleware.js';
 export class ChatController {
   constructor(private service: ChatService = new ChatService()) {}
 
+  private async assertConversationAccess(
+    req: AuthenticatedRequest,
+    res: Response,
+    conversationId: string,
+    requireGroupAdmin: boolean = false
+  ): Promise<boolean> {
+    const user = req.user!;
+    const isStaff = (user.role === 'ADMIN' || user.role === 'CSKH') && (!user.aud || user.aud === 'admin');
+    if (conversationId.startsWith('cskh-')) {
+      if (isStaff || conversationId === `cskh-conv-${user.id}` || conversationId.endsWith(`-${user.id}`)) {
+        return true;
+      }
+    }
+    const memberRole = await this.service.getParticipantRole(conversationId, user.id);
+    if (!memberRole) {
+      res.status(403).json({ success: false, error: 'Bạn không phải là thành viên của cuộc trò chuyện này.' });
+      return false;
+    }
+    if (requireGroupAdmin && memberRole !== 'ADMIN' && !isStaff) {
+      res.status(403).json({ success: false, error: 'Chỉ quản trị viên nhóm mới có quyền thực hiện thao tác này.' });
+      return false;
+    }
+    return true;
+  }
+
   /**
    * GET /api/chat/users/search?q=...
    * Tìm kiếm người dùng theo SĐT hoặc Email
@@ -53,6 +78,7 @@ export class ChatController {
   public async getConversation(req: AuthenticatedRequest, res: Response) {
     try {
       const conversationId = req.params.id as string;
+      if (!(await this.assertConversationAccess(req, res, conversationId))) return;
       const conversation = await this.service.getConversationById(conversationId, req.user!.id);
       if (!conversation) {
         return res.status(404).json({ success: false, error: 'Cuộc trò chuyện không tồn tại!' });
@@ -114,6 +140,7 @@ export class ChatController {
   public async addGroupMembers(req: AuthenticatedRequest, res: Response) {
     try {
       const conversationId = req.params.id as string;
+      if (!(await this.assertConversationAccess(req, res, conversationId, true))) return;
       const parsed = AddGroupMembersSchema.parse(req.body);
       const user = req.user!;
       await this.service.addGroupMembers(
@@ -143,6 +170,7 @@ export class ChatController {
       const conversationId = req.params.id as string;
       const targetUserId = req.params.userId as string;
       const user = req.user!;
+      if (!(await this.assertConversationAccess(req, res, conversationId, targetUserId !== user.id))) return;
       await this.service.removeGroupMember(
         conversationId,
         user.id,
@@ -164,6 +192,7 @@ export class ChatController {
     try {
       const conversationId = req.params.id as string;
       const targetUserId = req.params.userId as string;
+      if (!(await this.assertConversationAccess(req, res, conversationId, true))) return;
       const { role } = req.body;
       if (role !== 'ADMIN' && role !== 'MEMBER') {
         return res.status(400).json({ success: false, error: 'Vai trò không hợp lệ (phải là ADMIN hoặc MEMBER)' });
@@ -183,6 +212,7 @@ export class ChatController {
   public async getMessages(req: AuthenticatedRequest, res: Response) {
     try {
       const conversationId = req.params.id as string;
+      if (!(await this.assertConversationAccess(req, res, conversationId))) return;
       const limit = Number(req.query.limit) || 50;
       const beforeId = req.query.beforeId ? Number(req.query.beforeId) : undefined;
       const messages = await this.service.getMessages(conversationId, limit, beforeId);
@@ -200,6 +230,7 @@ export class ChatController {
   public async sendMessage(req: AuthenticatedRequest, res: Response) {
     try {
       const conversationId = req.params.id as string;
+      if (!(await this.assertConversationAccess(req, res, conversationId))) return;
       const parsed = SendChatMessageSchema.parse(req.body);
       const user = req.user!;
       const message = await this.service.sendMessage({
