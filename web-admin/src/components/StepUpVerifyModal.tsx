@@ -73,17 +73,24 @@ export function StepUpVerifyModal({
   const [channels, setChannels] = useState<AvailableChannels | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<"EMAIL" | "ZALO">("EMAIL");
   const [challengeId, setChallengeId] = useState<string | undefined>(undefined);
-  const [otpSent, setOtpSent] = useState(false);
+  const [otpSentChannels, setOtpSentChannels] = useState<{ EMAIL: boolean; ZALO: boolean }>({
+    EMAIL: false,
+    ZALO: false,
+  });
   const [sentInfo, setSentInfo] = useState<string>("");
   const [otpCode, setOtpCode] = useState("");
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
   const [isSending, setIsSending] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
-    setOtpSent(false);
+    setOtpSentChannels({ EMAIL: false, ZALO: false });
+    setCooldowns({ EMAIL: 0, ZALO: 0 });
     setOtpCode("");
     setChallengeId(undefined);
     setSentInfo("");
@@ -98,26 +105,36 @@ export function StepUpVerifyModal({
   }, [isOpen, purpose]);
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
     return () => clearInterval(t);
-  }, [cooldown]);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  const handleSendOtp = async () => {
+  const activeCooldown = cooldowns[selectedChannel];
+
+  const handleSendOtp = async (channelOverride?: "EMAIL" | "ZALO") => {
+    const ch = channelOverride || selectedChannel;
+    if (cooldowns[ch] > 0) return;
     setErrorMsg(null);
     setIsSending(true);
     try {
       const res = await apiClient.post("/api/auth/verify/request", {
         purpose,
-        channel: selectedChannel,
+        channel: ch,
         targetOverride,
       });
       if (res.success) {
-        setOtpSent(true);
+        setSelectedChannel(ch);
+        setOtpSentChannels((prev) => ({ ...prev, [ch]: true }));
         setChallengeId(res.challengeId);
-        setCooldown(res.cooldownSeconds || 45);
+        setCooldowns((prev) => ({ ...prev, [ch]: res.cooldownSeconds || 45 }));
         setSentInfo(res.message || `Đã gửi mã OTP tới ${res.maskedTarget}`);
         toast.success(res.message || "Đã gửi mã OTP!");
       } else {
@@ -322,8 +339,8 @@ export function StepUpVerifyModal({
         <div className="space-y-2.5">
           <button
             type="button"
-            disabled={isSending || cooldown > 0}
-            onClick={handleSendOtp}
+            disabled={isSending || activeCooldown > 0}
+            onClick={() => handleSendOtp()}
             className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {isSending ? (
@@ -331,13 +348,15 @@ export function StepUpVerifyModal({
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Đang gửi mã OTP...</span>
               </>
-            ) : cooldown > 0 ? (
-              <span>Gửi lại mã OTP sau {cooldown}s</span>
+            ) : activeCooldown > 0 ? (
+              <span>
+                Gửi lại qua {selectedChannel === "EMAIL" ? "Gmail" : "Zalo"} sau {activeCooldown}s
+              </span>
             ) : (
               <>
                 <KeyRound className="w-3.5 h-3.5 text-cyan-500" />
                 <span>
-                  {otpSent
+                  {otpSentChannels[selectedChannel]
                     ? `Gửi lại mã qua ${selectedChannel === "EMAIL" ? "Gmail" : "Zalo"}`
                     : `Gửi mã OTP qua ${selectedChannel === "EMAIL" ? "Gmail" : "Zalo"}`}
                 </span>

@@ -52,8 +52,15 @@ export default function LoginPage() {
   const [twoFaChannel, setTwoFaChannel] = useState<"EMAIL" | "ZALO">("EMAIL");
   const [twoFaChallengeId, setTwoFaChallengeId] = useState<string | undefined>(undefined);
   const [twoFaSentMsg, setTwoFaSentMsg] = useState<string>("");
+  const [twoFaSentChannels, setTwoFaSentChannels] = useState<{ EMAIL: boolean; ZALO: boolean }>({
+    EMAIL: false,
+    ZALO: false,
+  });
   const [otpCode, setOtpCode] = useState("");
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
   const [isSendingOtp, setIsSendingOtp] = useState(false);
 
   // Real Forgot Password modal
@@ -71,15 +78,21 @@ export default function LoginPage() {
   const [forgotLoading, setForgotLoading] = useState(false);
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
     return () => clearInterval(t);
-  }, [cooldown]);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
 
   const send2FaOtp = async (tokenOverride?: string, channelOverride?: "EMAIL" | "ZALO") => {
     const token = tokenOverride || preAuthToken;
     const ch = channelOverride || twoFaChannel;
     if (!token) return;
+    if (!tokenOverride && cooldowns[ch] > 0) return;
 
     setIsSendingOtp(true);
     setErrorMessage(null);
@@ -95,9 +108,11 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        setTwoFaChannel(ch);
         setTwoFaChallengeId(data.challengeId);
         setTwoFaSentMsg(data.message || `Đã gửi mã OTP tới ${data.maskedTarget}`);
-        setCooldown(data.cooldownSeconds || 45);
+        setTwoFaSentChannels((prev) => ({ ...prev, [ch]: true }));
+        setCooldowns((prev) => ({ ...prev, [ch]: data.cooldownSeconds || 45 }));
         toast.success(data.message || "Đã gửi mã OTP 2FA!");
       } else {
         setErrorMessage(data?.error || "Không thể gửi mã OTP 2FA.");
@@ -115,9 +130,24 @@ export default function LoginPage() {
     setTwoFaChannel("EMAIL");
     setOtpCode("");
     setTwoFaSentMsg("");
+    setTwoFaChallengeId(undefined);
+    setTwoFaSentChannels({ EMAIL: false, ZALO: false });
+    setCooldowns({ EMAIL: 0, ZALO: 0 });
     setStep("2fa");
-    // Tự động gửi mã OTP qua Gmail (kênh mặc định) ngay khi sang bước 2FA
-    await send2FaOtp(token, "EMAIL");
+    // Nếu chỉ có Gmail khả dụng thì gửi luôn để tiện lợi; nếu có cả Zalo thì để người dùng chủ động chọn kênh rồi bấm gửi
+    if (!channels?.zalo?.available) {
+      await send2FaOtp(token, "EMAIL");
+    }
+  };
+
+  const handleSelect2FaChannel = async (ch: "EMAIL" | "ZALO") => {
+    setTwoFaChannel(ch);
+    setErrorMessage(null);
+    // Nếu người dùng đã gửi ở kênh kia và chuyển sang kênh mới chưa có cooldown -> tự động gửi luôn qua kênh mới
+    const otherCh = ch === "EMAIL" ? "ZALO" : "EMAIL";
+    if (twoFaSentChannels[otherCh] && !twoFaSentChannels[ch] && cooldowns[ch] === 0 && !isSendingOtp) {
+      await send2FaOtp(preAuthToken, ch);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -280,8 +310,8 @@ export default function LoginPage() {
       setForgotErr("Vui lòng nhập mã OTP 6 chữ số.");
       return;
     }
-    if (forgotNewPwd.length < 6) {
-      setForgotErr("Mật khẩu mới phải có ít nhất 6 ký tự.");
+    if (forgotNewPwd.length < 8) {
+      setForgotErr("Mật khẩu mới phải có ít nhất 8 ký tự.");
       return;
     }
     if (forgotNewPwd !== forgotConfirmPwd) {
@@ -448,8 +478,8 @@ export default function LoginPage() {
                   ? "Đăng Nhập Cổng Quản Trị"
                   : "Sign in to Admin Portal"
                 : language === "vi"
-                ? "Xác Thực Bảo Mật 2FA (Admin)"
-                : "Admin Two-Factor Authentication"}
+                ? "Xác Thực Bảo Mật 2FA (Cổng Quản Trị)"
+                : "Admin Portal Two-Factor Authentication"}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {step === "credentials"
@@ -598,7 +628,7 @@ export default function LoginPage() {
                   <div className="grid grid-cols-1 gap-2">
                     <button
                       type="button"
-                      onClick={() => setTwoFaChannel("EMAIL")}
+                      onClick={() => handleSelect2FaChannel("EMAIL")}
                       className={`p-2.5 rounded-xl border text-left flex items-center justify-between transition cursor-pointer ${
                         twoFaChannel === "EMAIL"
                           ? "border-cyan-500 bg-cyan-500/10"
@@ -620,7 +650,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       disabled={!zalo2FaAvailable}
-                      onClick={() => zalo2FaAvailable && setTwoFaChannel("ZALO")}
+                      onClick={() => zalo2FaAvailable && handleSelect2FaChannel("ZALO")}
                       className={`p-2.5 rounded-xl border text-left flex items-center justify-between transition ${
                         !zalo2FaAvailable
                           ? "opacity-55 cursor-not-allowed border-slate-200 dark:border-slate-800"
@@ -648,6 +678,33 @@ export default function LoginPage() {
                     </button>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={isSendingOtp || cooldowns[twoFaChannel] > 0}
+                  onClick={() => send2FaOtp(preAuthToken, twoFaChannel)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:hover:bg-cyan-900/50 border border-cyan-200 dark:border-cyan-800/70 text-cyan-700 dark:text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {isSendingOtp ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang gửi mã OTP qua {twoFaChannel === "EMAIL" ? "Gmail" : "Zalo"}...</span>
+                    </>
+                  ) : cooldowns[twoFaChannel] > 0 ? (
+                    <span>
+                      Gửi lại qua {twoFaChannel === "EMAIL" ? "Gmail" : "Zalo"} sau {cooldowns[twoFaChannel]}s
+                    </span>
+                  ) : (
+                    <>
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {twoFaSentChannels[twoFaChannel]
+                          ? `Gửi lại mã OTP qua ${twoFaChannel === "EMAIL" ? "Gmail" : "Zalo"}`
+                          : `Gửi mã OTP qua ${twoFaChannel === "EMAIL" ? "Gmail" : "Zalo"}`}
+                      </span>
+                    </>
+                  )}
+                </button>
 
                 {twoFaSentMsg && (
                   <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-[11px] text-emerald-700 dark:text-emerald-300">
@@ -686,18 +743,9 @@ export default function LoginPage() {
                   >
                     ← Quay lại đăng nhập
                   </button>
-                  <button
-                    type="button"
-                    disabled={isSendingOtp || cooldown > 0}
-                    onClick={() => send2FaOtp()}
-                    className="text-cyan-600 dark:text-cyan-400 hover:underline disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSendingOtp
-                      ? "Đang gửi..."
-                      : cooldown > 0
-                      ? `Gửi lại sau ${cooldown}s`
-                      : `Gửi mã qua ${twoFaChannel === "EMAIL" ? "Gmail" : "Zalo"}`}
-                  </button>
+                  <span className="text-[11px] text-slate-400">
+                    Mỗi kênh Gmail / Zalo có bộ đếm gửi riêng
+                  </span>
                 </div>
               </div>
             )}

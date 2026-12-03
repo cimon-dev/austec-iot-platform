@@ -27,7 +27,7 @@ interface WebCameraPlayerProps {
   onExpandFullscreen?: () => void;
 }
 
-const streamCache: Record<string, { webrtc: string; hls?: string; rtsp?: string }> = {};
+const streamCache: Record<string, { webrtc: string; hls?: string; rtsp?: string; snapshot?: string }> = {};
 
 export function WebCameraPlayer({
   hardwareId,
@@ -79,20 +79,32 @@ export function WebCameraPlayer({
             webrtc: url,
             hls: endpoints.hls,
             rtsp: endpoints.rtsp,
+            snapshot: endpoints.snapshot,
           };
         }
       } catch {
-        // fallback below
+        // fallback runtime config below
       }
     }
 
     if (!url) {
-      const customMedia =
-        typeof window !== "undefined"
-          ? localStorage.getItem("austec_mediamtx_url")
-          : null;
-      const base = customMedia || "http://103.82.195.138:8889";
-      url = `${base.replace(/\/+$/, "")}/live/${hardwareId}`;
+      let fallbackBase = "";
+      try {
+        const runtimeRes = await fetch(`${getApiBaseUrl()}/api/config/runtime`);
+        const runtimeData = await runtimeRes.json();
+        fallbackBase = String(runtimeData?.media?.webrtcBaseUrl || "").trim();
+      } catch {
+        // ignore
+      }
+      if (!fallbackBase && typeof window !== "undefined") {
+        fallbackBase = (localStorage.getItem("austec_mediamtx_url") || "").trim();
+      }
+      if (!fallbackBase) {
+        setErrorMsg("Chưa cấu hình máy chủ stream MediaMTX từ hệ thống.");
+        setIsLoading(false);
+        return;
+      }
+      url = `${fallbackBase.replace(/\/+$/, "")}/live/${hardwareId}`;
     }
 
     try {
@@ -129,9 +141,21 @@ export function WebCameraPlayer({
 
   const handleSnapshot = async () => {
     sendCommand(hardwareId, "TAKE_SNAPSHOT").catch(() => {});
-    const snapUrl = `${getApiBaseUrl()}/api/devices/${encodeURIComponent(
-      hardwareId
-    )}/camera/snapshot?t=${Date.now()}`;
+    let snapPath = streamCache[hardwareId]?.snapshot || "";
+    if (!snapPath) {
+      try {
+        const res = await customerApi.get(`/api/devices/${hardwareId}/camera/stream`);
+        const endpoints = res?.data?.endpoints || res?.endpoints;
+        if (endpoints?.snapshot) snapPath = String(endpoints.snapshot);
+      } catch {
+        // ignore
+      }
+    }
+    const base = getApiBaseUrl().replace(/\/+$/, "");
+    const snapUrl = snapPath
+      ? (snapPath.startsWith("http") ? snapPath : `${base}${snapPath.startsWith("/") ? "" : "/"}${snapPath}`) +
+        `${snapPath.includes("?") ? "&" : "?"}t=${Date.now()}`
+      : `${base}/api/devices/${encodeURIComponent(hardwareId)}/camera/snapshot?t=${Date.now()}`;
     window.open(snapUrl, "_blank");
     toast.success("Đã gửi lệnh chụp ảnh Snapshot Camera");
   };

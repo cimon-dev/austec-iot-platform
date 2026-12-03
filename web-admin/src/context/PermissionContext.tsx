@@ -43,42 +43,34 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
   const fetchRolesFromApi = useCallback(async () => {
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
-      if (!token) return;
+      if (!token) {
+        setRoles([]);
+        return;
+      }
       const res = await fetch(`${getApiBaseUrl()}/api/admin/roles`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) {
+        setRoles([]);
+        return;
+      }
       const data = await res.json();
-      if (data.success && Array.isArray(data.roles) && data.roles.length > 0) {
+      if (data.success && Array.isArray(data.roles)) {
         setRoles(data.roles);
-        if (typeof window !== "undefined") {
-          localStorage.setItem("austec_user_roles", JSON.stringify(data.roles));
-        }
       }
     } catch (e) {
       console.warn("[PermissionContext] Lỗi đồng bộ vai trò từ API:", e);
     }
   }, []);
 
-  const loadLocalRoles = useCallback(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("austec_user_roles");
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setRoles(parsed);
-          }
-        } catch {}
-      }
-    }
-  }, []);
-
   useEffect(() => {
-    loadLocalRoles();
+    if (!user || (user.role !== "ADMIN" && user.role !== "CSKH")) {
+      setRoles([]);
+      return;
+    }
     fetchRolesFromApi();
 
     const handleUpdate = () => {
-      loadLocalRoles();
       fetchRolesFromApi();
     };
 
@@ -86,10 +78,10 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
       window.addEventListener("austec_roles_updated", handleUpdate);
       return () => window.removeEventListener("austec_roles_updated", handleUpdate);
     }
-  }, [loadLocalRoles, fetchRolesFromApi]);
+  }, [user, fetchRolesFromApi]);
 
-  // Determine user permissions based on user role and database configuration
-  const userRole = (user?.role || "ADMIN").toUpperCase();
+  // Fail-closed: tuyệt đối không mặc định ADMIN khi chưa có phiên xác thực
+  const userRole = (user?.role || "").toUpperCase();
   const hasFullAccess = userRole === "ADMIN";
 
   const matchedRole = roles.find(r => {

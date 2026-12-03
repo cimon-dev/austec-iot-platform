@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter } from "next/navigation";
 import { googleLogout } from "@react-oauth/google";
 import { getApiBaseUrl } from "@/context/apiConfig";
-import { AvailableChannels, PublicAuthConfig } from "@/context/AuthContext";
+import { PublicAuthConfig } from "@/context/AuthContext";
 import {
   CUSTOMER_TOKEN_KEY,
   CUSTOMER_USER_KEY,
@@ -32,9 +32,6 @@ export interface CustomerLoginResult {
   error?: string;
   message?: string;
   isNewUser?: boolean;
-  require2FA?: boolean;
-  preAuthToken?: string;
-  channels?: AvailableChannels;
 }
 
 export interface CustomerRegisterParams {
@@ -44,6 +41,18 @@ export interface CustomerRegisterParams {
   password: string;
   address?: string;
   province?: string;
+  otpCode: string;
+  otpChallengeId?: string;
+  otpChannel?: "EMAIL" | "ZALO";
+}
+
+export interface CustomerRegisterOtpResult {
+  success: boolean;
+  challengeId?: string;
+  maskedTarget?: string;
+  cooldownSeconds?: number;
+  message?: string;
+  error?: string;
 }
 
 interface CustomerAuthContextType {
@@ -54,7 +63,7 @@ interface CustomerAuthContextType {
   isLoading: boolean;
   login: (identifier: string, password: string) => Promise<CustomerLoginResult>;
   loginWithGoogle: (idToken?: string, accessToken?: string) => Promise<CustomerLoginResult>;
-  verify2FA: (preAuthToken: string, code: string, challengeId?: string) => Promise<{ success: boolean; error?: string }>;
+  requestRegisterOtp: (params: { email: string; phoneNumber: string; channel: "EMAIL" | "ZALO" }) => Promise<CustomerRegisterOtpResult>;
   register: (params: CustomerRegisterParams) => Promise<{ success: boolean; message?: string; error?: string }>;
   registerWithGoogle: (idToken?: string, phoneNumber?: string, accessToken?: string) => Promise<{ success: boolean; message?: string; error?: string }>;
   refreshProfile: () => Promise<void>;
@@ -130,13 +139,15 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         headers: { Authorization: `Bearer ${savedToken}` },
         signal: controller.signal,
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         clearSession();
         return;
       }
       const data = await res.json();
       if (data.success && data.user) {
         saveSession(savedToken, data.user);
+      } else {
+        clearSession();
       }
     } catch {
       // giữ phiên offline nếu mất kết nối tạm thời
@@ -158,13 +169,8 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         setToken(savedToken);
         hasLocalSession = true;
       } else {
-        const adminUserStr = localStorage.getItem("austec_auth_user");
-        const adminTokenStr = localStorage.getItem("austec_auth_token");
-        if (adminUserStr && adminTokenStr) {
-          const parsedAdmin = JSON.parse(adminUserStr);
-          saveSession(adminTokenStr, parsedAdmin);
-          hasLocalSession = true;
-        }
+        setUser(null);
+        setToken("");
       }
     } catch {
       clearSession();
@@ -226,21 +232,12 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         body: JSON.stringify({
           identifier: identifier.trim(),
           password,
-          portal: "mobile",
+          portal: "web",
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
         return { success: false, error: data?.error || "Đăng nhập thất bại." };
-      }
-      if (data.require2FA && data.preAuthToken) {
-        return {
-          success: true,
-          require2FA: true,
-          preAuthToken: data.preAuthToken,
-          channels: data.channels,
-          message: data.message,
-        };
       }
       if (data.token && data.user) {
         saveSession(data.token, data.user);
@@ -260,22 +257,13 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         body: JSON.stringify({
           ...(idToken ? { idToken } : {}),
           ...(accessToken ? { accessToken } : {}),
-          portal: "mobile",
+          portal: "web",
           mode: "login",
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
         return { success: false, error: data?.error || "Đăng nhập Google thất bại." };
-      }
-      if (data.require2FA && data.preAuthToken) {
-        return {
-          success: true,
-          require2FA: true,
-          preAuthToken: data.preAuthToken,
-          channels: data.channels,
-          message: data.message,
-        };
       }
       if (data.token && data.user) {
         saveSession(data.token, data.user);
@@ -287,21 +275,35 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
     }
   };
 
-  const verify2FA = async (preAuthToken: string, code: string, challengeId?: string) => {
+  const requestRegisterOtp = async (params: {
+    email: string;
+    phoneNumber: string;
+    channel: "EMAIL" | "ZALO";
+  }): Promise<CustomerRegisterOtpResult> => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/auth/login/verify-2fa`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/auth/register/request-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preAuthToken, code: code.trim(), challengeId }),
+        body: JSON.stringify({
+          email: params.email.trim(),
+          phoneNumber: params.phoneNumber.trim(),
+          channel: params.channel,
+          portal: "web",
+        }),
       });
       const data = await res.json();
-      if (res.ok && data.success && data.token && data.user) {
-        saveSession(data.token, data.user);
-        return { success: true };
+      if (res.ok && data.success) {
+        return {
+          success: true,
+          challengeId: data.challengeId,
+          maskedTarget: data.maskedTarget,
+          cooldownSeconds: data.cooldownSeconds || 45,
+          message: data.message,
+        };
       }
-      return { success: false, error: data?.error || "Mã xác thực OTP không chính xác." };
+      return { success: false, error: data?.error || "Không thể gửi mã OTP đăng ký." };
     } catch (e: any) {
-      return { success: false, error: e.message };
+      return { success: false, error: `Lỗi kết nối máy chủ: ${e.message}` };
     }
   };
 
@@ -315,8 +317,11 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
     if (!params.phoneNumber || params.phoneNumber.replace(/\D/g, "").length < 9) {
       return { success: false, error: "Số điện thoại di động không hợp lệ." };
     }
-    if (!params.password || params.password.length < 6) {
-      return { success: false, error: "Mật khẩu phải có ít nhất 6 ký tự." };
+    if (!params.password || params.password.length < 8) {
+      return { success: false, error: "Mật khẩu phải có ít nhất 8 ký tự." };
+    }
+    if (!params.otpCode || params.otpCode.trim().length !== 6) {
+      return { success: false, error: "Vui lòng nhập mã xác thực OTP 6 chữ số." };
     }
 
     try {
@@ -330,7 +335,10 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
           password: params.password,
           address: params.address?.trim() || "",
           province: params.province || "Hà Nội",
-          portal: "mobile",
+          portal: "web",
+          otpCode: params.otpCode.trim(),
+          otpChallengeId: params.otpChallengeId,
+          otpChannel: params.otpChannel,
         }),
       });
       const data = await res.json();
@@ -354,7 +362,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         body: JSON.stringify({
           ...(idToken ? { idToken } : {}),
           ...(accessToken ? { accessToken } : {}),
-          portal: "mobile",
+          portal: "web",
           mode: "register",
           phoneNumber,
         }),
@@ -387,6 +395,14 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
   };
 
   const logout = () => {
+    const activeToken =
+      typeof window !== "undefined" ? localStorage.getItem(CUSTOMER_TOKEN_KEY) : null;
+    if (activeToken) {
+      fetch(`${getApiBaseUrl()}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${activeToken}` },
+      }).catch(() => {});
+    }
     try {
       googleLogout();
       const g = (window as any)?.google?.accounts?.id;
@@ -409,7 +425,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         isLoading,
         login,
         loginWithGoogle,
-        verify2FA,
+        requestRegisterOtp,
         register,
         registerWithGoogle,
         refreshProfile,

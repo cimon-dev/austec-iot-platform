@@ -143,7 +143,7 @@ export default function WelcomePortalPage() {
           <span className="text-slate-300 dark:text-slate-700">•</span>
           <div className="flex items-center gap-1.5">
             <Server className="w-3.5 h-3.5 text-indigo-500" />
-            <span className="font-mono text-[11px]">MQTT TLS Port 8883 • 142ms</span>
+            <span className="font-mono text-[11px]">Austec IoT Cloud Gateway</span>
           </div>
         </div>
 

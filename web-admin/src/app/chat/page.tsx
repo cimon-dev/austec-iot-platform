@@ -43,7 +43,7 @@ function CustomerChatContent() {
   const consultProduct = searchParams.get("consult") || "";
   const queryDeviceHw = searchParams.get("device") || "";
   const queryDeviceName = searchParams.get("deviceName") || "";
-  const { user } = useCustomerAuth();
+  const { user, token } = useCustomerAuth();
   const { allDevicesWithEnergySamples: devices } = useCustomerIoT();
 
   const [leftTab, setLeftTab] = useState<"chats" | "tickets">("chats");
@@ -194,13 +194,13 @@ function CustomerChatContent() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  // Persistent Realtime WebSocket for both CSKH Live & Direct/Group Conversations
+  // Persistent Realtime WebSocket for both CSKH Live & Direct/Group Conversations (JWT Authenticated)
   useEffect(() => {
-    if (!user || typeof window === "undefined") return;
+    if (!user || !token || typeof window === "undefined") return;
     let active = true;
 
     try {
-      const ws = new WebSocket(getWsChatUrl());
+      const ws = new WebSocket(getWsChatUrl(token));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -208,6 +208,7 @@ function CustomerChatContent() {
         ws.send(
           JSON.stringify({
             type: "JOIN",
+            token,
             role: "CUSTOMER",
             customerId: user.id,
             customerName: user.fullName,

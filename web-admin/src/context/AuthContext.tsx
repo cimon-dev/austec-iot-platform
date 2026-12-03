@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter } from "next/navigation";
 import { googleLogout } from "@react-oauth/google";
 import { getApiBaseUrl } from "./apiConfig";
+import { clearCachedStepUpToken } from "@/components/StepUpVerifyModal";
 
 export interface AuthUser {
   id: string;
@@ -60,6 +61,25 @@ export interface RegisterParams {
   password: string;
   department?: string;
   company?: string;
+  otpCode?: string;
+  otpChallengeId?: string;
+  otpChannel?: "EMAIL" | "ZALO";
+}
+
+export interface RequestRegisterOtpParams {
+  email: string;
+  phoneNumber: string;
+  channel: "EMAIL" | "ZALO";
+}
+
+export interface RequestRegisterOtpResult {
+  success: boolean;
+  challengeId?: string;
+  maskedTarget?: string;
+  cooldownSeconds?: number;
+  existingCustomerUpgrade?: boolean;
+  message?: string;
+  error?: string;
 }
 
 export interface LoginResult {
@@ -80,6 +100,7 @@ interface AuthContextType {
   login: (params: LoginParams) => Promise<LoginResult>;
   loginWithGoogle: (idToken?: string, accessToken?: string) => Promise<LoginResult>;
   verifyAdmin2FA: (preAuthToken: string, code: string, challengeId?: string) => Promise<{ success: boolean; error?: string }>;
+  requestRegisterOtp: (params: RequestRegisterOtpParams) => Promise<RequestRegisterOtpResult>;
   register: (params: RegisterParams) => Promise<{ success: boolean; pendingApproval?: boolean; message?: string; error?: string }>;
   registerWithGoogle: (idToken?: string, extra?: { phoneNumber?: string; department?: string; company?: string; accessToken?: string }) => Promise<{ success: boolean; pendingApproval?: boolean; message?: string; error?: string }>;
   refreshUser: () => Promise<void>;
@@ -152,8 +173,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(`${getApiBaseUrl()}/api/auth/me`, {
         headers: { Authorization: `Bearer ${savedToken}` },
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         clearSession();
+        clearCachedStepUpToken();
         if (
           typeof window !== "undefined" &&
           window.location.pathname.startsWith("/admin") &&
@@ -173,9 +195,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           data.user.adminPortalStatus === "NONE"
         ) {
           clearSession();
+          clearCachedStepUpToken();
           return;
         }
         saveSession(savedToken, data.user);
+      } else {
+        clearSession();
+        clearCachedStepUpToken();
       }
     } catch (err) {
       console.warn("[AuthContext] Không kết nối được API làm mới phiên:", err);
@@ -354,6 +380,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const requestRegisterOtp = async (
+    params: RequestRegisterOtpParams
+  ): Promise<RequestRegisterOtpResult> => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/auth/register/request-otp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: params.email.trim(),
+          phoneNumber: params.phoneNumber.trim(),
+          channel: params.channel,
+          portal: "admin",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        return {
+          success: true,
+          challengeId: data.challengeId,
+          maskedTarget: data.maskedTarget,
+          cooldownSeconds: data.cooldownSeconds || 45,
+          existingCustomerUpgrade: Boolean(data.existingCustomerUpgrade),
+          message: data.message,
+        };
+      }
+      return { success: false, error: data?.error || "Không thể gửi mã OTP đăng ký." };
+    } catch (netErr: any) {
+      return { success: false, error: `Lỗi kết nối máy chủ: ${netErr.message}` };
+    }
+  };
+
   const register = async (params: RegisterParams) => {
     if (!params.fullName || params.fullName.trim().length < 2) {
       return { success: false, error: "Họ và tên không được để trống." };
@@ -364,8 +421,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!params.phoneNumber || params.phoneNumber.replace(/\D/g, "").length < 9) {
       return { success: false, error: "Số điện thoại di động không hợp lệ." };
     }
-    if (!params.password || params.password.length < 6) {
-      return { success: false, error: "Mật khẩu phải có ít nhất 6 ký tự." };
+    if (!params.password || params.password.length < 8) {
+      return { success: false, error: "Mật khẩu phải có ít nhất 8 ký tự." };
     }
 
     try {
@@ -380,6 +437,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           department: params.department?.trim(),
           company: params.company?.trim(),
           portal: "admin",
+          otpCode: params.otpCode?.trim(),
+          otpChallengeId: params.otpChallengeId,
+          otpChannel: params.otpChannel,
         }),
       });
       const data = await res.json();
@@ -429,6 +489,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    const activeToken =
+      typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") : null;
+    if (activeToken) {
+      fetch(`${getApiBaseUrl()}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${activeToken}` },
+      }).catch(() => {});
+    }
+    clearCachedStepUpToken();
     try {
       googleLogout();
       const g = (window as any)?.google?.accounts?.id;
@@ -451,6 +520,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         loginWithGoogle,
         verifyAdmin2FA,
+        requestRegisterOtp,
         register,
         registerWithGoogle,
         refreshUser,

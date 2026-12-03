@@ -14,7 +14,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isAdminAuthRoute = pathname === "/admin/login" || pathname === "/admin/register";
-  const isPublicStandaloneRoute = pathname === "/protocol" || pathname.startsWith("/protocol/");
+  const isDevProtocolEnabled =
+    process.env.NODE_ENV !== "production" ||
+    process.env.NEXT_PUBLIC_ENABLE_DEV_PROTOCOL === "true";
+  const isPublicStandaloneRoute =
+    isDevProtocolEnabled &&
+    (pathname === "/protocol" || pathname.startsWith("/protocol/"));
 
   useEffect(() => {
     if (!isAdminRoute) return;

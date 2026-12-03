@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GoogleSignInButtonGroup } from "@/components/GoogleSignInButtonGroup";
@@ -16,10 +16,14 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
+  ArrowLeft,
   Loader2,
   Sun,
   Moon,
   Languages,
+  MessageSquare,
+  KeyRound,
+  CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -43,10 +47,11 @@ const PROVINCES = [
 
 export default function CustomerRegisterPage() {
   const router = useRouter();
-  const { register, registerWithGoogle, authConfig } = useCustomerAuth();
+  const { requestRegisterOtp, register, registerWithGoogle, authConfig } = useCustomerAuth();
   const { language, setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
+  const [step, setStep] = useState<"form" | "otp">("form");
   const [fullName, setFullName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [email, setEmail] = useState("");
@@ -55,17 +60,100 @@ export default function CustomerRegisterPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // Registration OTP state (independent cooldown per channel)
+  const [otpChannel, setOtpChannel] = useState<"EMAIL" | "ZALO">("EMAIL");
+  const [otpChallengeId, setOtpChallengeId] = useState<string | undefined>(undefined);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSentMsg, setOtpSentMsg] = useState<string | null>(null);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const googleClientId =
     authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+  const zaloAvailable = Boolean(authConfig.zaloOtpEnabled);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
+
+  const validateForm = (): string | null => {
+    if (!fullName.trim() || fullName.trim().length < 2) {
+      return "Vui lòng nhập họ và tên đầy đủ.";
+    }
+    if (!phoneNumber.trim() || phoneNumber.replace(/\D/g, "").length < 9) {
+      return "Số điện thoại không hợp lệ.";
+    }
+    if (!email.trim() || !email.includes("@")) {
+      return "Địa chỉ email không đúng định dạng.";
+    }
+    if (password.length < 8) {
+      return "Mật khẩu phải có ít nhất 8 ký tự.";
+    }
+    if (password !== confirmPassword) {
+      return "Mật khẩu nhập lại không khớp.";
+    }
+    return null;
+  };
+
+  const handleSendOtp = async (ch: "EMAIL" | "ZALO" = otpChannel, ignoreCooldown = false) => {
+    if (!ignoreCooldown && cooldowns[ch] > 0) return false;
+    setErrorMsg(null);
+    setIsSendingOtp(true);
+    try {
+      const res = await requestRegisterOtp({
+        email: email.trim(),
+        phoneNumber: phoneNumber.trim(),
+        channel: ch,
+      });
+      if (res.success) {
+        setOtpChannel(ch);
+        setOtpChallengeId(res.challengeId);
+        setOtpSentMsg(res.message || `Đã gửi mã OTP tới ${res.maskedTarget || (ch === "EMAIL" ? email : phoneNumber)}`);
+        setCooldowns((prev) => ({ ...prev, [ch]: res.cooldownSeconds || 45 }));
+        toast.success(res.message || "Đã gửi mã OTP xác thực!");
+        return true;
+      }
+      setErrorMsg(res.error || "Không thể gửi mã OTP.");
+      return false;
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
+  const handleFormNext = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (password !== confirmPassword) {
-      setErrorMsg("Mật khẩu nhập lại không khớp.");
+    const err = validateForm();
+    if (err) {
+      setErrorMsg(err);
+      return;
+    }
+    const ok = await handleSendOtp(otpChannel, true);
+    if (ok) {
+      setOtpCode("");
+      setStep("otp");
+    }
+  };
+
+  const handleConfirmRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (otpCode.trim().length !== 6) {
+      setErrorMsg("Vui lòng nhập đủ mã xác thực OTP gồm 6 chữ số.");
       return;
     }
     setIsLoading(true);
@@ -77,12 +165,15 @@ export default function CustomerRegisterPage() {
         password,
         address,
         province,
+        otpCode: otpCode.trim(),
+        otpChallengeId,
+        otpChannel,
       });
       if (res.success) {
-        toast.success("Đăng ký tài khoản thành công! Vui lòng đăng nhập.");
-        router.push("/login");
+        toast.success("Đăng ký tài khoản thành công!");
+        router.push("/");
       } else {
-        setErrorMsg(res.error || "Không thể đăng ký tài khoản.");
+        setErrorMsg(res.error || "Không thể hoàn tất đăng ký tài khoản.");
       }
     } finally {
       setIsLoading(false);
@@ -122,12 +213,18 @@ export default function CustomerRegisterPage() {
       <div className="w-full max-w-lg mx-auto my-8 p-6 sm:p-8 rounded-2xl border border-[#E2E6EC] dark:border-[#252D3A] bg-white dark:bg-[#151A22] shadow-xl space-y-5">
         <div>
           <h1 className="text-xl font-extrabold">
-            {language === "vi" ? "Tạo tài khoản Gia chủ Austec" : "Create Austec Home Account"}
+            {step === "form"
+              ? language === "vi"
+                ? "Tạo tài khoản Gia chủ Austec"
+                : "Create Austec Home Account"
+              : "Xác thực OTP đăng ký tài khoản"}
           </h1>
           <p className="text-xs text-[#525D6F] dark:text-[#9BA4B2] mt-1">
-            {language === "vi"
-              ? "Tài khoản dùng chung trên cả phiên bản Web và ứng dụng di động Austec Green Technology."
-              : "One account for both Austec Web and Mobile App."}
+            {step === "form"
+              ? language === "vi"
+                ? "Tài khoản dùng chung trên cả phiên bản Web và ứng dụng di động Austec Green Technology."
+                : "One account for both Austec Web and Mobile App."
+              : "Nhập mã OTP 6 chữ số đã gửi tới Gmail hoặc Zalo để kích hoạt tài khoản ngay."}
           </p>
         </div>
 
@@ -137,227 +234,361 @@ export default function CustomerRegisterPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} autoComplete="off" className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-              Họ và tên gia chủ *
-            </label>
-            <div className="relative">
-              <User className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-              <input
-                type="text"
-                name="customer_reg_name"
-                autoComplete="off"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Nhập họ và tên"
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Số điện thoại *
-              </label>
-              <div className="relative">
-                <Phone className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-                <input
-                  type="tel"
-                  name="customer_reg_phone"
-                  autoComplete="off"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="Nhập số điện thoại"
-                  className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                  required
-                />
+        {step === "form" ? (
+          <>
+            <form onSubmit={handleFormNext} autoComplete="off" className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                  Họ và tên gia chủ *
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                  <input
+                    type="text"
+                    name="customer_reg_name"
+                    autoComplete="off"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Nhập họ và tên"
+                    className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                </div>
               </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Email nhận mã OTP *
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-                <input
-                  type="email"
-                  name="customer_reg_email"
-                  autoComplete="off"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Nhập địa chỉ email"
-                  className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                  required
-                />
-              </div>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Tỉnh / Thành
-              </label>
-              <select
-                value={province}
-                onChange={(e) => setProvince(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Số điện thoại *
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                    <input
+                      type="tel"
+                      name="customer_reg_phone"
+                      autoComplete="off"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="Nhập số điện thoại"
+                      className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                      required
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Email nhận mã OTP *
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                    <input
+                      type="email"
+                      name="customer_reg_email"
+                      autoComplete="off"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Nhập địa chỉ email"
+                      className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Tỉnh / Thành
+                  </label>
+                  <select
+                    value={province}
+                    onChange={(e) => setProvince(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="">Chọn tỉnh / thành phố</option>
+                    {PROVINCES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Địa chỉ lắp đặt
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                    <input
+                      type="text"
+                      name="customer_reg_address"
+                      autoComplete="off"
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Nhập địa chỉ lắp đặt"
+                      className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Mật khẩu (≥ 8 ký tự) *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="customer_reg_password"
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Tối thiểu 8 ký tự"
+                      className="w-full pl-10 pr-9 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2.5 top-2.5 text-[#7B8596]"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
+                    Nhập lại mật khẩu *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="customer_reg_confirm"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Nhập lại mật khẩu"
+                      className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5 text-[#525D6F] dark:text-[#9BA4B2]">
+                  Kênh nhận mã xác thực OTP *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOtpChannel("EMAIL")}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      otpChannel === "EMAIL"
+                        ? "border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400"
+                        : "border-[#E2E6EC] dark:border-[#252D3A]"
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Gmail OTP</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!zaloAvailable}
+                    onClick={() => zaloAvailable && setOtpChannel("ZALO")}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45 ${
+                      !zaloAvailable
+                        ? "cursor-not-allowed border-[#E2E6EC] dark:border-[#252D3A]"
+                        : otpChannel === "ZALO"
+                        ? "border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400 cursor-pointer"
+                        : "border-[#E2E6EC] dark:border-[#252D3A] cursor-pointer"
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>{zaloAvailable ? "Zalo OTP" : "Zalo (chưa bật)"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSendingOtp}
+                className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
-                <option value="">Chọn tỉnh / thành phố</option>
-                {PROVINCES.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Địa chỉ lắp đặt
-              </label>
-              <div className="relative">
-                <MapPin className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-                <input
-                  type="text"
-                  name="customer_reg_address"
-                  autoComplete="off"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Nhập địa chỉ lắp đặt"
-                  className="w-full pl-10 pr-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-          </div>
+                {isSendingOtp ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Đang gửi mã OTP...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Gửi mã OTP & Tiếp tục</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Mật khẩu (≥ 6 ký tự) *
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  name="customer_reg_password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
-                  className="w-full pl-10 pr-9 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                  required
+            <div className="pt-2 flex flex-col items-center gap-2.5">
+              <span className="text-[11px] text-[#7B8596]">Hoặc đăng ký nhanh bằng Google</span>
+              {googleClientId ? (
+                <GoogleSignInButtonGroup
+                  onIdToken={async (cred) => {
+                    if (!cred) return;
+                    const res = await registerWithGoogle(cred, phoneNumber);
+                    if (res.success) {
+                      toast.success("Đăng ký bằng Google thành công!");
+                      router.push("/");
+                    } else {
+                      setErrorMsg(res.error || "Lỗi đăng ký Google.");
+                    }
+                  }}
+                  onAccessToken={async (at) => {
+                    if (!at) return;
+                    const res = await registerWithGoogle(undefined, phoneNumber, at);
+                    if (res.success) {
+                      toast.success("Đăng ký bằng Google thành công!");
+                      router.push("/");
+                    } else {
+                      setErrorMsg(res.error || "Lỗi đăng ký Google.");
+                    }
+                  }}
+                  onError={() => setErrorMsg("Lỗi kết nối Google.")}
+                  theme={theme === "dark" ? "filled_black" : "outline"}
+                  width="380"
+                  text="signup_with"
+                  switchLabel="Hoặc chọn tài khoản Google khác"
+                  disabled={isLoading || isSendingOtp}
                 />
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-2.5 text-[#7B8596]"
+                  onClick={() =>
+                    toast.info(
+                      "Chưa cấu hình Google Client ID từ Backend hoặc biến môi trường."
+                    )
+                  }
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#F6F7F9] dark:bg-[#1C232E] border border-[#E2E6EC] dark:border-[#252D3A] text-xs font-semibold flex items-center justify-center gap-2.5 cursor-pointer"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  <span>Đăng ký bằng Google</span>
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <form onSubmit={handleConfirmRegister} autoComplete="off" className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOtpChannel("EMAIL");
+                  if (cooldowns.EMAIL === 0 && !isSendingOtp) handleSendOtp("EMAIL");
+                }}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  otpChannel === "EMAIL"
+                    ? "border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400"
+                    : "border-[#E2E6EC] dark:border-[#252D3A]"
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Gmail OTP</span>
+              </button>
+              <button
+                type="button"
+                disabled={!zaloAvailable}
+                onClick={() => {
+                  if (!zaloAvailable) return;
+                  setOtpChannel("ZALO");
+                  if (cooldowns.ZALO === 0 && !isSendingOtp) handleSendOtp("ZALO");
+                }}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45 ${
+                  !zaloAvailable
+                    ? "cursor-not-allowed border-[#E2E6EC] dark:border-[#252D3A]"
+                    : otpChannel === "ZALO"
+                    ? "border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-400 cursor-pointer"
+                    : "border-[#E2E6EC] dark:border-[#252D3A] cursor-pointer"
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Zalo OTP</span>
+              </button>
+            </div>
+
+            {otpSentMsg && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{otpSentMsg}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold mb-1.5 text-[#525D6F] dark:text-[#9BA4B2]">
+                Nhập mã OTP (6 chữ số)
+              </label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
+                  <input
+                    type="text"
+                    name="register_otp_code"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoFocus
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Nhập 6 chữ số"
+                    className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm font-mono tracking-widest focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isSendingOtp || cooldowns[otpChannel] > 0}
+                  onClick={() => handleSendOtp(otpChannel)}
+                  className="px-3.5 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] text-xs font-semibold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {isSendingOtp
+                    ? "Đang gửi..."
+                    : cooldowns[otpChannel] > 0
+                    ? `${cooldowns[otpChannel]}s`
+                    : "Gửi lại"}
                 </button>
               </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1 text-[#525D6F] dark:text-[#9BA4B2]">
-                Nhập lại mật khẩu *
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 absolute left-3.5 top-3 text-[#7B8596]" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  name="customer_reg_confirm"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Nhập lại mật khẩu"
-                  className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm focus:outline-none focus:border-blue-500"
-                  required
-                />
-              </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep("form");
+                  setErrorMsg(null);
+                }}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Sửa thông tin</span>
+              </button>
+              <button
+                type="submit"
+                disabled={isLoading || otpCode.trim().length !== 6}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                {isLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <span>Xác nhận & Tạo tài khoản</span>
+                    <CheckCircle2 className="w-4 h-4" />
+                  </>
+                )}
+              </button>
             </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <span>Đăng ký tài khoản</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
-
-        <div className="pt-2 flex flex-col items-center gap-2.5">
-          <span className="text-[11px] text-[#7B8596]">Hoặc đăng ký nhanh bằng Google</span>
-          {googleClientId ? (
-            <GoogleSignInButtonGroup
-              onIdToken={async (cred) => {
-                if (!cred) return;
-                const res = await registerWithGoogle(cred, phoneNumber);
-                if (res.success) {
-                  toast.success("Đăng ký bằng Google thành công!");
-                  router.push("/");
-                } else {
-                  setErrorMsg(res.error || "Lỗi đăng ký Google.");
-                }
-              }}
-              onAccessToken={async (at) => {
-                if (!at) return;
-                const res = await registerWithGoogle(undefined, phoneNumber, at);
-                if (res.success) {
-                  toast.success("Đăng ký bằng Google thành công!");
-                  router.push("/");
-                } else {
-                  setErrorMsg(res.error || "Lỗi đăng ký Google.");
-                }
-              }}
-              onError={() => setErrorMsg("Lỗi kết nối Google.")}
-              theme={theme === "dark" ? "filled_black" : "outline"}
-              width="380"
-              text="signup_with"
-              switchLabel="Hoặc chọn tài khoản Google khác"
-              disabled={isLoading}
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() =>
-                toast.info(
-                  "Chưa cấu hình Google Client ID từ Backend hoặc biến môi trường. Vui lòng kiểm tra cấu hình máy chủ."
-                )
-              }
-              className="w-full py-2.5 px-4 rounded-xl bg-[#F6F7F9] dark:bg-[#1C232E] border border-[#E2E6EC] dark:border-[#252D3A] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-2.5 transition cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                />
-              </svg>
-              <span>Đăng ký bằng Google</span>
-            </button>
-          )}
-        </div>
+          </form>
+        )}
 
         <div className="pt-3 border-t border-[#E2E6EC] dark:border-[#252D3A] text-center text-xs">
           <span className="text-[#525D6F] dark:text-[#9BA4B2]">Đã có tài khoản? </span>
@@ -373,4 +604,3 @@ export default function CustomerRegisterPage() {
     </div>
   );
 }
-

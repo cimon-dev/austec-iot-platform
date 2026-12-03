@@ -28,13 +28,21 @@ export default function CustomerForgotPasswordPage() {
   const [sentMsg, setSentMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
     return () => clearInterval(t);
-  }, [cooldown]);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,8 +58,11 @@ export default function CustomerForgotPasswordPage() {
       const data = await res.json();
       if (res.ok && data.success) {
         setChannels(data.channels);
+        setCooldowns({ EMAIL: 0, ZALO: 0 });
         setStep("verify");
-        await requestResetOtp("EMAIL");
+        if (!data.channels?.zalo?.available) {
+          await requestResetOtp("EMAIL", true);
+        }
       } else {
         setErrorMsg(data.error || "Không tìm thấy tài khoản tương ứng.");
       }
@@ -62,7 +73,8 @@ export default function CustomerForgotPasswordPage() {
     }
   };
 
-  const requestResetOtp = async (ch: "EMAIL" | "ZALO" = selectedChannel) => {
+  const requestResetOtp = async (ch: "EMAIL" | "ZALO" = selectedChannel, ignoreCooldown = false) => {
+    if (!ignoreCooldown && cooldowns[ch] > 0) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
@@ -76,9 +88,10 @@ export default function CustomerForgotPasswordPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        setSelectedChannel(ch);
         setChallengeId(data.challengeId);
         setSentMsg(data.message || `Đã gửi mã OTP qua ${ch}`);
-        setCooldown(data.cooldownSeconds || 45);
+        setCooldowns((prev) => ({ ...prev, [ch]: data.cooldownSeconds || 45 }));
         toast.success("Đã gửi mã xác thực OTP!");
       } else {
         setErrorMsg(data.error || "Không thể gửi mã OTP.");
@@ -96,8 +109,8 @@ export default function CustomerForgotPasswordPage() {
       setErrorMsg("Vui lòng nhập đủ 6 chữ số OTP.");
       return;
     }
-    if (newPassword.length < 6) {
-      setErrorMsg("Mật khẩu mới phải có ít nhất 6 ký tự.");
+    if (newPassword.length < 8) {
+      setErrorMsg("Mật khẩu mới phải có ít nhất 8 ký tự.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -239,11 +252,11 @@ export default function CustomerForgotPasswordPage() {
                 />
                 <button
                   type="button"
-                  disabled={cooldown > 0 || isLoading}
+                  disabled={cooldowns[selectedChannel] > 0 || isLoading}
                   onClick={() => requestResetOtp(selectedChannel)}
                   className="px-3 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
-                  {cooldown > 0 ? `${cooldown}s` : "Gửi lại"}
+                  {cooldowns[selectedChannel] > 0 ? `${cooldowns[selectedChannel]}s` : "Gửi mã"}
                 </button>
               </div>
             </div>
@@ -258,7 +271,7 @@ export default function CustomerForgotPasswordPage() {
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
+                  placeholder="Nhập mật khẩu mới (tối thiểu 8 ký tự)"
                   className="w-full pl-10 pr-3.5 py-2 rounded-xl border border-[#E2E6EC] dark:border-[#252D3A] bg-[#F6F7F9] dark:bg-[#1C232E] text-sm"
                   required
                 />

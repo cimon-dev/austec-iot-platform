@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useCustomerAuth } from "@/customer/context/CustomerAuthContext";
-import { DEFAULT_STORE_PRODUCTS } from "@/customer/context/CustomerIoTContext";
 import { customerApi } from "@/customer/services/customer-api-client";
 import {
   ProductItem,
@@ -29,7 +28,7 @@ export default function CustomerShopPage() {
   const router = useRouter();
   const { user } = useCustomerAuth();
 
-  const [products, setProducts] = useState<ProductItem[]>(DEFAULT_STORE_PRODUCTS);
+  const [products, setProducts] = useState<ProductItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [activeProduct, setActiveProduct] = useState<ProductItem | null>(null);

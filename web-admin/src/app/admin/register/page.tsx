@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { GoogleLogin } from "@react-oauth/google";
 import { toast } from "sonner";
+import { GoogleSignInButtonGroup } from "@/components/GoogleSignInButtonGroup";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -17,18 +17,23 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowRight,
+  ArrowLeft,
   Sun,
   Moon,
   Languages,
   Clock,
   Building2,
+  MessageSquare,
+  KeyRound,
+  Loader2,
 } from "lucide-react";
 
 export default function RegisterPage() {
-  const { register, registerWithGoogle, authConfig } = useAuth();
+  const { requestRegisterOtp, register, registerWithGoogle, authConfig } = useAuth();
   const { language, setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
+  const [step, setStep] = useState<"form" | "otp">("form");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -37,17 +42,40 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(true);
+
+  const [otpChannel, setOtpChannel] = useState<"EMAIL" | "ZALO">("EMAIL");
+  const [otpChallengeId, setOtpChallengeId] = useState<string | undefined>(undefined);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSentMsg, setOtpSentMsg] = useState<string | null>(null);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingSuccessMsg, setPendingSuccessMsg] = useState<string | null>(null);
 
   const googleClientId =
     authConfig.googleWebClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+  const zaloAvailable = Boolean(authConfig.zaloOtpEnabled);
+
+  useEffect(() => {
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
 
   const getPasswordStrength = () => {
     if (!password) return 0;
     let score = 0;
-    if (password.length >= 6) score += 1;
+    if (password.length >= 8) score += 1;
     if (password.length >= 8 && /[A-Z]/.test(password)) score += 1;
     if (/[0-9]/.test(password)) score += 1;
     if (/[^A-Za-z0-9]/.test(password)) score += 1;
@@ -56,12 +84,43 @@ export default function RegisterPage() {
 
   const strength = getPasswordStrength();
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSendOtp = async (ch: "EMAIL" | "ZALO" = otpChannel, ignoreCooldown = false) => {
+    if (!ignoreCooldown && cooldowns[ch] > 0) return { ok: false, upgrade: false };
+    setErrorMessage(null);
+    setIsSendingOtp(true);
+    try {
+      const res = await requestRegisterOtp({
+        email: email.trim(),
+        phoneNumber: phoneNumber.trim(),
+        channel: ch,
+      });
+      if (res.success) {
+        if (res.existingCustomerUpgrade) {
+          return { ok: true, upgrade: true };
+        }
+        setOtpChannel(ch);
+        setOtpChallengeId(res.challengeId);
+        setOtpSentMsg(
+          res.message ||
+            `Đã gửi mã OTP tới ${res.maskedTarget || (ch === "EMAIL" ? email : phoneNumber)}`
+        );
+        setCooldowns((prev) => ({ ...prev, [ch]: res.cooldownSeconds || 45 }));
+        toast.success(res.message || "Đã gửi mã OTP xác thực!");
+        return { ok: true, upgrade: false };
+      }
+      setErrorMessage(res.error || "Không thể gửi mã OTP.");
+      return { ok: false, upgrade: false };
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
+  const handleFormNext = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    if (password.length < 6) {
-      setErrorMessage("Mật khẩu phải có ít nhất 6 ký tự.");
+    if (password.length < 8) {
+      setErrorMessage("Mật khẩu phải có ít nhất 8 ký tự.");
       return;
     }
     if (password !== confirmPassword) {
@@ -73,6 +132,47 @@ export default function RegisterPage() {
       return;
     }
 
+    const otpResult = await handleSendOtp(otpChannel, true);
+    if (!otpResult.ok) return;
+
+    // Tài khoản khách hàng đã có sẵn -> gửi luôn yêu cầu nâng cấp quyền CSKH (backend kiểm tra mật khẩu hiện tại)
+    if (otpResult.upgrade) {
+      setIsLoading(true);
+      try {
+        const res = await register({
+          fullName,
+          email,
+          phoneNumber,
+          password,
+          department,
+        });
+        if (res.success) {
+          setPendingSuccessMsg(
+            res.message ||
+              "Đã gửi yêu cầu bổ sung quyền Cổng Quản Trị (CSKH) cho tài khoản hiện tại. Vui lòng chờ Quản trị viên phê duyệt."
+          );
+        } else {
+          setErrorMessage(res.error || "Không thể gửi yêu cầu cấp quyền CSKH.");
+        }
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    setOtpCode("");
+    setStep("otp");
+  };
+
+  const handleConfirmRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (otpCode.trim().length !== 6) {
+      setErrorMessage("Vui lòng nhập đủ mã OTP 6 chữ số.");
+      return;
+    }
+
     setIsLoading(true);
     try {
       const res = await register({
@@ -81,6 +181,9 @@ export default function RegisterPage() {
         phoneNumber,
         password,
         department,
+        otpCode: otpCode.trim(),
+        otpChallengeId,
+        otpChannel,
       });
 
       if (res.success) {
@@ -98,8 +201,8 @@ export default function RegisterPage() {
     }
   };
 
-  const handleGoogleRegister = async (credential?: string) => {
-    if (!credential) {
+  const handleGoogleRegister = async (credential?: string, accessToken?: string) => {
+    if (!credential && !accessToken) {
       setErrorMessage("Không nhận được mã xác thực từ Google.");
       return;
     }
@@ -109,6 +212,7 @@ export default function RegisterPage() {
       const res = await registerWithGoogle(credential, {
         phoneNumber: phoneNumber.trim() || undefined,
         department: department.trim() || undefined,
+        accessToken,
       });
       if (res.success) {
         setPendingSuccessMsg(
@@ -161,11 +265,12 @@ export default function RegisterPage() {
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 text-left space-y-1">
               <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Vai trò mặc định: Nhân viên CSKH</span>
+                <span>Vai trò đăng ký: Nhân viên CSKH</span>
               </div>
               <p>
-                Sau khi Quản trị viên bấm <strong>Phê duyệt</strong> trong mục{" "}
-                <em>Quản lý Cán bộ quản trị</em>, bạn có thể đăng nhập ngay bằng Email/Mật khẩu hoặc Google.
+                Chỉ <strong>Quản trị viên (ADMIN)</strong> mới có quyền phê duyệt trong mục{" "}
+                <em>Quản lý Cán bộ quản trị</em>. Nếu bạn là khách hàng đã có tài khoản, quyền sử
+                dụng thiết bị trên App &amp; Web khách hàng vẫn hoạt động bình thường trong lúc chờ duyệt.
               </p>
             </div>
             <Link
@@ -183,14 +288,23 @@ export default function RegisterPage() {
                 <UserPlus className="w-6 h-6" />
               </div>
               <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                Đăng Ký Tài Khoản Nhân Viên CSKH
+                {step === "form"
+                  ? "Đăng Ký Tài Khoản Nhân Viên CSKH"
+                  : "Xác Thực OTP Đăng Ký CSKH"}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Tài khoản CSKH đăng ký mới sẽ cần <strong>Quản trị viên phê duyệt</strong> trước khi kích hoạt.
-                <br />
-                <span className="text-[11px] text-slate-400">
-                  (Khách hàng sử dụng thiết bị vui lòng đăng ký trực tiếp trên ứng dụng di động Austec Green Technology)
-                </span>
+                {step === "form" ? (
+                  <>
+                    Tài khoản CSKH đăng ký mới cần xác thực OTP và chờ{" "}
+                    <strong>Quản trị viên (ADMIN) phê duyệt</strong> trước khi kích hoạt.
+                    <br />
+                    <span className="text-[11px] text-slate-400">
+                      (Khách hàng đã có tài khoản đăng ký tại đây sẽ gửi yêu cầu bổ sung quyền CSKH)
+                    </span>
+                  </>
+                ) : (
+                  "Nhập mã xác thực 6 chữ số đã gửi qua Gmail hoặc Zalo để gửi hồ sơ đăng ký CSKH."
+                )}
               </p>
             </div>
 
@@ -201,249 +315,384 @@ export default function RegisterPage() {
               </div>
             )}
 
-            {/* Quick Register with Google */}
-            <div className="space-y-3">
-              {googleClientId ? (
-                <div className="flex justify-center">
-                  <GoogleLogin
-                    onSuccess={(res) => handleGoogleRegister(res.credential)}
-                    onError={() => setErrorMessage("Đăng ký bằng Google thất bại hoặc đã bị hủy.")}
-                    theme={theme === "dark" ? "filled_black" : "outline"}
-                    size="large"
-                    width="420"
-                    text="signup_with"
-                  />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    toast.info(
-                      "Điền GOOGLE_WEB_CLIENT_ID trong backend/.env để kích hoạt đăng ký CSKH bằng Google."
-                    )
-                  }
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2.5 transition cursor-pointer"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+            {step === "form" ? (
+              <>
+                <div className="space-y-3">
+                  {googleClientId ? (
+                    <GoogleSignInButtonGroup
+                      onIdToken={(cred) => handleGoogleRegister(cred, undefined)}
+                      onAccessToken={(at) => handleGoogleRegister(undefined, at)}
+                      onError={() =>
+                        setErrorMessage("Đăng ký bằng Google thất bại hoặc đã bị hủy.")
+                      }
+                      theme={theme === "dark" ? "filled_black" : "outline"}
+                      width="420"
+                      text="signup_with"
+                      switchLabel="Hoặc chọn tài khoản Google khác"
+                      disabled={isLoading || isSendingOtp}
                     />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                    />
-                  </svg>
-                  <span>Đăng ký CSKH bằng Google (Chờ điền key .env)</span>
-                </button>
-              )}
-
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
-                <span className="bg-white dark:bg-slate-900 px-3 text-[10px] text-slate-400 uppercase font-semibold shrink-0">
-                  Hoặc đăng ký bằng Email công vụ
-                </span>
-                <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Họ và tên đầy đủ *
-                </label>
-                <input
-                  type="text"
-                  name="cskh_reg_fullname"
-                  autoComplete="off"
-                  required
-                  placeholder="Nhập họ và tên"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Địa chỉ Email *
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="email"
-                      name="cskh_reg_email"
-                      autoComplete="off"
-                      required
-                      placeholder="Nhập địa chỉ email công vụ"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Số điện thoại *
-                  </label>
-                  <div className="relative">
-                    <Smartphone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="tel"
-                      name="cskh_reg_phone"
-                      autoComplete="off"
-                      required
-                      placeholder="Nhập số điện thoại"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Phòng ban / Bộ phận công tác
-                </label>
-                <div className="relative">
-                  <Building2 className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                  <input
-                    type="text"
-                    name="cskh_reg_department"
-                    autoComplete="off"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="Nhập phòng ban hoặc bộ phận công tác"
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Mật khẩu *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      name="cskh_reg_password"
-                      autoComplete="new-password"
-                      required
-                      placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      onClick={() =>
+                        toast.info(
+                          "Điền GOOGLE_WEB_CLIENT_ID trong backend/.env để kích hoạt đăng ký CSKH bằng Google."
+                        )
+                      }
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2.5 cursor-pointer"
                     >
-                      {showPassword ? (
-                        <EyeOff className="w-3.5 h-3.5" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
+                      <span>Đăng ký CSKH bằng Google</span>
+                    </button>
+                  )}
+
+                  <div className="relative flex items-center justify-center">
+                    <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
+                    <span className="bg-white dark:bg-slate-900 px-3 text-[10px] text-slate-400 uppercase font-semibold shrink-0">
+                      Hoặc đăng ký bằng Email công vụ
+                    </span>
+                    <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleFormNext} autoComplete="off" className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Họ và tên đầy đủ *
+                    </label>
+                    <input
+                      type="text"
+                      name="cskh_reg_fullname"
+                      autoComplete="off"
+                      required
+                      placeholder="Nhập họ và tên"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Địa chỉ Email *
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type="email"
+                          name="cskh_reg_email"
+                          autoComplete="off"
+                          required
+                          placeholder="Nhập địa chỉ email công vụ"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Số điện thoại *
+                      </label>
+                      <div className="relative">
+                        <Smartphone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type="tel"
+                          name="cskh_reg_phone"
+                          autoComplete="off"
+                          required
+                          placeholder="Nhập số điện thoại"
+                          value={phoneNumber}
+                          onChange={(e) => setPhoneNumber(e.target.value)}
+                          className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Phòng ban / Bộ phận công tác
+                    </label>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        name="cskh_reg_department"
+                        autoComplete="off"
+                        value={department}
+                        onChange={(e) => setDepartment(e.target.value)}
+                        placeholder="Nhập phòng ban hoặc bộ phận công tác"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Mật khẩu (≥ 8 ký tự) *
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          name="cskh_reg_password"
+                          autoComplete="new-password"
+                          required
+                          placeholder="Tối thiểu 8 ký tự"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Xác nhận mật khẩu *
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          name="cskh_reg_confirm"
+                          autoComplete="new-password"
+                          required
+                          placeholder="Nhập lại mật khẩu"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {password && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">Độ mạnh mật khẩu:</span>
+                        <span
+                          className={`font-bold ${
+                            strength <= 1
+                              ? "text-rose-500"
+                              : strength <= 2
+                              ? "text-amber-500"
+                              : "text-emerald-500"
+                          }`}
+                        >
+                          {strength <= 1 ? "Yếu" : strength <= 2 ? "Trung bình" : "An toàn"}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 h-1">
+                        {[1, 2, 3, 4].map((stepIdx) => (
+                          <div
+                            key={stepIdx}
+                            className={`h-full rounded-full transition-all ${
+                              strength >= stepIdx
+                                ? strength <= 1
+                                  ? "bg-rose-500"
+                                  : strength <= 2
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-500"
+                                : "bg-slate-200 dark:bg-slate-800"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                      Kênh nhận mã OTP xác thực *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOtpChannel("EMAIL")}
+                        className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                          otpChannel === "EMAIL"
+                            ? "border-cyan-500 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400"
+                            : "border-slate-200 dark:border-slate-800"
+                        }`}
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Gmail OTP</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!zaloAvailable}
+                        onClick={() => zaloAvailable && setOtpChannel("ZALO")}
+                        className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45 ${
+                          !zaloAvailable
+                            ? "cursor-not-allowed border-slate-200 dark:border-slate-800"
+                            : otpChannel === "ZALO"
+                            ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400 cursor-pointer"
+                            : "border-slate-200 dark:border-slate-800 cursor-pointer"
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>{zaloAvailable ? "Zalo OTP" : "Zalo (chưa bật)"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      id="terms"
+                      checked={agreeTerms}
+                      onChange={(e) => setAgreeTerms(e.target.checked)}
+                      className="rounded border-slate-300 dark:border-slate-700 text-cyan-600 focus:ring-cyan-500"
+                    />
+                    <label htmlFor="terms" className="cursor-pointer">
+                      Tôi đồng ý với quy định bảo mật dữ liệu nội bộ của Austec
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSendingOtp || isLoading}
+                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-cyan-600 dark:hover:bg-cyan-500 text-white text-xs font-bold transition-all shadow-md hover:shadow-cyan-500/20 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSendingOtp || isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Đang xử lý...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Gửi mã OTP & Tiếp tục</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <form onSubmit={handleConfirmRegister} autoComplete="off" className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpChannel("EMAIL");
+                      if (cooldowns.EMAIL === 0 && !isSendingOtp) handleSendOtp("EMAIL");
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      otpChannel === "EMAIL"
+                        ? "border-cyan-500 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400"
+                        : "border-slate-200 dark:border-slate-800"
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Gmail OTP</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!zaloAvailable}
+                    onClick={() => {
+                      if (!zaloAvailable) return;
+                      setOtpChannel("ZALO");
+                      if (cooldowns.ZALO === 0 && !isSendingOtp) handleSendOtp("ZALO");
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45 ${
+                      !zaloAvailable
+                        ? "cursor-not-allowed border-slate-200 dark:border-slate-800"
+                        : otpChannel === "ZALO"
+                        ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400 cursor-pointer"
+                        : "border-slate-200 dark:border-slate-800 cursor-pointer"
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Zalo OTP</span>
+                  </button>
+                </div>
+
+                {otpSentMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{otpSentMsg}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                    Mã xác thực OTP (6 chữ số)
+                  </label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <KeyRound className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        name="admin_reg_otp"
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoFocus
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                        placeholder="Nhập 6 chữ số"
+                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-sm font-mono tracking-widest"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSendingOtp || cooldowns[otpChannel] > 0}
+                      onClick={() => handleSendOtp(otpChannel)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {isSendingOtp
+                        ? "Đang gửi..."
+                        : cooldowns[otpChannel] > 0
+                        ? `${cooldowns[otpChannel]}s`
+                        : "Gửi lại"}
                     </button>
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Xác nhận mật khẩu *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      name="cskh_reg_confirm"
-                      autoComplete="new-password"
-                      required
-                      placeholder="Nhập lại mật khẩu"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 focus:border-cyan-500 transition-all shadow-sm"
-                    />
-                  </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep("form");
+                      setErrorMessage(null);
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Sửa thông tin</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLoading || otpCode.trim().length !== 6}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-cyan-600 dark:hover:bg-cyan-500 text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <>
+                        <span>Xác nhận & Gửi yêu cầu CSKH</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
                 </div>
-              </div>
-
-              {password && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-500">Độ mạnh mật khẩu:</span>
-                    <span
-                      className={`font-bold ${
-                        strength <= 1
-                          ? "text-rose-500"
-                          : strength <= 2
-                          ? "text-amber-500"
-                          : "text-emerald-500"
-                      }`}
-                    >
-                      {strength <= 1 ? "Yếu" : strength <= 2 ? "Trung bình" : "An toàn"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5 h-1">
-                    {[1, 2, 3, 4].map((stepIdx) => (
-                      <div
-                        key={stepIdx}
-                        className={`h-full rounded-full transition-all ${
-                          strength >= stepIdx
-                            ? strength <= 1
-                              ? "bg-rose-500"
-                              : strength <= 2
-                              ? "bg-amber-500"
-                              : "bg-emerald-500"
-                            : "bg-slate-200 dark:bg-slate-800"
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 pt-1 text-xs text-slate-600 dark:text-slate-400">
-                <input
-                  type="checkbox"
-                  id="terms"
-                  checked={agreeTerms}
-                  onChange={(e) => setAgreeTerms(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-700 text-cyan-600 focus:ring-cyan-500"
-                />
-                <label htmlFor="terms" className="cursor-pointer">
-                  Tôi đồng ý với quy định bảo mật dữ liệu nội bộ của Austec
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-cyan-600 dark:hover:bg-cyan-500 text-white text-xs font-bold transition-all shadow-md hover:shadow-cyan-500/20 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-              >
-                {isLoading ? (
-                  <span>Đang gửi yêu cầu đăng ký...</span>
-                ) : (
-                  <>
-                    <span>Gửi Yêu Cầu Đăng Ký CSKH</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </form>
+              </form>
+            )}
 
             <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
               <span>Đã có tài khoản được phê duyệt? </span>

@@ -103,322 +103,8 @@ export const AUSTEC_CATEGORIES: CategoryMeta[] = [
   },
 ];
 
-export const DEFAULT_STORE_PRODUCTS: ProductItem[] = [
-  {
-    id: "PROD-01",
-    name: "Cửa Cuốn Austec Titadoor A900 Super",
-    categoryTag: "Cửa Cuốn",
-    subtitle: "Nhôm định hình 6063 T6 • Khe thoáng thông minh",
-    price: 18500000,
-    originalPrice: 21000000,
-    rating: 4.9,
-    reviewsCount: 142,
-    imagePath: "/logo-app.webp",
-    warrantyText: "Bảo hành chính hãng 24 tháng theo Hardware ID",
-    highlights: [
-      "Sơn tĩnh điện cao cấp AkzoNobel chống bay màu 10 năm",
-      "Tích hợp cảm biến tự dừng & đảo chiều khi gặp vật cản",
-      "Bo mạch thông minh hỗ trợ kết nối kép WiFi + Bluetooth BLE",
-      "Vận hành siêu êm với gioăng cao su giảm chấn 2 chiều",
-    ],
-    specs: {
-      "Độ dày nan cửa": "1.4mm - 1.8mm",
-      "Chất liệu": "Hợp kim nhôm tiêu chuẩn quốc tế 6063-T6",
-      "Màu sắc": "Ghi sần / Cafe ánh kim / Vàng kem",
-      "Chuẩn kết nối": "BLE 5.0 + WiFi 2.4GHz + RF 433MHz Rolling Code",
-    },
-  },
-  {
-    id: "PROD-02",
-    name: "Khóa Cửa Thông Minh Masaru Titan X1 Pro",
-    categoryTag: "Khóa Thông Minh",
-    subtitle: "Nhận diện khuôn mặt 3D FaceID • Vân tay FPC Thụy Điển",
-    price: 8900000,
-    originalPrice: 10500000,
-    rating: 5.0,
-    reviewsCount: 98,
-    imagePath: "/logo-app.webp",
-    warrantyText: "Bảo hành 1 đổi 1 trong 24 tháng",
-    highlights: [
-      "Mở khóa 6 trong 1: FaceID 3D, Vân tay, Mã số ảo, Thẻ từ, App, Khóa cơ",
-      "Chuông hình quan sát ban đêm góc siêu rộng 160 độ",
-      "Thân khóa hợp kim Titan nguyên khối chống cưa cắt tuyệt đối",
-      "Pin Lithium sạc lại dung lượng cao 5000mAh",
-    ],
-    specs: {
-      "Dung lượng lưu trữ": "100 Khuôn mặt, 100 Vân tay, 100 Mật mã",
-      "Độ dày cửa phù hợp": "40mm - 120mm (Cửa gỗ, cửa chống cháy)",
-      "Nguồn điện": "Pin sạc Polymer Lithium 7.4V Type-C",
-      "Cảnh báo": "Báo động đột nhập, cạy khóa, nhập sai mã 5 lần",
-    },
-  },
-  {
-    id: "PROD-03",
-    name: "Bộ Lưu Điện Sin Chuẩn Austec Pro 1200VA",
-    categoryTag: "Lưu Điện UPS",
-    subtitle: "Sóng Sin chuẩn 220V • Xả bảo dưỡng tự động thông minh",
-    price: 4500000,
-    originalPrice: 5200000,
-    rating: 4.8,
-    reviewsCount: 76,
-    imagePath: "/logo-app.webp",
-    warrantyText: "Bảo hành 24 tháng ắc quy & bo mạch",
-    highlights: [
-      "Công nghệ sóng Sin tinh khiết bảo vệ tuyệt đối mô tơ cửa",
-      "Thời gian lưu điện lên đến 48 giờ sau khi mất điện lưới",
-      "Tính năng tự xả bảo dưỡng pin định kỳ kéo dài tuổi thọ gấp 2 lần",
-      "Hiển thị điện áp và % pin trực tiếp trên App & Web Austec",
-    ],
-    specs: {
-      "Công suất": "1200VA / 900W",
-      "Điện áp vào/ra": "220V ± 5% (50Hz)",
-      "Dung lượng ắc quy": "2x 12V / 12Ah kín khí chuyên dụng",
-      "Hiệu suất chuyển đổi": "≥ 95%",
-    },
-  },
-  {
-    id: "PROD-04",
-    name: "Mô Tơ Cửa Cuốn Austec Turbo 800KG",
-    categoryTag: "Động Cơ & Bo Mạch",
-    subtitle: "Lõi đồng 100% • Tích hợp phanh điện từ kép an toàn",
-    price: 7200000,
-    originalPrice: 8000000,
-    rating: 4.9,
-    reviewsCount: 115,
-    imagePath: "/logo-app.webp",
-    warrantyText: "Bảo hành 24 tháng chính hãng",
-    highlights: [
-      "Động cơ dây đồng chịu nhiệt cao 180 độ C",
-      "Hệ thống bánh răng hành tinh thép gia cường chống mài mòn",
-      "Tích hợp sẵn rơ-le chống kẹt và bộ tiếp nhận mã nhảy chống dò mã",
-      "Dễ dàng tích hợp với cảm biến khói báo cháy tự động mở cửa thoát hiểm",
-    ],
-    specs: {
-      "Sức nâng danh định": "800 kg",
-      "Công suất động cơ": "480W",
-      "Tốc độ kéo": "12 vòng/phút",
-      "Bộ điều khiển": "Hỗ trợ 20 remote mã nhảy 433MHz",
-    },
-  },
-  {
-    id: "PROD-05",
-    name: "Trạm Cảm Biến Môi Trường Austec MultiSensor M1",
-    categoryTag: "Cảm Biến",
-    subtitle: "Đo nhiệt độ, độ ẩm, chất lượng không khí AQI PM2.5",
-    price: 1250000,
-    originalPrice: 1600000,
-    rating: 4.7,
-    reviewsCount: 52,
-    imagePath: "/logo-app.webp",
-    warrantyText: "Bảo hành 12 tháng chính hãng",
-    highlights: [
-      "Cảm biến Sensirion Thụy Sĩ độ chính xác cực cao",
-      "Cập nhật dữ liệu thời gian thực theo từng giây lên Cloud",
-      "Tự động kích hoạt thông gió hoặc hạ cửa hé khi trời nồm ẩm",
-    ],
-    specs: {
-      "Dải nhiệt độ": "-10°C đến +60°C (±0.2°C)",
-      "Dải độ ẩm": "0% đến 100% RH (±2%)",
-      "Giao thức": "Zigbee 3.0 / BLE Mesh",
-    },
-  },
-];
-
-function createMockSmartMetter(): DeviceItem {
-  return {
-    id: "mock_smartmetter_1",
-    hardwareId: "SmartMetter_A834",
-    name: "Công tơ điện tử chống giật",
-    modelName: "SmartMetter Pro",
-    modelCode: "SmartMetter",
-    category: "energyManage",
-    roomName: "Tủ điện tổng",
-    badgeText: "CHỐNG GIẬT",
-    deviceNumber: "834",
-    isOnline: true,
-    warrantyUntil: "2029-12-31",
-    warrantyCode: "EW-METER-834",
-    userRole: "owner",
-    canControl: true,
-    canViewHistory: true,
-    canChildLock: true,
-    canConfig: true,
-    ownerName: "Chủ nhà",
-    currentProperties: {
-      kwh: 123.45,
-      voltage_v: 220.5,
-      current_a: 12.4,
-      power_kw: 2.73,
-      power_status: "ON",
-      is_meter_on: true,
-      power_limit_w: 4500,
-      relay_cut: false,
-    },
-    assignedProperties: [],
-    subscriptionType: "PERPETUAL",
-    subscriptionStatus: "ACTIVE",
-    installationAddress: "Tủ điện tổng - Tầng 1",
-    locationLat: 21.028511,
-    locationLng: 105.854167,
-    positionPercent: 0,
-    isChildLockActive: false,
-    isMoving: false,
-    movingDirection: "stop",
-    openTimeoutSeconds: 23,
-    closeTimeoutSeconds: 20,
-    isAutoScheduleActive: false,
-    isAccessLimitActive: false,
-    accessStartTime: "08:00",
-    accessEndTime: "18:00",
-    accessDays: [true, true, true, true, true, true, true],
-    rfRemoteCount: 0,
-    motorCurrentA: 12.4,
-    acVoltage: 220.5,
-    deviceIp: "192.168.1.140",
-    isRelayOn: true,
-    brightnessPercent: 100,
-    subChannels: [true],
-    powerWatt: 2730,
-    isRecording: false,
-    isAlarmActive: false,
-    streamResolution: "",
-    temperature: 32.0,
-    humidity: 60.0,
-    airQualityAqi: 25,
-    batteryPercent: 100,
-    batteryVoltage: 220.5,
-    isDischarging: false,
-    currentPowerKw: 2.73,
-    aiStatus: "Active",
-    isLocked: false,
-    lastUnlockUser: "",
-    auditLogs: [],
-  };
-}
-
-function createMockBms(): DeviceItem {
-  return {
-    id: "mock_bms_1",
-    hardwareId: "BMS_52V150AH",
-    name: "Hệ thống Pin BMS Lithium",
-    modelName: "Austec Smart BMS 16S",
-    modelCode: "BMS_16S_150A",
-    category: "energyManage",
-    roomName: "Phòng kỹ thuật",
-    badgeText: "16S 150A",
-    deviceNumber: "150",
-    isOnline: true,
-    warrantyUntil: "2029-06-30",
-    warrantyCode: "EW-BMS-150A",
-    userRole: "owner",
-    canControl: true,
-    canViewHistory: true,
-    canChildLock: false,
-    canConfig: true,
-    ownerName: "Chủ nhà",
-    currentProperties: {
-      soc_percent: 95,
-      capacity_current_ah: 142.5,
-      capacity_total_ah: 150.0,
-      status_tag: "ĐANG XẢ",
-      total_voltage: 52.8,
-      avg_cell_voltage: 3.3,
-      current_a: -68.5,
-      current_limit_a: 150.0,
-      power_kw: 3.62,
-      temp_c: 34.5,
-      delta_v: 0.012,
-      cell_count: 16,
-      cells: [
-        { cell: 1, v: 3.301, a: -0.39, r: 3.559, status: "NORMAL" },
-        { cell: 2, v: 3.301, a: -0.35, r: 3.594, status: "NORMAL" },
-        { cell: 3, v: 3.301, a: -0.38, r: 3.596, status: "NORMAL" },
-        { cell: 4, v: 3.301, a: -0.28, r: 3.466, status: "NORMAL" },
-        { cell: 5, v: 3.301, a: -0.8, r: 3.582, status: "NORMAL" },
-        { cell: 6, v: 3.301, a: -0.35, r: 3.471, status: "WARN" },
-        { cell: 7, v: 3.301, a: -0.35, r: 3.592, status: "NORMAL" },
-        { cell: 8, v: 3.301, a: -0.6, r: 3.343, status: "NORMAL" },
-        { cell: 9, v: 3.301, a: -1.65, r: 1.35, status: "NORMAL" },
-        { cell: 10, v: 3.301, a: -0.35, r: 3.535, status: "NORMAL" },
-        { cell: 11, v: 3.301, a: -0.38, r: 3.596, status: "NORMAL" },
-        { cell: 12, v: 3.301, a: -0.75, r: 3.532, status: "WARN" },
-        { cell: 13, v: 3.301, a: -0.28, r: 3.466, status: "NORMAL" },
-        { cell: 14, v: 3.301, a: -0.38, r: 3.559, status: "NORMAL" },
-        { cell: 15, v: 3.301, a: -1.88, r: 1.38, status: "NORMAL" },
-        { cell: 16, v: 3.301, a: 0.66, r: 3.272, status: "NORMAL" },
-      ],
-      faults: [
-        {
-          time: "13:42:10",
-          code: "ERR_04",
-          desc: "Quá dòng xả (Discharge Overcurrent: -68.5A)",
-          level: "Nghiêm trọng",
-          status: "Đang lỗi",
-        },
-        {
-          time: "13:38:05",
-          code: "WARN_02",
-          desc: "Quá áp Cell 8 (Cell 8 Overvoltage: 3.650V)",
-          level: "Cảnh báo",
-          status: "Đang lỗi",
-        },
-        {
-          time: "13:15:22",
-          code: "WARN_05",
-          desc: "Chênh lệch điện áp cao (Delta V > 0.050V)",
-          level: "Cảnh báo",
-          status: "Đang lỗi",
-        },
-        {
-          time: "10:20:00",
-          code: "ERR_01",
-          desc: "Nhiệt độ MOS cao (High MOS Temp: 65.0°C)",
-          level: "Nghiêm trọng",
-          status: "Đã khắc phục",
-        },
-      ],
-    },
-    assignedProperties: [],
-    subscriptionType: "PERPETUAL",
-    subscriptionStatus: "ACTIVE",
-    installationAddress: "Phòng kỹ thuật năng lượng",
-    locationLat: 21.028511,
-    locationLng: 105.854167,
-    positionPercent: 0,
-    isChildLockActive: false,
-    isMoving: false,
-    movingDirection: "stop",
-    openTimeoutSeconds: 23,
-    closeTimeoutSeconds: 20,
-    isAutoScheduleActive: false,
-    isAccessLimitActive: false,
-    accessStartTime: "08:00",
-    accessEndTime: "18:00",
-    accessDays: [true, true, true, true, true, true, true],
-    rfRemoteCount: 0,
-    motorCurrentA: 68.5,
-    acVoltage: 52.8,
-    deviceIp: "192.168.1.142",
-    isRelayOn: true,
-    brightnessPercent: 100,
-    subChannels: [true],
-    powerWatt: 3620,
-    isRecording: false,
-    isAlarmActive: false,
-    streamResolution: "",
-    temperature: 34.5,
-    humidity: 55.0,
-    airQualityAqi: 20,
-    batteryPercent: 95,
-    batteryVoltage: 52.8,
-    isDischarging: true,
-    currentPowerKw: 3.62,
-    aiStatus: "Active",
-    isLocked: false,
-    lastUnlockUser: "",
-    auditLogs: [],
-  };
-}
+// Không sử dụng sản phẩm mẫu hardcode — luôn lấy danh sách sản phẩm thật từ PostgreSQL (/api/shop/products)
+export const DEFAULT_STORE_PRODUCTS: ProductItem[] = [];
 
 export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ sở hữu"): DeviceItem {
   const hwId = String(d.hardwareId ?? d.id ?? "");
@@ -601,16 +287,26 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
     props.is_relay_on === true || props.relay_state === "ON" || props.state === "ON"
   );
 
-  const roleStr = String(d.roleInHome ?? d.userRole ?? "OWNER").toUpperCase();
+  const roleStr = String(d.roleInHome ?? d.userRole ?? "GUEST").toUpperCase();
   const uRole: FamilyRole =
-    roleStr === "GUEST"
-      ? "guest"
+    roleStr === "OWNER"
+      ? "owner"
       : roleStr === "MEMBER" || roleStr === "FAMILY"
         ? "member"
-        : "owner";
+        : "guest";
 
-  const canControl = d.canControl !== false && d.can_control !== false;
-  const canViewHistory = d.canViewHistory !== false && d.can_view_history !== false;
+  const canControl =
+    d.canControl !== undefined
+      ? Boolean(d.canControl)
+      : d.can_control !== undefined
+        ? Boolean(d.can_control)
+        : uRole === "owner";
+  const canViewHistory =
+    d.canViewHistory !== undefined
+      ? Boolean(d.canViewHistory)
+      : d.can_view_history !== undefined
+        ? Boolean(d.can_view_history)
+        : uRole === "owner";
   const canChildLock =
     Boolean(d.canChildLock || d.can_child_lock) || uRole === "owner";
   const canConfig = Boolean(d.canConfig || d.can_config) || uRole === "owner";
@@ -670,9 +366,9 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
     canChildLock,
     canConfig,
     positionPercent: pos,
-    batteryPercent: Number(props.battery_pct ?? 95),
-    motorCurrentA: Number(props.motor_current ?? 2.4),
-    acVoltage: Number(props.ac_voltage ?? 220.0),
+    batteryPercent: Number(props.battery_pct ?? props.soc_percent ?? 0),
+    motorCurrentA: Number(props.motor_current ?? props.current_a ?? 0),
+    acVoltage: Number(props.ac_voltage ?? props.now_voltage ?? props.voltage ?? 0),
     isChildLockActive: Boolean(props.is_child_lock),
     isLocked: Boolean(props.is_locked),
     isRelayOn,
@@ -685,36 +381,34 @@ export function parseDeviceFromJson(d: any, fallbackOwnerName: string = "Chủ s
     accessDays,
     ownerName: String(d.ownerName ?? fallbackOwnerName),
     ownerId: d.ownerId ?? d.owner_id,
-    warrantyUntil: warrantyRaw.length >= 10 ? warrantyRaw.slice(0, 10) : "2028-10-23",
+    warrantyUntil: warrantyRaw.length >= 10 ? warrantyRaw.slice(0, 10) : "",
     warrantyCode: String(
       d.warrantyCode ?? `EW-${hwId.replace(/-/g, "").toUpperCase()}-24M`
     ),
     subscriptionType: String(d.subscriptionType ?? "LIMITED"),
-    subscriptionExpiresAt: String(d.subscriptionExpiresAt ?? "2028-10-23"),
+    subscriptionExpiresAt: String(d.subscriptionExpiresAt ?? ""),
     subscriptionStatus: String(d.subscriptionStatus ?? "ACTIVE"),
-    locationLat: Number(d.lat ?? d.locationLat ?? d.location_lat ?? 21.028511),
-    locationLng: Number(d.lng ?? d.locationLng ?? d.location_lng ?? 105.854167),
+    locationLat: Number(d.lat ?? d.locationLat ?? d.location_lat ?? 0),
+    locationLng: Number(d.lng ?? d.locationLng ?? d.location_lng ?? 0),
     isMoving: false,
     movingDirection: "stop",
-    rfRemoteCount: Number(props.rf_count ?? 3),
-    deviceIp: String(d.ipAddress ?? props.ip ?? "192.168.1.135"),
+    rfRemoteCount: Number(props.rf_remote_count ?? props.rf_count ?? 0),
+    deviceIp: String(d.ipAddress ?? props.ip ?? ""),
     linkedCameraHwId: props.linked_camera_hw_id,
-    brightnessPercent: Number(props.brightness ?? 100),
-    subChannels: Array.isArray(props.sub_channels)
-      ? props.sub_channels
-      : [true, false, true, true],
-    powerWatt: Number(props.power_w ?? 65.0),
-    isRecording: true,
+    brightnessPercent: Number(props.brightness ?? 0),
+    subChannels: Array.isArray(props.sub_channels) ? props.sub_channels : [],
+    powerWatt: Number(props.now_power ?? props.power_w ?? 0),
+    isRecording: Boolean(props.is_recording),
     isAlarmActive: Boolean(props.is_alarm),
-    streamResolution: "4K HDR NightVision",
-    temperature: Number(props.temperature ?? props.temp_c ?? 28.5),
-    humidity: Number(props.humidity ?? 64.0),
-    airQualityAqi: Number(props.aqi ?? 28),
-    batteryVoltage: Number(props.total_voltage ?? 26.2),
+    streamResolution: String(props.stream_resolution ?? ""),
+    temperature: Number(props.temperature ?? props.temp_c ?? 0),
+    humidity: Number(props.humidity ?? 0),
+    airQualityAqi: Number(props.aqi ?? 0),
+    batteryVoltage: Number(props.total_voltage ?? 0),
     isDischarging: Boolean(props.is_discharging),
-    currentPowerKw: Number(props.power_kw ?? 2.73),
-    aiStatus: "AI Core Active",
-    lastUnlockUser: "Chủ nhà",
+    currentPowerKw: Number(props.power_kw ?? 0),
+    aiStatus: String(props.ai_status ?? ""),
+    lastUnlockUser: String(props.last_unlock_user ?? ""),
     auditLogs: Array.isArray(d.auditLogs) ? d.auditLogs : [],
   };
 }
@@ -749,14 +443,9 @@ interface CustomerIoTContextType {
 
 const CustomerIoTContext = createContext<CustomerIoTContextType | undefined>(undefined);
 
-const MOCK_SMART_METTER = createMockSmartMetter();
-const MOCK_BMS = createMockBms();
-
 export function CustomerIoTProvider({ children }: { children: React.ReactNode }) {
   const { user, token, isAuthenticated } = useCustomerAuth();
   const [devices, setDevices] = useState<DeviceItem[]>([]);
-  const [mockMeterState, setMockMeterState] = useState<DeviceItem>(MOCK_SMART_METTER);
-  const [mockBmsState, setMockBmsState] = useState<DeviceItem>(MOCK_BMS);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [isLoadingDevices, setIsLoadingDevices] = useState<boolean>(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
@@ -765,11 +454,7 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const devicesRef = useRef<DeviceItem[]>(devices);
-  const mockMeterRef = useRef<DeviceItem>(mockMeterState);
-  const mockBmsRef = useRef<DeviceItem>(mockBmsState);
   devicesRef.current = devices;
-  mockMeterRef.current = mockMeterState;
-  mockBmsRef.current = mockBmsState;
 
   const cacheKey = `austec_cached_user_devices_${user?.id || "guest"}`;
 
@@ -871,31 +556,30 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
     };
   }, [cacheKey, isAuthenticated, refreshDevices, refreshNotifications]);
 
-  // Realtime WebSocket for DEVICE_STATE_CHANGE
+  // Realtime WebSocket for DEVICE_STATE_CHANGE (xác thực bắt buộc bằng JWT)
   useEffect(() => {
-    if (!isAuthenticated || typeof window === "undefined") return;
+    if (!isAuthenticated || !token || typeof window === "undefined") return;
 
     let active = true;
 
     const connectWs = () => {
       if (!active) return;
       try {
-        const ws = new WebSocket(getWsChatUrl());
+        const ws = new WebSocket(getWsChatUrl(token));
         wsRef.current = ws;
 
         ws.onopen = () => {
           if (!active) return;
           setWsConnected(true);
-          if (user?.id) {
-            ws.send(
-              JSON.stringify({
-                type: "JOIN",
-                role: "CUSTOMER",
-                customerId: user.id,
-                customerName: user.fullName,
-              })
-            );
-          }
+          ws.send(
+            JSON.stringify({
+              type: "JOIN",
+              token,
+              role: "CUSTOMER",
+              customerId: user?.id,
+              customerName: user?.fullName,
+            })
+          );
         };
 
         ws.onmessage = (event) => {
@@ -908,7 +592,7 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
               setDevices((prev) =>
                 prev.map((dev) => {
                   const devHw = dev.hardwareId.trim().toLowerCase();
-                  if (devHw !== targetHw && !devHw.endsWith(targetHw) && !targetHw.endsWith(devHw)) {
+                  if (devHw !== targetHw) {
                     return dev;
                   }
                   const nextOnline =
@@ -921,12 +605,17 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
                     typeof st.position_percent === "number"
                       ? st.position_percent
                       : dev.positionPercent;
+                  const nextChildLock =
+                    typeof st.is_child_lock === "boolean"
+                      ? st.is_child_lock
+                      : dev.isChildLockActive;
 
                   return {
                     ...dev,
                     isOnline: nextOnline,
                     isRelayOn: nextRelay,
                     positionPercent: nextPos,
+                    isChildLockActive: nextChildLock,
                     currentProperties: {
                       ...dev.currentProperties,
                       ...st,
@@ -934,6 +623,13 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
                   };
                 })
               );
+            } else if (
+              msg &&
+              (msg.type === "MEMBER_REVOKED" ||
+                msg.type === "DEVICE_DELETED" ||
+                msg.type === "MEMBER_ADDED")
+            ) {
+              refreshDevices();
             }
           } catch {
             // ignore malformed
@@ -970,72 +666,25 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
         }
       }
     };
-  }, [isAuthenticated, user?.fullName, user?.id]);
+  }, [isAuthenticated, token, user?.fullName, user?.id, refreshDevices]);
 
   const getDevicesByCategory = useCallback(
     (category: DeviceCategory): DeviceItem[] => {
-      const realDevices = devices.filter((d) => d.category === category);
-      if (category === "energyManage") {
-        const result = [...realDevices];
-        const hasSmartMeter = result.some(
-          (d) =>
-            d.modelCode.includes("SmartMetter") ||
-            d.hardwareId.toUpperCase().includes("SMARTMETTER") ||
-            d.hardwareId.toUpperCase().includes("SMARTMETER") ||
-            d.hardwareId.toUpperCase().includes("CONGTO") ||
-            d.name.toLowerCase().includes("công tơ")
-        );
-        if (!hasSmartMeter) {
-          result.unshift(mockMeterState);
-        }
-        const hasBms = result.some(
-          (d) =>
-            d.modelCode.toUpperCase().includes("BMS") ||
-            d.hardwareId.toUpperCase().includes("BMS") ||
-            d.name.toLowerCase().includes("bms")
-        );
-        if (!hasBms) {
-          result.push(mockBmsState);
-        }
-        return result;
-      }
-      return realDevices;
+      return devices.filter((d) => d.category === category);
     },
-    [devices, mockBmsState, mockMeterState]
+    [devices]
   );
 
-  const allDevicesWithEnergySamples = React.useMemo(() => {
-    const energyDevs = getDevicesByCategory("energyManage");
-    const nonEnergyDevs = devices.filter((d) => d.category !== "energyManage");
-    return [...nonEnergyDevs, ...energyDevs];
-  }, [devices, getDevicesByCategory]);
+  // Giữ nguyên tên field cho tương thích UI nhưng KHÔNG chèn thiết bị mock
+  const allDevicesWithEnergySamples = devices;
 
   const findByHardwareId = useCallback(
     (hardwareId: string): DeviceItem | undefined => {
       if (!hardwareId) return undefined;
       const norm = hardwareId.trim().toLowerCase();
-      const cleanNorm = norm.replace(/amtuong-|at-|-/g, "");
-
-      for (const d of devicesRef.current) {
-        const dNorm = d.hardwareId.trim().toLowerCase();
-        const dClean = dNorm.replace(/amtuong-|at-|-/g, "");
-        if (
-          dNorm === norm ||
-          dClean === cleanNorm ||
-          dNorm.endsWith(cleanNorm) ||
-          norm.endsWith(dClean)
-        ) {
-          return d;
-        }
-      }
-
-      if (norm.includes("smartmetter") || cleanNorm.includes("smartmetter")) {
-        return mockMeterRef.current;
-      }
-      if (norm.includes("bms") || cleanNorm.includes("bms")) {
-        return mockBmsRef.current;
-      }
-      return undefined;
+      return devicesRef.current.find(
+        (d) => d.hardwareId.trim().toLowerCase() === norm
+      );
     },
     []
   );
@@ -1170,42 +819,37 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
         normalizedParams.power_limit = normalizedParams.power_limit_w;
       }
 
-      const isMockEnergy =
-        hardwareId === MOCK_SMART_METTER.hardwareId || hardwareId === MOCK_BMS.hardwareId;
+      try {
+        const res = await customerApi.post("/api/devices/control", {
+          hardwareId,
+          command: beAction,
+          action: beAction,
+          parameters: normalizedParams,
+        });
 
-      if (!isMockEnergy) {
-        try {
-          const res = await customerApi.post("/api/devices/control", {
-            hardwareId,
-            command: beAction,
-            action: beAction,
-            parameters: normalizedParams,
-          });
+        if (res.cryptoSignature) cryptoSig = String(res.cryptoSignature);
+        if (typeof res.latencyMs === "number") netLatency = res.latencyMs;
 
-          if (res.cryptoSignature) cryptoSig = String(res.cryptoSignature);
-          if (typeof res.latencyMs === "number") netLatency = res.latencyMs;
-
-          const innerOk = !res.result || res.result.success !== false;
-          if (!res.success || !innerOk) {
-            return {
-              success: false,
-              latencyMs: netLatency,
-              message:
-                res.error ||
-                res.result?.message ||
-                res.message ||
-                "Thiết bị không phản hồi. Vui lòng kiểm tra kết nối.",
-              cryptoSignature: cryptoSig,
-            };
-          }
-        } catch (err: any) {
+        const innerOk = !res.result || res.result.success !== false;
+        if (!res.success || !innerOk) {
           return {
             success: false,
-            latencyMs: Date.now() - startTime,
-            message: err.message || "Không thể kết nối máy chủ điều khiển.",
+            latencyMs: netLatency,
+            message:
+              res.error ||
+              res.result?.message ||
+              res.message ||
+              "Thiết bị không phản hồi. Vui lòng kiểm tra kết nối.",
             cryptoSignature: cryptoSig,
           };
         }
+      } catch (err: any) {
+        return {
+          success: false,
+          latencyMs: Date.now() - startTime,
+          message: err.message || "Không thể kết nối máy chủ điều khiển.",
+          cryptoSignature: cryptoSig,
+        };
       }
 
       // Stream / snapshot commands don't mutate device list state — skip setDevices to avoid unnecessary re-renders
@@ -1235,35 +879,6 @@ export function CustomerIoTProvider({ children }: { children: React.ReactNode })
         "0"
       )}`;
       const actor = user?.fullName || "Chủ nhà";
-
-      // Update mock energy devices if targeted
-      if (hardwareId === MOCK_SMART_METTER.hardwareId) {
-        setMockMeterState((prev) => {
-          const nextProps = { ...prev.currentProperties };
-          if (action === "METER_POWER_ON" || action === "TURN_ON") {
-            nextProps.is_meter_on = true;
-            nextProps.power_status = "ON";
-          } else if (action === "METER_POWER_OFF" || action === "TURN_OFF") {
-            nextProps.is_meter_on = false;
-            nextProps.power_status = "OFF";
-          } else if (action === "RESET") {
-            nextProps.is_meter_on = true;
-            nextProps.power_status = "ON";
-            nextProps.alarm = null;
-          } else if (action === "CONFIG_POWER_LIMIT" && parameters?.power_limit_w) {
-            nextProps.power_limit_w = parameters.power_limit_w;
-          }
-          return { ...prev, currentProperties: nextProps };
-        });
-      } else if (hardwareId === MOCK_BMS.hardwareId) {
-        setMockBmsState((prev) => ({
-          ...prev,
-          currentProperties: {
-            ...prev.currentProperties,
-            ...(parameters || {}),
-          },
-        }));
-      }
 
       // Apply local state & motion
       if (action === "OPEN_DOOR") {

@@ -197,7 +197,12 @@ export function DeviceGeoMap({
     const connectWs = () => {
       if (isDisposed) return;
       try {
-        ws = new WebSocket(getWsChatUrl());
+        const adminToken = localStorage.getItem("austec_auth_token") || "";
+        if (!adminToken) return;
+        ws = new WebSocket(getWsChatUrl(adminToken));
+        ws.onopen = () => {
+          ws?.send(JSON.stringify({ type: "JOIN", token: adminToken }));
+        };
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);

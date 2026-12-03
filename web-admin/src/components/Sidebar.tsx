@@ -459,10 +459,10 @@ export function Sidebar() {
             <>
               <div className="flex items-center justify-between px-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>MQTT: 8883 TLS</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  <span>Austec Cloud</span>
                 </span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-bold">&lt; 0.3ms</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold">LIVE</span>
               </div>
 
               <div className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 shadow-xs">

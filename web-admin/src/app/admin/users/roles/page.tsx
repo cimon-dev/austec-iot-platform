@@ -114,14 +114,17 @@ export default function RolesManagementPage() {
   const handleSaveRoles = async () => {
     setIsSaving(true);
     try {
-      await rolesService.saveRoles(roles);
+      const res = await rolesService.saveRoles(roles);
+      if (!res.success) {
+        toast.error(res.error || "Không thể lưu thiết lập ma trận phân quyền.");
+        return;
+      }
       if (typeof window !== "undefined") {
-        localStorage.setItem("austec_user_roles", JSON.stringify(roles));
         window.dispatchEvent(new Event("austec_roles_updated"));
       }
       toast.success("Đã lưu thiết lập ma trận phân quyền thành công!");
-    } catch {
-      toast.error("Lỗi khi lưu thiết lập phân quyền.");
+    } catch (err: any) {
+      toast.error(err?.message || "Lỗi khi lưu thiết lập phân quyền.");
     } finally {
       setIsSaving(false);
     }
@@ -157,15 +160,22 @@ export default function RolesManagementPage() {
     if (!deleteTarget) return;
     setIsDeleting(true);
     try {
-      await rolesService.deleteRole(deleteTarget.id);
+      const res = await rolesService.deleteRole(deleteTarget.id);
+      if (!res.success) {
+        toast.error(res.error || "Không thể xóa vai trò.");
+        return;
+      }
       setRoles((prev) => prev.filter((r) => r.id !== deleteTarget.id));
       if (selectedRoleId === deleteTarget.id) {
         setSelectedRoleId(1);
       }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("austec_roles_updated"));
+      }
       toast.success(`Đã xóa vai trò "${deleteTarget.name}" thành công!`);
       setDeleteTarget(null);
-    } catch {
-      toast.error("Lỗi khi xóa vai trò.");
+    } catch (err: any) {
+      toast.error(err?.message || "Lỗi khi xóa vai trò.");
     } finally {
       setIsDeleting(false);
     }

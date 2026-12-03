@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCustomerIoT } from "@/customer/context/CustomerIoTContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
-import { getApiBaseUrl, setCustomApiUrl } from "@/context/apiConfig";
+import { getApiBaseUrl, isCustomApiOverrideAllowed, setCustomApiUrl } from "@/context/apiConfig";
 import { DeviceItem, getCategoryDisplayName } from "@/customer/types/device";
 import { DeviceDetailModal } from "@/customer/components/DeviceDetailModal";
 import {
@@ -36,20 +36,43 @@ export default function CustomerSettingsAndDeviceCenterPage() {
   const [newName, setNewName] = useState("");
   const [newRoom, setNewRoom] = useState("");
 
+  const allowCustomEndpoint = isCustomApiOverrideAllowed();
+
   useEffect(() => {
     setApiUrlInput(getApiBaseUrl());
-    if (typeof window !== "undefined") {
-      setMediaMtxUrlInput(
-        localStorage.getItem("austec_mediamtx_url") || "http://103.82.195.138:8889"
-      );
-    }
-  }, []);
+    const loadRuntime = async () => {
+      const saved =
+        typeof window !== "undefined" ? localStorage.getItem("austec_mediamtx_url") : null;
+      if (saved && allowCustomEndpoint) {
+        setMediaMtxUrlInput(saved);
+        return;
+      }
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/api/config/runtime`);
+        const data = await res.json();
+        if (data?.media?.webrtcBaseUrl) {
+          setMediaMtxUrlInput(String(data.media.webrtcBaseUrl));
+        }
+      } catch {
+        // ignore
+      }
+    };
+    loadRuntime();
+  }, [allowCustomEndpoint]);
 
   const handleSaveEndpointConfig = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!allowCustomEndpoint) {
+      toast.info("Cấu hình máy chủ được quản lý tự động từ hệ thống Production.");
+      return;
+    }
     setCustomApiUrl(apiUrlInput.trim() || null);
-    if (typeof window !== "undefined" && mediaMtxUrlInput.trim()) {
-      localStorage.setItem("austec_mediamtx_url", mediaMtxUrlInput.trim());
+    if (typeof window !== "undefined") {
+      if (mediaMtxUrlInput.trim()) {
+        localStorage.setItem("austec_mediamtx_url", mediaMtxUrlInput.trim());
+      } else {
+        localStorage.removeItem("austec_mediamtx_url");
+      }
     }
     toast.success("Đã lưu cấu hình kết nối máy chủ Cloud & MediaMTX");
   };
@@ -179,8 +202,8 @@ export default function CustomerSettingsAndDeviceCenterPage() {
                         <button
                           type="button"
                           onClick={() =>
-                            toast.success(
-                              `Thiết bị ${dev.name} đang chạy Firmware mới nhất (v2.14.6-OTA)`
+                            toast.info(
+                              `Thiết bị ${dev.name} (${dev.hardwareId}): OTA được quản lý tập trung từ hệ thống Austec.`
                             )
                           }
                           className="h-7 px-2.5 rounded-md border border-black/[0.08] dark:border-white/[0.08] hover:border-emerald-500 font-medium cursor-pointer"
@@ -273,29 +296,38 @@ export default function CustomerSettingsAndDeviceCenterPage() {
               <input
                 type="text"
                 value={apiUrlInput}
+                readOnly={!allowCustomEndpoint}
                 onChange={(e) => setApiUrlInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs font-mono"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs font-mono read-only:opacity-70"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium mb-1">
-                Máy chủ stream Camera MediaMTX (WebRTC :8889)
+                Máy chủ stream Camera MediaMTX (WebRTC)
               </label>
               <input
                 type="text"
                 value={mediaMtxUrlInput}
+                readOnly={!allowCustomEndpoint}
+                placeholder="Tự động đồng bộ từ máy chủ"
                 onChange={(e) => setMediaMtxUrlInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs font-mono"
+                className="w-full px-3 py-2 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F6F7F9] dark:bg-[#1C232E] text-xs font-mono read-only:opacity-70"
               />
             </div>
 
-            <button
-              type="submit"
-              className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
-            >
-              Lưu cấu hình kết nối
-            </button>
+            {allowCustomEndpoint ? (
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+              >
+                Lưu cấu hình kết nối
+              </button>
+            ) : (
+              <p className="text-[11px] text-[#7B8596]">
+                Địa chỉ kết nối được đồng bộ an toàn từ cấu hình Production của máy chủ.
+              </p>
+            )}
           </form>
         </div>
       </div>

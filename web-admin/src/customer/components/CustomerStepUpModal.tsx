@@ -28,15 +28,23 @@ export function CustomerStepUpModal({
   const [otpCode, setOtpCode] = useState("");
   const [sentMessage, setSentMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldowns, setCooldowns] = useState<{ EMAIL: number; ZALO: number }>({
+    EMAIL: 0,
+    ZALO: 0,
+  });
   const [isSending, setIsSending] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    if (cooldowns.EMAIL <= 0 && cooldowns.ZALO <= 0) return;
+    const t = setInterval(() => {
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        ZALO: Math.max(0, prev.ZALO - 1),
+      }));
+    }, 1000);
     return () => clearInterval(t);
-  }, [cooldown]);
+  }, [cooldowns.EMAIL > 0, cooldowns.ZALO > 0]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -44,18 +52,25 @@ export function CustomerStepUpModal({
     setError(null);
     setSentMessage("");
     setChallengeId(undefined);
+    setCooldowns({ EMAIL: 0, ZALO: 0 });
+    setChannel("EMAIL");
 
     const loadChannels = async () => {
       const res = await customerApi.get("/api/auth/verify/channels");
       if (res.success && res.channels) {
         setChannelsInfo(res.channels);
+        if (!res.channels?.zalo?.available) {
+          await sendOtp("EMAIL", true);
+        }
+      } else {
+        await sendOtp("EMAIL", true);
       }
-      await sendOtp("EMAIL");
     };
     loadChannels();
   }, [isOpen, purpose]);
 
-  const sendOtp = async (targetChannel: "EMAIL" | "ZALO" = channel) => {
+  const sendOtp = async (targetChannel: "EMAIL" | "ZALO" = channel, ignoreCooldown = false) => {
+    if (!ignoreCooldown && cooldowns[targetChannel] > 0) return;
     setIsSending(true);
     setError(null);
     try {
@@ -64,9 +79,10 @@ export function CustomerStepUpModal({
         channel: targetChannel,
       });
       if (res.success) {
+        setChannel(targetChannel);
         setChallengeId(res.challengeId);
         setSentMessage(res.message || `Đã gửi mã OTP qua ${targetChannel}`);
-        setCooldown(res.cooldownSeconds || 45);
+        setCooldowns((prev) => ({ ...prev, [targetChannel]: res.cooldownSeconds || 45 }));
         toast.success(res.message || "Đã gửi mã xác thực OTP!");
       } else {
         setError(res.error || "Không thể gửi mã OTP.");
@@ -194,11 +210,15 @@ export function CustomerStepUpModal({
               />
               <button
                 type="button"
-                disabled={cooldown > 0 || isSending}
+                disabled={cooldowns[channel] > 0 || isSending}
                 onClick={() => sendOtp(channel)}
                 className="absolute right-2 top-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-200 dark:bg-[#252D3A] text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
               >
-                {isSending ? "Đang gửi..." : cooldown > 0 ? `Gửi lại (${cooldown}s)` : "Gửi lại"}
+                {isSending
+                  ? "Đang gửi..."
+                  : cooldowns[channel] > 0
+                  ? `${cooldowns[channel]}s`
+                  : "Gửi mã"}
               </button>
             </div>
           </div>

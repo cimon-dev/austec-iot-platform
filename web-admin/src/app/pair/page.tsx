@@ -438,31 +438,50 @@ export default function CustomerPairDevicePage() {
 
     setIsSubmitting(true);
     try {
-      const currentUserId = user?.id || "00000000-0000-0000-0000-000000000001";
-      let brokerIp = "broker.emqx.io";
+      const currentUserId = user?.id;
+      if (!currentUserId) {
+        toast.error("Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại trước khi ghép nối thiết bị.");
+        return;
+      }
+      let brokerIp = "";
       let brokerPort = 1883;
+      // Ưu tiên lấy cấu hình MQTT động từ GET /api/config/runtime
       try {
-        const wifiInfo = await customerApi.get("/api/wifi/current");
-        const rawIp = String(wifiInfo?.brokerIp || "")
-          .replace(/^mqtt:\/\//, "")
-          .replace(/^https?:\/\//, "")
-          .split(":")[0]
-          .split("/")[0]
-          .trim();
-        if (
-          rawIp &&
-          !rawIp.includes("onrender.com") &&
-          !rawIp.includes("render.com") &&
-          rawIp !== "localhost" &&
-          rawIp !== "127.0.0.1"
-        ) {
-          brokerIp = rawIp;
-        }
-        if (typeof wifiInfo?.brokerPort === "number" && wifiInfo.brokerPort > 0) {
-          brokerPort = wifiInfo.brokerPort;
-        }
+        const runtimeCfg = await customerApi.get("/api/config/runtime");
+        const cfgHost = String(runtimeCfg?.mqtt?.host || "").trim();
+        const cfgPort = Number(runtimeCfg?.mqtt?.port || 0);
+        if (cfgHost) brokerIp = cfgHost;
+        if (cfgPort > 0) brokerPort = cfgPort;
       } catch {
-        // Giữ mặc định broker.emqx.io:1883
+        // fallback /api/wifi/current
+      }
+      if (!brokerIp) {
+        try {
+          const wifiInfo = await customerApi.get("/api/wifi/current");
+          const rawIp = String(wifiInfo?.brokerIp || "")
+            .replace(/^mqtts?:\/\//, "")
+            .replace(/^https?:\/\//, "")
+            .split(":")[0]
+            .split("/")[0]
+            .trim();
+          if (
+            rawIp &&
+            !rawIp.includes("onrender.com") &&
+            !rawIp.includes("render.com") &&
+            rawIp !== "localhost" &&
+            rawIp !== "127.0.0.1"
+          ) {
+            brokerIp = rawIp;
+          }
+          if (typeof wifiInfo?.brokerPort === "number" && wifiInfo.brokerPort > 0) {
+            brokerPort = wifiInfo.brokerPort;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!brokerIp) {
+        brokerIp = "broker.emqx.io";
       }
 
       const bleSpec = resolveOriginalFirmwareBleSpec(targetHw, dynamicCatalog);

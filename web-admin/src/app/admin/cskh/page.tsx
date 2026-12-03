@@ -101,7 +101,13 @@ function CSKHContent() {
     let ws: WebSocket | null = null;
     const connectWebSocket = () => {
       try {
-        const wsUrl = getWsChatUrl();
+        const adminToken =
+          typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
+        if (!adminToken) {
+          setWsStatus("disconnected");
+          return;
+        }
+        const wsUrl = getWsChatUrl(adminToken);
         ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
@@ -110,9 +116,8 @@ function CSKHContent() {
           ws?.send(
             JSON.stringify({
               type: "JOIN",
+              token: adminToken,
               role: "CSKH",
-              userId: "cskh-admin",
-              customerName: "CSKH Quản Trị Viên",
             })
           );
         };
@@ -173,7 +178,7 @@ function CSKHContent() {
                     customerName: msg?.senderName || "Khách Hàng Austec",
                     customerPhone: "---",
                     customerEmail: "",
-                    hardwareId: normalizedMsg?.selectedDevice?.hardwareId || "AT-DOOR-88239A01",
+                    hardwareId: normalizedMsg?.selectedDevice?.hardwareId || "",
                     deviceName: normalizedMsg?.selectedDevice?.deviceName || "Thiết bị Austec",
                     subject: "HỖ TRỢ KỸ THUẬT & CSKH AUSTEC",
                     status: "PROCESSING",
