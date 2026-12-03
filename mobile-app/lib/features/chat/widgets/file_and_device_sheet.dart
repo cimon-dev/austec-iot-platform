@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../core/constants/app_theme.dart';
+import '../../../core/services/iot_gateway_client.dart';
 import '../../cskh/domain/entities/chat_device_item.dart';
 import '../models/chat_attachment.dart';
 import '../services/chat_service.dart';
@@ -24,77 +25,25 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
   bool _isUploading = false;
   String? _uploadStatus;
 
-  // Danh mục thiết bị hệ thống sẵn có để hỏi tư vấn
-  final List<ChatDeviceItem> _systemDevices = [
-    ChatDeviceItem(
-      isOwned: true,
-      hardwareId: 'AT-DOOR-A900-8823',
-      deviceName: 'Cửa cuốn Austec Titadoor A900 Super',
-      modelName: 'Titadoor A900 Super',
-      categoryTag: 'CỬA CUỐN ĐÃ LẮP ĐẶT',
-      specs: {
-        'Loại nan': 'Nan nhôm hợp kim 6063 T5',
-        'Motor': 'Austec DC 800kg lõi đồng',
-        'Tình trạng': 'Đang kết nối Cloud',
-        'Bảo hành': 'Đến 10/2028',
-      },
-      imageUrl: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=400&auto=format&fit=crop&q=80',
-    ),
-    ChatDeviceItem(
-      isOwned: false,
-      hardwareId: 'AT-HUB-PRO-4G',
-      deviceName: 'Bộ Điều Khiển Trung Tâm Austec IoT Hub (Wi-Fi + 4G)',
-      modelName: 'Austec Smart Hub Pro',
-      categoryTag: 'THIẾT BỊ HỆ THỐNG MỚI',
-      specs: {
-        'Kết nối': 'Wi-Fi 2.4GHz + LTE 4G dự phòng',
-        'Cảm biến': 'Tích hợp cảm biến nhiệt & khói',
-        'Nguồn': '220V AC kèm Pin lưu điện',
-      },
-      price: 2850000,
-      imageUrl: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=400&auto=format&fit=crop&q=80',
-    ),
-    ChatDeviceItem(
-      isOwned: false,
-      hardwareId: 'AT-MOTOR-DC800',
-      deviceName: 'Động Cơ Cửa Cuốn Austec DC 800KG Siêu Êm',
-      modelName: 'Motor Austec DC-800',
-      categoryTag: 'ĐỘNG CƠ & LINH KIỆN',
-      specs: {
-        'Tải trọng': '800 kg',
-        'Công nghệ': 'Công nghệ giảm chấn tự dừng khi va chạm',
-        'Điện áp': '24V DC an toàn điện',
-      },
-      price: 5200000,
-      imageUrl: 'https://images.unsplash.com/photo-1585338107529-13afc5f02586?w=400&auto=format&fit=crop&q=80',
-    ),
-    ChatDeviceItem(
-      isOwned: false,
-      hardwareId: 'AT-SENSOR-SAFE01',
-      deviceName: 'Cảm Biến Hồng Ngoại Đảo Chiều Chống Kẹt Austec',
-      modelName: 'SafeSensor IR-01',
-      categoryTag: 'CẢM BIẾN AN TOÀN',
-      specs: {
-        'Khoảng cách': 'Tối đa 12 mét',
-        'Phản hồi': 'Dừng đảo chiều < 0.2 giây',
-      },
-      price: 850000,
-      imageUrl: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=400&auto=format&fit=crop&q=80',
-    ),
-    ChatDeviceItem(
-      isOwned: false,
-      hardwareId: 'AT-REMOTE-ROLLING',
-      deviceName: 'Tay Điều Khiển Cầm Tay Mã Nhảy Chống Sao Chép',
-      modelName: 'Rolling Code Remote 433MHz',
-      categoryTag: 'PHỤ KIỆN ĐIỀU KHIỂN',
-      specs: {
-        'Tần số': '433.92 MHz Rolling Code',
-        'Khoảng cách': '50 - 100 mét xuyên tường',
-      },
-      price: 350000,
-      imageUrl: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=400&auto=format&fit=crop&q=80',
-    ),
-  ];
+  // Danh sách thiết bị thực tế thuộc tài khoản người dùng (không dùng dữ liệu mẫu)
+  List<ChatDeviceItem> get _systemDevices {
+    return IoTGatewayClient().devices.map((d) {
+      return ChatDeviceItem(
+        isOwned: true,
+        hardwareId: d.hardwareId,
+        deviceName: d.name,
+        modelName: d.modelName,
+        categoryTag: d.categoryDisplayName.toUpperCase(),
+        specs: {
+          'Mã thiết bị': d.hardwareId,
+          'Trạng thái': d.isOnline ? 'Trực tuyến' : 'Ngoại tuyến',
+          if (d.roomName.isNotEmpty) 'Vị trí': d.roomName,
+          if (d.warrantyUntil.isNotEmpty) 'Bảo hành': d.warrantyUntil,
+        },
+        imageUrl: d.imageUrl,
+      );
+    }).toList();
+  }
 
   Future<void> _pickFile() async {
     try {

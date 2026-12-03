@@ -253,11 +253,15 @@ class BleProvisioningService {
       return "Mật khẩu Wi-Fi không hợp lệ! Chuẩn bảo mật WPA2 yêu cầu từ 8 đến 63 ký tự.";
     }
 
-    // Kiểm tra kết nối mạng của điện thoại với máy chủ / Gateway
+    // Kiểm tra kết nối mạng của điện thoại với máy chủ / Gateway (kèm JWT)
     try {
+      final token = AuthService().token ?? '';
       final verifyRes = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/api/wifi/verify'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
         body: jsonEncode({
           'ssid': cleanSsid,
           'password': password,
@@ -295,13 +299,24 @@ class BleProvisioningService {
     required Function(String stepMessage, double progress) onProgress,
     bool Function()? isCancelled,
   }) async {
-    // Lấy thông tin tài khoản đang đăng nhập THỰC TẾ
+    // Lấy thông tin tài khoản đang đăng nhập THỰC TẾ (không dùng fallback ID giả)
     final currentUser = AuthService().currentUser;
-    final currentUserId = currentUser?.id ?? '00000000-0000-0000-0000-000000000001';
-    final currentUserName = (currentUser != null && currentUser.fullName.isNotEmpty)
-        ? currentUser.fullName
-        : (currentUser?.email.isNotEmpty == true ? currentUser!.email : 'Chủ sở hữu');
     final authToken = AuthService().token ?? '';
+    if (currentUser == null || currentUser.id.isEmpty || authToken.isEmpty) {
+      return PairingResult(
+        success: false,
+        hardwareId: targetDevice.hardwareId,
+        modelName: targetDevice.modelName,
+        ownerName: "",
+        warrantyCode: "",
+        warrantyUntil: "",
+        errorMessage: "Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại trước khi ghép nối thiết bị.",
+      );
+    }
+    final currentUserId = currentUser.id;
+    final currentUserName = currentUser.fullName.isNotEmpty
+        ? currentUser.fullName
+        : (currentUser.email.isNotEmpty ? currentUser.email : 'Chủ sở hữu');
 
     if (isCancelled?.call() == true) return _cancelledResult(targetDevice);
 
@@ -331,13 +346,22 @@ class BleProvisioningService {
 
     if (isCancelled?.call() == true) return _cancelledResult(targetDevice);
 
-    // Sử dụng địa chỉ Broker thực tế từ cấu hình/backend (tránh trỏ nhầm domain Render không mở port TCP 1883)
+    // Đồng bộ cấu hình MQTT động từ Backend (/api/config/runtime) trước khi ghép nối
+    await ApiConfig.fetchRuntimeConfig();
+
+    // Sử dụng địa chỉ Broker thực tế từ cấu hình động / tham số truyền vào
+    int effectiveBrokerPort = brokerPort;
     String targetBrokerIp = (brokerIp != null && brokerIp.trim().isNotEmpty)
         ? brokerIp.trim()
-        : (Uri.tryParse(ApiConfig.baseUrl)?.host ?? '');
+        : (ApiConfig.runtimeMqttHost ?? '');
+    if ((brokerIp == null || brokerIp.trim().isEmpty) &&
+        ApiConfig.runtimeMqttPort != null &&
+        ApiConfig.runtimeMqttPort! > 0) {
+      effectiveBrokerPort = ApiConfig.runtimeMqttPort!;
+    }
 
-    // Làm sạch chuỗi broker IP/Host (loại bỏ protocol và port nếu có)
     targetBrokerIp = targetBrokerIp
+        .replaceAll('mqtts://', '')
         .replaceAll('mqtt://', '')
         .replaceAll('http://', '')
         .replaceAll('https://', '')
@@ -345,15 +369,14 @@ class BleProvisioningService {
         .split('/')[0]
         .trim();
 
-    // Nếu targetBrokerIp là Render Cloud hoặc rỗng hoặc localhost:
-    // Render chỉ mở port HTTP/HTTPS (443), KHÔNG mở port TCP 1883 cho MQTT!
-    // MQTT Broker công cộng chuẩn mà Backend Austec sử dụng là broker.emqx.io!
     if (targetBrokerIp.isEmpty ||
         targetBrokerIp.contains('onrender.com') ||
         targetBrokerIp.contains('render.com') ||
         targetBrokerIp == 'localhost' ||
         targetBrokerIp == '127.0.0.1') {
-      targetBrokerIp = 'broker.emqx.io';
+      targetBrokerIp = ApiConfig.runtimeMqttHost?.isNotEmpty == true
+          ? ApiConfig.runtimeMqttHost!
+          : 'broker.emqx.io';
     }
 
     final profile = targetDevice.profile;
@@ -362,7 +385,7 @@ class BleProvisioningService {
       password: wifiPassword,
       userId: currentUserId,
       brokerIp: targetBrokerIp,
-      brokerPort: brokerPort,
+      brokerPort: effectiveBrokerPort,
     );
     final String payloadString = profile.buildBlePayload(inputData);
 
@@ -777,7 +800,12 @@ class BleProvisioningService {
         final checkUri = Uri.parse(
           '${ApiConfig.baseUrl}/api/devices/hardware-online-check?hardwareId=${Uri.encodeQueryComponent(targetDevice.hardwareId)}&userId=${Uri.encodeQueryComponent(currentUserId)}',
         );
-        final checkRes = await http.get(checkUri).timeout(const Duration(milliseconds: 4500));
+        final checkRes = await http.get(
+          checkUri,
+          headers: {
+            if (authToken.isNotEmpty) 'Authorization': 'Bearer $authToken',
+          },
+        ).timeout(const Duration(milliseconds: 4500));
         if (checkRes.statusCode == 200) {
           final body = jsonDecode(checkRes.body);
           if (body['success'] == true && body['isOnline'] == true) {

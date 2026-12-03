@@ -154,15 +154,16 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
 
           const Spacer(),
 
-          // Trạng thái sạc/xả thực tế (không dùng tag ON/OFF trùng lặp)
+          // Trạng thái sạc/xả thực tế (không dùng số giả khi chưa có telemetry)
           Builder(
             builder: (_) {
               final cur = widget.device.currentProperties['current_a'] ??
                   widget.device.currentProperties['packCurrent'];
-              final curNum = cur is num ? cur.toDouble() : -68.5;
-              final statusLabel = curNum > 0.3
-                  ? "Đang nạp"
-                  : (curNum < -0.3 ? "Đang xả" : "Chờ");
+              final statusLabel = cur is num
+                  ? (cur.toDouble() > 0.3
+                      ? "Đang nạp"
+                      : (cur.toDouble() < -0.3 ? "Đang xả" : "Chờ"))
+                  : "Chưa có dữ liệu";
               return Text(
                 statusLabel,
                 style: const TextStyle(
@@ -240,21 +241,50 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                   color: AppTheme.isDarkMode ? const Color(0xFF262D3D) : AppTheme.lightBorder,
                 ),
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _buildCenterParamBox("ĐIỆN ÁP TỔNG", "52.8 V",
-                      "16S | TB: 3.30V", AppTheme.cyanAccent),
-                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
-                  _buildCenterParamBox("DÒNG ĐIỆN", "-68.5 A", "Giới hạn: 150A",
-                      AppTheme.amberWarning),
-                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
-                  _buildCenterParamBox("NHIỆT ĐỘ CELL TB", "33.0°C",
-                      "Max: 34.5°C", AppTheme.emeraldSuccess),
-                  Divider(color: AppTheme.dynamicCardBorder, height: 1),
-                  _buildCenterParamBox(
-                      "LỆCH ÁP ΔV", "0.012 V", "Ngưỡng: 0.050V", AppTheme.dynamicTextPrimary),
-                ],
+              child: Builder(
+                builder: (_) {
+                  final totalV = (props['total_voltage'] as num?)?.toDouble();
+                  final avgCellV = (props['avg_cell_voltage'] as num?)?.toDouble();
+                  final currentA = (props['current_a'] as num?)?.toDouble();
+                  final limitA = (props['current_limit_a'] as num?)?.toDouble();
+                  final tempC = (props['temp_c'] as num?)?.toDouble();
+                  final deltaV = (props['delta_v'] as num?)?.toDouble();
+                  final cellCount = (props['cell_count'] as num?)?.toInt() ?? cells.length;
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _buildCenterParamBox(
+                        "ĐIỆN ÁP TỔNG",
+                        totalV != null ? "${totalV.toStringAsFixed(1)} V" : "--",
+                        avgCellV != null
+                            ? "${cellCount}S | TB: ${avgCellV.toStringAsFixed(2)}V"
+                            : "Chưa có telemetry",
+                        AppTheme.cyanAccent,
+                      ),
+                      Divider(color: AppTheme.dynamicCardBorder, height: 1),
+                      _buildCenterParamBox(
+                        "DÒNG ĐIỆN",
+                        currentA != null ? "${currentA.toStringAsFixed(1)} A" : "--",
+                        limitA != null ? "Giới hạn: ${limitA.toStringAsFixed(0)}A" : "Giới hạn: --",
+                        AppTheme.amberWarning,
+                      ),
+                      Divider(color: AppTheme.dynamicCardBorder, height: 1),
+                      _buildCenterParamBox(
+                        "NHIỆT ĐỘ CELL TB",
+                        tempC != null ? "${tempC.toStringAsFixed(1)}°C" : "--",
+                        "Cảm biến nhiệt",
+                        AppTheme.emeraldSuccess,
+                      ),
+                      Divider(color: AppTheme.dynamicCardBorder, height: 1),
+                      _buildCenterParamBox(
+                        "LỆCH ÁP ΔV",
+                        deltaV != null ? "${deltaV.toStringAsFixed(3)} V" : "--",
+                        "Ngưỡng: 0.050V",
+                        AppTheme.dynamicTextPrimary,
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -305,11 +335,10 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
         final cellNum = startNum + index;
         final data =
             index < list.length && list[index] is Map ? list[index] as Map : {};
-        final double v = (data['v'] as num?)?.toDouble() ?? 3.301;
-        final double a = (data['a'] as num?)?.toDouble() ?? -0.35;
-        final double r = (data['r'] as num?)?.toDouble() ?? 3.550;
-        final bool isWarn =
-            data['status'] == 'WARN' || cellNum == 6 || cellNum == 12;
+        final double? v = (data['v'] as num?)?.toDouble();
+        final double? a = (data['a'] as num?)?.toDouble();
+        final double? r = (data['r'] as num?)?.toDouble();
+        final bool isWarn = data['status'] == 'WARN' || data['status'] == 'ERROR';
 
         final isDark = AppTheme.isDarkMode;
         return Container(
@@ -338,15 +367,17 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                     isWarn
                         ? Icons.warning_amber_rounded
                         : Icons.check_circle_rounded,
-                    color: isWarn
-                        ? AppTheme.amberWarning
-                        : AppTheme.emeraldSuccess,
+                    color: v == null
+                        ? const Color(0xFF6B768E)
+                        : (isWarn
+                            ? AppTheme.amberWarning
+                            : AppTheme.emeraldSuccess),
                     size: 11,
                   ),
                 ],
               ),
               Text(
-                "${v.toStringAsFixed(3)} V",
+                v != null ? "${v.toStringAsFixed(3)} V" : "-- V",
                 style: TextStyle(
                   color: isWarn ? AppTheme.amberWarning : AppTheme.dynamicTextPrimary,
                   fontSize: 12.5,
@@ -354,7 +385,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                 ),
               ),
               Text(
-                "${a.toStringAsFixed(2)}A  ${r.toStringAsFixed(3)}Ω",
+                (a != null || r != null)
+                    ? "${a?.toStringAsFixed(2) ?? '--'}A  ${r?.toStringAsFixed(3) ?? '--'}Ω"
+                    : "--A  --Ω",
                 style: const TextStyle(
                     color: Color(0xFF6B768E),
                     fontSize: 8.5,

@@ -10,6 +10,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
 
 class _SessionVideoSegment {
@@ -305,10 +306,16 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       }
     }
 
-    // Fallback: thử lấy khung hình JPEG mới nhất từ Backend nếu có
+    // Fallback: thử lấy khung hình JPEG mới nhất từ Backend nếu có (kèm Bearer JWT)
     try {
+      final token = AuthService().token ?? '';
       final res = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/api/devices/${widget.hardwareId}/camera/snapshot'))
+          .get(
+            Uri.parse('${ApiConfig.baseUrl}/api/devices/${widget.hardwareId}/camera/snapshot'),
+            headers: {
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          )
           .timeout(const Duration(seconds: 4));
       final ct = (res.headers['content-type'] ?? '').toLowerCase();
       if (res.statusCode == 200 && ct.contains('image/jpeg') && res.bodyBytes.isNotEmpty) {
@@ -560,6 +567,18 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            final reqUri = Uri.tryParse(request.url);
+            if (reqUri == null) return NavigationDecision.prevent;
+            if (request.url == 'about:blank' || reqUri.scheme == 'blob') {
+              return NavigationDecision.navigate;
+            }
+            if ((reqUri.scheme == 'http' || reqUri.scheme == 'https') &&
+                reqUri.host.toLowerCase() == playerUri.host.toLowerCase()) {
+              return NavigationDecision.navigate;
+            }
+            return NavigationDecision.prevent;
+          },
           onPageStarted: (_) {
             if (!mounted) return;
             setState(() {

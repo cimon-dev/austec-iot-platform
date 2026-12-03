@@ -1507,29 +1507,42 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     );
   }
 
-  // 4. Môi trường Preview
+  // 4. Môi trường Preview (hiển thị dữ liệu telemetry thực tế từ thiết bị)
   Widget _buildSensorPreviewStats(DeviceItem device) {
+    final tempText = device.temperature > 0
+        ? "${device.temperature.toStringAsFixed(1)} °C"
+        : "--";
+    final humText = device.humidity > 0
+        ? "${device.humidity.toStringAsFixed(0)} %"
+        : "--";
+    final aqiText = device.airQualityAqi > 0
+        ? "${device.airQualityAqi}"
+        : "--";
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
-        _buildStatChip(Icons.thermostat_rounded, "Nhiệt độ", "31.5 °C",
+        _buildStatChip(Icons.thermostat_rounded, "Nhiệt độ", tempText,
             AppTheme.amberWarning),
         _buildStatChip(
-            Icons.water_drop_rounded, "Độ ẩm", "65 %", AppTheme.cyanAccent),
+            Icons.water_drop_rounded, "Độ ẩm", humText, AppTheme.cyanAccent),
         _buildStatChip(
-            Icons.air_rounded, "AQI", "42 Tốt", AppTheme.emeraldSuccess),
+            Icons.air_rounded, "AQI", aqiText, AppTheme.emeraldSuccess),
       ],
     );
   }
 
-  // 5. Năng lượng UPS Preview
+  // 5. Năng lượng UPS Preview (hiển thị dữ liệu telemetry thực tế)
   Widget _buildUpsPreviewButtons(DeviceItem device) {
+    final batText = device.batteryPercent > 0 ? "${device.batteryPercent}%" : "--";
+    final voltText = device.acVoltage > 0
+        ? "${device.acVoltage.toStringAsFixed(0)}V"
+        : "--";
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
         _buildStatChip(Icons.battery_charging_full_rounded, "Pin dự phòng",
-            "92%", AppTheme.emeraldSuccess),
-        _buildStatChip(Icons.bolt_rounded, "Điện lưới", "220V Ổn định",
+            batText, AppTheme.emeraldSuccess),
+        _buildStatChip(Icons.bolt_rounded, "Điện lưới", voltText,
             AppTheme.cyanAccent),
       ],
     );

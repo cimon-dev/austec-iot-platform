@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -51,6 +52,7 @@ class AuthService {
 
   static const String _tokenKey = 'austec_auth_token';
   static const String _userKey = 'austec_user_profile';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static String get _baseUrl => ApiConfig.baseUrl;
 
   UserModel? _currentUser;
@@ -62,17 +64,33 @@ class AuthService {
   PublicAuthConfig get publicConfig => _publicConfig;
   bool get isLoggedIn => _token != null && _token!.isNotEmpty && _currentUser != null;
 
-  /// Khởi tạo và đọc phiên đăng nhập đã lưu trong SharedPreferences
+  /// Khởi tạo và đọc phiên đăng nhập đã lưu từ FlutterSecureStorage (tự động migrate từ SharedPreferences cũ nếu có)
   Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _token = prefs.getString(_tokenKey);
+      if (!kIsWeb) {
+        _token = await _secureStorage.read(key: _tokenKey);
+        if (_token == null || _token!.isEmpty) {
+          final legacyToken = prefs.getString(_tokenKey);
+          if (legacyToken != null && legacyToken.isNotEmpty) {
+            _token = legacyToken;
+            await _secureStorage.write(key: _tokenKey, value: legacyToken);
+            await prefs.remove(_tokenKey);
+          }
+        } else if (prefs.containsKey(_tokenKey)) {
+          await prefs.remove(_tokenKey);
+        }
+      } else {
+        _token = prefs.getString(_tokenKey);
+      }
+
       final userJsonStr = prefs.getString(_userKey);
       if (_token != null && _token!.isNotEmpty && userJsonStr != null) {
         final Map<String, dynamic> userMap = jsonDecode(userJsonStr);
         _currentUser = UserModel.fromJson(userMap, token: _token);
       }
       unawaited(fetchPublicAuthConfig());
+      unawaited(ApiConfig.fetchRuntimeConfig());
       if (_token != null && _token!.isNotEmpty) {
         unawaited(refreshProfile());
       }
@@ -106,7 +124,7 @@ class AuthService {
         headers: {'Authorization': 'Bearer $_token'},
       ).timeout(const Duration(seconds: 10));
 
-      if (res.statusCode == 401) {
+      if (res.statusCode == 401 || res.statusCode == 403) {
         await logout();
         return false;
       }
@@ -266,12 +284,43 @@ class AuthService {
     }
   }
 
-  /// Đăng ký tài khoản mới từ Mobile App (CUSTOMER)
+  /// Yêu cầu gửi mã OTP xác thực trước khi đăng ký tài khoản mới (Gmail / Zalo)
+  Future<Map<String, dynamic>> requestRegisterOtp({
+    required String email,
+    required String phoneNumber,
+    required String channel,
+  }) async {
+    final cleanPhone = phoneNumber.trim().replaceAll(RegExp(r'[\s.-]'), '');
+    final cleanEmail = email.trim().toLowerCase();
+    try {
+      final res = await http.post(
+        Uri.parse('$_baseUrl/api/auth/register/request-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': cleanEmail,
+          'phoneNumber': cleanPhone,
+          'channel': channel,
+          'portal': 'mobile',
+        }),
+      ).timeout(const Duration(seconds: 20));
+      if (res.body.isEmpty) {
+        return {'success': false, 'error': 'Máy chủ phản hồi rỗng (HTTP ${res.statusCode})'};
+      }
+      return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    } catch (e) {
+      return {'success': false, 'error': 'Lỗi gửi mã OTP đăng ký: $e'};
+    }
+  }
+
+  /// Đăng ký tài khoản mới từ Mobile App (CUSTOMER — bắt buộc OTP Gmail/Zalo)
   Future<AuthResult> register({
     required String fullName,
     required String phoneNumber,
     required String email,
     required String password,
+    required String otpCode,
+    String? otpChallengeId,
+    String? otpChannel,
     String address = '',
     String province = 'Hà Nội',
   }) async {
@@ -289,6 +338,11 @@ class AuthService {
           'address': address.trim(),
           'province': province,
           'portal': 'mobile',
+          'otpCode': otpCode.trim(),
+          if (otpChallengeId != null && otpChallengeId.isNotEmpty)
+            'otpChallengeId': otpChallengeId,
+          if (otpChannel != null && otpChannel.isNotEmpty)
+            'otpChannel': otpChannel,
         }),
       ).timeout(const Duration(seconds: 30));
 
@@ -778,11 +832,29 @@ class AuthService {
     }
   }
 
-  /// Đăng xuất tài khoản
+  /// Đăng xuất tài khoản & thu hồi JWT trên máy chủ
   Future<void> logout() async {
+    final activeToken = _token;
     _currentUser = null;
     _token = null;
+    IoTGatewayClient().stopRealtimeStatusSync();
+
+    if (activeToken != null && activeToken.isNotEmpty) {
+      unawaited(
+        http
+            .post(
+              Uri.parse('$_baseUrl/api/auth/logout'),
+              headers: {'Authorization': 'Bearer $activeToken'},
+            )
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) => http.Response('', 599)),
+      );
+    }
+
     try {
+      if (!kIsWeb) {
+        await _secureStorage.delete(key: _tokenKey);
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_tokenKey);
       await prefs.remove(_userKey);
@@ -802,7 +874,12 @@ class AuthService {
     _currentUser = user;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_tokenKey, token);
+      if (!kIsWeb) {
+        await _secureStorage.write(key: _tokenKey, value: token);
+        await prefs.remove(_tokenKey);
+      } else {
+        await prefs.setString(_tokenKey, token);
+      }
       await prefs.setString(_userKey, jsonEncode(user.toJson()));
       await prefs.setString(
         'austec_last_identifier',

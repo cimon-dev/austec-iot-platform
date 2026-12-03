@@ -169,8 +169,18 @@ class IoTGatewayClient {
     } catch (_) {}
 
     try {
-      final wsUri = Uri.parse(ApiConfig.wsChatUrl);
+      final token = AuthService().token ?? '';
+      if (token.isEmpty) return;
+      final wsUri = Uri.parse(ApiConfig.wsChatUrlWithToken(token));
       _statusWsChannel = WebSocketChannel.connect(wsUri);
+      final user = AuthService().currentUser;
+      _statusWsChannel!.sink.add(jsonEncode({
+        'type': 'JOIN',
+        'token': token,
+        'role': user?.role ?? 'CUSTOMER',
+        if (user?.id != null && user!.id.isNotEmpty) 'customerId': user.id,
+        if (user?.fullName != null) 'customerName': user!.fullName,
+      }));
       _statusWsSub = _statusWsChannel!.stream.listen(
         (raw) {
           try {
@@ -648,218 +658,19 @@ class IoTGatewayClient {
     );
   }
 
-  static final DeviceItem _mockSmartMetter = _createMockSmartMetter();
-  static final DeviceItem _mockBms = _createMockBms();
-
-  static DeviceItem _createMockSmartMetter() {
-    return DeviceItem(
-      id: "mock_smartmetter_1",
-      hardwareId: "SmartMetter_A834",
-      name: "Công tơ điện tử chống giật",
-      modelName: "SmartMetter Pro",
-      modelCode: "SmartMetter",
-      category: DeviceCategory.energyManage,
-      roomName: "Tủ điện tổng",
-      badgeText: "CHỐNG GIẬT",
-      deviceNumber: "834",
-      isOnline: true,
-      warrantyUntil: "2029-12-31",
-      warrantyCode: "EW-METER-834",
-      userRole: FamilyRole.owner,
-      canControl: true,
-      canViewHistory: true,
-      canChildLock: true,
-      canConfig: true,
-      ownerName: "Chủ nhà",
-      currentProperties: {
-        'total_kwh': 123.45,
-        'daily_kwh': 4.82,
-        'kwh': 123.45,
-        'now_voltage': 221.4,
-        'voltage': 221.4,
-        'voltage_v': 221.4,
-        'now_current': 5.12,
-        'current': 5.12,
-        'current_a': 5.12,
-        'now_power': 1133.5,
-        'power': 1133.5,
-        'power_kw': 1.13,
-        'power_status': 'ON',
-        'relay_status': 'ON',
-        'is_meter_on': true,
-        'max_voltage': 250.0,
-        'min_voltage': 190.0,
-        'max_current': 63.0,
-        'max_power': 12000.0,
-        'default_max_voltage': 250.0,
-        'default_min_voltage': 190.0,
-        'default_max_current': 63.0,
-        'default_max_power': 12000.0,
-        'power_limit_w': 12000.0,
-        'err_voltage': -1,
-        'err_current': -1,
-        'err_power': -1,
-        'leak_current': 0,
-        'relay_cut': false,
-      },
-    );
-  }
-
-  static DeviceItem _createMockBms() {
-    return DeviceItem(
-      id: "mock_bms_1",
-      hardwareId: "BMS_52V150AH",
-      name: "Hệ thống Pin BMS Lithium",
-      modelName: "Austec Smart BMS 16S",
-      modelCode: "BMS_16S_150A",
-      category: DeviceCategory.energyManage,
-      roomName: "Phòng kỹ thuật",
-      badgeText: "16S 150A",
-      deviceNumber: "150",
-      isOnline: true,
-      warrantyUntil: "2029-06-30",
-      warrantyCode: "EW-BMS-150A",
-      userRole: FamilyRole.owner,
-      canControl: true,
-      canViewHistory: true,
-      canChildLock: false,
-      canConfig: true,
-      ownerName: "Chủ nhà",
-      currentProperties: {
-        'soc_percent': 95,
-        'capacity_current_ah': 142.5,
-        'capacity_total_ah': 150.0,
-        'status_tag': 'ĐANG XẢ',
-        'total_voltage': 52.8,
-        'avg_cell_voltage': 3.30,
-        'current_a': -68.5,
-        'current_limit_a': 150.0,
-        'power_kw': 3.62,
-        'temp_c': 34.5,
-        'delta_v': 0.012,
-        'cell_count': 16,
-        'cells': [
-          {'cell': 1, 'v': 3.301, 'a': -0.39, 'r': 3.559, 'status': 'NORMAL'},
-          {'cell': 2, 'v': 3.301, 'a': -0.35, 'r': 3.594, 'status': 'NORMAL'},
-          {'cell': 3, 'v': 3.301, 'a': -0.38, 'r': 3.596, 'status': 'NORMAL'},
-          {'cell': 4, 'v': 3.301, 'a': -0.28, 'r': 3.466, 'status': 'NORMAL'},
-          {'cell': 5, 'v': 3.301, 'a': -0.80, 'r': 3.582, 'status': 'NORMAL'},
-          {'cell': 6, 'v': 3.301, 'a': -0.35, 'r': 3.471, 'status': 'WARN'},
-          {'cell': 7, 'v': 3.301, 'a': -0.35, 'r': 3.592, 'status': 'NORMAL'},
-          {'cell': 8, 'v': 3.301, 'a': -0.60, 'r': 3.343, 'status': 'NORMAL'},
-          {'cell': 9, 'v': 3.301, 'a': -1.65, 'r': 1.35, 'status': 'NORMAL'},
-          {'cell': 10, 'v': 3.301, 'a': -0.35, 'r': 3.535, 'status': 'NORMAL'},
-          {'cell': 11, 'v': 3.301, 'a': -0.38, 'r': 3.596, 'status': 'NORMAL'},
-          {'cell': 12, 'v': 3.301, 'a': -0.75, 'r': 3.532, 'status': 'WARN'},
-          {'cell': 13, 'v': 3.301, 'a': -0.28, 'r': 3.466, 'status': 'NORMAL'},
-          {'cell': 14, 'v': 3.301, 'a': -0.38, 'r': 3.559, 'status': 'NORMAL'},
-          {'cell': 15, 'v': 3.301, 'a': -1.88, 'r': 1.38, 'status': 'NORMAL'},
-          {'cell': 16, 'v': 3.301, 'a': 0.66, 'r': 3.272, 'status': 'NORMAL'},
-        ],
-        'faults': [
-          {
-            'time': '13:42:10',
-            'code': 'ERR_04',
-            'desc': 'Quá dòng xả (Discharge Overcurrent: -68.5A)',
-            'level': 'Nghiêm trọng',
-            'status': 'Đang lỗi'
-          },
-          {
-            'time': '13:38:05',
-            'code': 'WARN_02',
-            'desc': 'Quá áp Cell 8 (Cell 8 Overvoltage: 3.650V)',
-            'level': 'Cảnh báo',
-            'status': 'Đang lỗi'
-          },
-          {
-            'time': '13:15:22',
-            'code': 'WARN_05',
-            'desc': 'Chênh lệch điện áp cao (Delta V > 0.050V)',
-            'level': 'Cảnh báo',
-            'status': 'Đang lỗi'
-          },
-          {
-            'time': '10:20:00',
-            'code': 'ERR_01',
-            'desc': 'Nhiệt độ MOS cao (High MOS Temp: 65.0°C)',
-            'level': 'Nghiêm trọng',
-            'status': 'Đã khắc phục'
-          },
-        ],
-      },
-    );
-  }
-
   List<DeviceItem> getDevicesByCategory(DeviceCategory category) {
-    final realDevices = _devices.where((d) => d.category == category).toList();
-
-    // 1. Quản lý năng lượng (Bao gồm Công tơ điện tử chống giật & Hệ thống BMS)
-    if (category == DeviceCategory.energyManage) {
-      final List<DeviceItem> result = List.from(realDevices);
-      final hasSmartMeter = result.any((d) =>
-          d.modelCode.contains('SmartMetter') ||
-          d.hardwareId.toUpperCase().contains('SMARTMETTER') ||
-          d.hardwareId.toUpperCase().contains('SMARTMETER') ||
-          d.hardwareId.toUpperCase().contains('CONGTO') ||
-          d.name.toLowerCase().contains('công tơ'));
-      if (!hasSmartMeter) {
-        result.insert(0, _mockSmartMetter);
-      }
-      final hasBms = result.any((d) =>
-          d.modelCode.toUpperCase().contains('BMS') ||
-          d.hardwareId.toUpperCase().contains('BMS') ||
-          d.name.toLowerCase().contains('bms'));
-      if (!hasBms) {
-        result.add(_mockBms);
-      }
-      return result;
-    }
-
-    if (category == DeviceCategory.rollerDoor ||
-        category == DeviceCategory.lightSwitch ||
-        category == DeviceCategory.camera) {
-      return realDevices;
-    }
-
-    // Nhóm Data Analytics thuần túy (nếu có):
-    if (category == DeviceCategory.dataAnalytics) {
-      return realDevices;
-    }
-
-    return realDevices;
+    return _devices.where((d) => d.category == category).toList();
   }
 
   DeviceItem? findByHardwareId(String hardwareId) {
     try {
       final norm = hardwareId.trim().toLowerCase();
-      final cleanNorm = norm
-          .replaceAll('amtuong-', '')
-          .replaceAll('at-', '')
-          .replaceAll('-', '');
-
-      // 1. Luôn ưu tiên tìm kiếm trong danh sách thiết bị thật trong RAM
+      if (norm.isEmpty) return null;
       for (final d in _devices) {
-        final dNorm = d.hardwareId.trim().toLowerCase();
-        final dClean = dNorm
-            .replaceAll('amtuong-', '')
-            .replaceAll('at-', '')
-            .replaceAll('-', '');
-        if (dNorm == norm ||
-            dClean == cleanNorm ||
-            dNorm.endsWith(cleanNorm) ||
-            norm.endsWith(dClean)) {
+        if (d.hardwareId.trim().toLowerCase() == norm) {
           return d;
         }
       }
-
-      // 2. Fallback mock cho thiết bị mẫu nếu không có thiết bị thật
-      if (norm.contains('smartmetter') || cleanNorm.contains('smartmetter')) {
-        return _mockSmartMetter;
-      }
-      if (norm.contains('bms') || cleanNorm.contains('bms')) {
-        return _mockBms;
-      }
-
       return null;
     } catch (_) {
       return null;
@@ -1478,17 +1289,23 @@ class IoTGatewayClient {
         props['state'] == 'ON';
 
     final String roleStr =
-        (d['roleInHome'] ?? d['userRole'] ?? 'OWNER').toString().toUpperCase();
-    final FamilyRole uRole = (roleStr == 'GUEST')
-        ? FamilyRole.guest
+        (d['roleInHome'] ?? d['userRole'] ?? 'GUEST').toString().toUpperCase();
+    final FamilyRole uRole = (roleStr == 'OWNER')
+        ? FamilyRole.owner
         : (roleStr == 'MEMBER' || roleStr == 'FAMILY')
             ? FamilyRole.member
-            : FamilyRole.owner;
+            : FamilyRole.guest;
 
-    final bool canControl =
-        d['canControl'] != false && d['can_control'] != false;
-    final bool canViewHistory =
-        d['canViewHistory'] != false && d['can_view_history'] != false;
+    final bool canControl = d.containsKey('canControl')
+        ? d['canControl'] == true
+        : (d.containsKey('can_control')
+            ? d['can_control'] == true
+            : uRole == FamilyRole.owner);
+    final bool canViewHistory = d.containsKey('canViewHistory')
+        ? d['canViewHistory'] == true
+        : (d.containsKey('can_view_history')
+            ? d['can_view_history'] == true
+            : uRole == FamilyRole.owner);
     final bool canChildLock = d['canChildLock'] == true ||
         d['can_child_lock'] == true ||
         uRole == FamilyRole.owner;
@@ -1549,9 +1366,10 @@ class IoTGatewayClient {
       canConfig: canConfig,
       positionPercent: pos,
       rfRemoteCount: rfCount,
-      batteryPercent: (props['battery_pct'] as num?)?.toInt() ?? 92,
-      motorCurrentA: (props['motor_current'] as num?)?.toDouble() ?? 2.4,
-      acVoltage: (props['ac_voltage'] as num?)?.toDouble() ?? 220.0,
+      batteryPercent: (props['battery_pct'] ?? props['soc_percent'] as num?)?.toInt() ?? 0,
+      motorCurrentA: (props['motor_current'] ?? props['current_a'] as num?)?.toDouble() ?? 0.0,
+      acVoltage: (props['ac_voltage'] ?? props['now_voltage'] ?? props['voltage'] as num?)?.toDouble() ?? 0.0,
+      deviceIp: (d['ipAddress'] ?? props['ip'] ?? '').toString(),
       isChildLockActive: props['is_child_lock'] == true,
       isReverseDirection: props['is_reverse_direction'] == true,
       isLocked: props['is_locked'] == true,

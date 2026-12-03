@@ -164,7 +164,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     }
 
     final user = AuthService().currentUser;
-    final currentUserId = user?.id ?? '00000000-0000-0000-0000-000000000001';
+    if (user == null || user.id.isEmpty) return;
+    final currentUserId = user.id;
     final tempId = 'temp_${DateTime.now().millisecondsSinceEpoch}_${(1000 + (DateTime.now().microsecond % 9000))}';
     final attachmentsToSend = List<ChatAttachment>.from(_pendingAttachments);
 
@@ -172,8 +173,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       id: tempId,
       conversationId: _conversation.id,
       senderId: currentUserId,
-      senderRole: user?.role ?? 'CUSTOMER',
-      senderName: user?.fullName ?? 'Tôi',
+      senderRole: user.role,
+      senderName: user.fullName.isNotEmpty ? user.fullName : 'Tôi',
       messageType: attachmentsToSend.isNotEmpty
           ? (attachmentsToSend[0].mediaType == 'video'
               ? 'VIDEO'
@@ -277,7 +278,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     }
 
     final user = AuthService().currentUser;
-    final currentUserId = user?.id ?? '00000000-0000-0000-0000-000000000001';
+    if (user == null || user.id.isEmpty) return;
+    final currentUserId = user.id;
     final tempId = 'temp_${DateTime.now().millisecondsSinceEpoch}_dev';
     final content = dev.isOwned
         ? "Yêu cầu hỗ trợ kỹ thuật về thiết bị đang dùng: ${dev.deviceName}"
@@ -287,8 +289,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       id: tempId,
       conversationId: _conversation.id,
       senderId: currentUserId,
-      senderRole: user?.role ?? 'CUSTOMER',
-      senderName: user?.fullName ?? 'Tôi',
+      senderRole: user.role,
+      senderName: user.fullName.isNotEmpty ? user.fullName : 'Tôi',
       messageType: 'DEVICE_SNAPSHOT',
       content: content,
       clientTempId: tempId,

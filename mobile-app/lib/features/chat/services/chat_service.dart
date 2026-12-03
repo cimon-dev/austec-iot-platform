@@ -182,21 +182,28 @@ class ChatService {
     _onConnectionChanged = onStatusChanged;
 
     try {
-      final wsUri = Uri.parse(ApiConfig.wsChatUrl);
+      final token = AuthService().token ?? '';
+      final user = AuthService().currentUser;
+      if (token.isEmpty || user == null || user.id.isEmpty) {
+        _isConnected = false;
+        _onConnectionChanged?.call(false);
+        return;
+      }
+      final wsUri = Uri.parse(ApiConfig.wsChatUrlWithToken(token));
       _wsChannel = WebSocketChannel.connect(wsUri);
 
-      final user = AuthService().currentUser;
-      final userId = user?.id ?? '00000000-0000-0000-0000-000000000001';
-      final userName = user?.fullName ?? 'Khách Hàng Austec';
+      final userId = user.id;
+      final userName = user.fullName.isNotEmpty ? user.fullName : 'Khách Hàng Austec';
 
-      // 1. Gửi thông tin JOIN hệ thống
+      // 1. Gửi thông tin JOIN kèm JWT xác thực
       _wsChannel?.sink.add(jsonEncode({
         'type': 'JOIN',
-        'role': user?.role ?? 'CUSTOMER',
+        'token': token,
+        'role': user.role,
         'customerId': userId,
         'userId': userId,
         'customerName': userName,
-        'customerPhone': user?.phoneNumber ?? '',
+        'customerPhone': user.phoneNumber,
       }));
 
       // 2. Vào phòng hội thoại cụ thể
@@ -271,15 +278,16 @@ class ChatService {
     Map<String, dynamic> metadata = const {},
   }) async {
     final user = AuthService().currentUser;
-    final userId = user?.id ?? '00000000-0000-0000-0000-000000000001';
-    final userName = user?.fullName ?? 'Người dùng';
+    if (user == null || user.id.isEmpty) return;
+    final userId = user.id;
+    final userName = user.fullName.isNotEmpty ? user.fullName : 'Người dùng';
 
     final payload = {
       'type': 'SEND_CONVERSATION_MESSAGE',
       'conversationId': conversationId,
       'senderId': userId,
       'senderName': userName,
-      'senderRole': user?.role ?? 'CUSTOMER',
+      'senderRole': user.role,
       'content': content,
       'text': content,
       'messageType': messageType,

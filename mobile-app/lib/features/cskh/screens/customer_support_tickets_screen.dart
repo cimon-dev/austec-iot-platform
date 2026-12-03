@@ -104,10 +104,10 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
           final parsed = list
               .map((item) => CustomerSupportTicketItem.fromJson(item))
               .where((t) {
-                // If demo user or phone matches or id matches, or show all for demo
-                if (userPhone.isEmpty && userId.isEmpty) return true;
+                if (userId.isEmpty && userPhone.isEmpty) return false;
                 final tPhone = t.customerPhone.replaceAll(RegExp(r'[\s.-]'), '');
-                return t.customerId == userId || tPhone == userPhone || t.customerId.startsWith('USR-');
+                return (userId.isNotEmpty && t.customerId == userId) ||
+                    (userPhone.isNotEmpty && tPhone == userPhone);
               })
               .toList();
 

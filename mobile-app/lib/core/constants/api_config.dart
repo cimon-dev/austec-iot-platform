@@ -1,26 +1,31 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Quản lý tập trung địa chỉ API & WebSocket cho toàn bộ ứng dụng Mobile Austec IoT
+/// Quản lý tập trung địa chỉ API, WebSocket, MQTT & MediaMTX động cho Mobile App Austec IoT
 class ApiConfig {
-  /// URL Backend Cloud đã deploy trên Render
-  /// Có thể truyền từ .env lúc build: flutter build apk --dart-define=CLOUD_BACKEND_URL=... (hoặc API_URL=...)
   static const String _cloudFromApiUrl = String.fromEnvironment('API_URL');
   static const String _cloudFromEnv = String.fromEnvironment(
     'CLOUD_BACKEND_URL',
     defaultValue: 'https://austec-backend.onrender.com',
   );
+  static const bool _allowCustomServerInRelease = bool.fromEnvironment(
+    'ALLOW_CUSTOM_SERVER',
+    defaultValue: false,
+  );
+
+  static bool get allowCustomServerOverride =>
+      !kReleaseMode || _allowCustomServerInRelease;
+
   static String get defaultCloudUrl =>
       _cloudFromApiUrl.isNotEmpty ? _cloudFromApiUrl : _cloudFromEnv;
 
-  /// URL Backend Local đọc từ .env lúc build (--dart-define=LOCAL_BACKEND_URL=http://<SERVER_HOST>:4000)
-  /// Để rỗng nếu không build kèm .env (không fix cứng IP LAN trong mã nguồn)
   static const String defaultLocalUrl = String.fromEnvironment(
     'LOCAL_BACKEND_URL',
     defaultValue: '',
   );
 
-  /// Cấu hình MediaMTX đọc từ .env lúc build (phục vụ chế độ Hybrid: API ở Render, Stream qua MediaMTX LAN/VPS)
   static const String defaultMediaMtxHost = String.fromEnvironment(
     'MEDIAMTX_HOST',
     defaultValue: '',
@@ -38,36 +43,72 @@ class ApiConfig {
     defaultValue: '8888',
   );
 
-  /// Cho phép cấu hình URL/IP máy chủ tùy chọn lưu trên máy (lưu trong SharedPreferences)
   static String? customServerHost;
-
-  /// Ghi nhớ địa chỉ Local LAN nhập gần nhất để chuyển nhanh lại khi đổi Wi-Fi mà không cần build lại APK
   static String? lastLocalServerHost;
-
-  /// Cho phép cấu hình riêng IP/Domain MediaMTX mà không cần đổi Backend khỏi Render Cloud
   static String? customMediaMtxHost;
+
+  // Cấu hình runtime động đồng bộ từ GET /api/config/runtime
+  static String? runtimeMqttHost;
+  static int? runtimeMqttPort;
+  static String? runtimeMediaMtxWebRtcBaseUrl;
+  static String? runtimeMediaMtxHlsBaseUrl;
+  static DateTime? _runtimeFetchedAt;
 
   /// Nạp URL máy chủ & MediaMTX đã lưu từ SharedPreferences
   static Future<void> loadCustomHost() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      customServerHost = prefs.getString('custom_server_host');
-      lastLocalServerHost = prefs.getString('last_local_server_host');
-      customMediaMtxHost = prefs.getString('custom_mediamtx_host');
-      // Tự động dọn sạch IP VPS CloudFly cũ đã hết hạn
-      if (customMediaMtxHost == '103.82.39.109') {
-        customMediaMtxHost = null;
-        await prefs.remove('custom_mediamtx_host');
-      }
-      if (customServerHost == 'http://103.82.39.109:4000' || customServerHost == '103.82.39.109') {
+      if (allowCustomServerOverride) {
+        customServerHost = prefs.getString('custom_server_host');
+        lastLocalServerHost = prefs.getString('last_local_server_host');
+        customMediaMtxHost = prefs.getString('custom_mediamtx_host');
+      } else {
         customServerHost = null;
-        await prefs.remove('custom_server_host');
+        customMediaMtxHost = null;
       }
     } catch (_) {}
   }
 
-  /// Trả về URL Local ưu tiên (từ lần nhập gần nhất, hoặc từ .env lúc build nếu chưa từng nhập tay)
+  /// Đồng bộ cấu hình động MQTT & MediaMTX từ Backend (`GET /api/config/runtime`)
+  static Future<void> fetchRuntimeConfig({bool force = false}) async {
+    if (!force &&
+        _runtimeFetchedAt != null &&
+        DateTime.now().difference(_runtimeFetchedAt!).inMinutes < 5) {
+      return;
+    }
+    try {
+      final res = await http
+          .get(Uri.parse('$baseUrl/api/config/runtime'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map && data['success'] == true) {
+          final mqtt = data['mqtt'];
+          if (mqtt is Map) {
+            final host = mqtt['host']?.toString().trim() ?? '';
+            final port = (mqtt['port'] as num?)?.toInt();
+            if (host.isNotEmpty) runtimeMqttHost = host;
+            if (port != null && port > 0) runtimeMqttPort = port;
+          }
+          final media = data['media'];
+          if (media is Map) {
+            final webrtc = media['webrtcBaseUrl']?.toString().trim() ?? '';
+            final hls = media['hlsBaseUrl']?.toString().trim() ?? '';
+            if (webrtc.isNotEmpty) {
+              runtimeMediaMtxWebRtcBaseUrl = webrtc.replaceAll(RegExp(r'/+$'), '');
+            }
+            if (hls.isNotEmpty) {
+              runtimeMediaMtxHlsBaseUrl = hls.replaceAll(RegExp(r'/+$'), '');
+            }
+          }
+          _runtimeFetchedAt = DateTime.now();
+        }
+      }
+    } catch (_) {}
+  }
+
   static String? get preferredLocalUrl {
+    if (!allowCustomServerOverride) return null;
     if (lastLocalServerHost != null && lastLocalServerHost!.trim().isNotEmpty) {
       return formatBaseUrl(lastLocalServerHost!);
     }
@@ -77,11 +118,16 @@ class ApiConfig {
     return null;
   }
 
-  /// Chuẩn hóa MediaMTX WebRTC base URL (mặc định http://<host>:8889)
+  /// Chuẩn hóa MediaMTX WebRTC base URL (hỗ trợ cả https:// và http://<host>:8889)
   static String formatMediaMtxWebRtcBaseUrl(String input) {
     final raw = input.trim().replaceAll(RegExp(r'/+$'), '');
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
       return raw;
+    }
+    final isDomain =
+        !raw.contains(':') && raw.contains('.') && !RegExp(r'^\d').hasMatch(raw);
+    if (isDomain) {
+      return 'https://$raw';
     }
     if (raw.contains(':')) {
       return 'http://$raw';
@@ -89,11 +135,16 @@ class ApiConfig {
     return 'http://$raw:$defaultMediaMtxWebRtcPort';
   }
 
-  /// Host MediaMTX dùng riêng khi ở chế độ Hybrid (API Render + MediaMTX Local/VPS) hoặc khi người dùng nhập tay
   static String? get resolvedMediaMtxBaseUrl {
-    final custom = customMediaMtxHost?.trim() ?? '';
-    if (custom.isNotEmpty) {
-      return formatMediaMtxWebRtcBaseUrl(custom);
+    if (allowCustomServerOverride) {
+      final custom = customMediaMtxHost?.trim() ?? '';
+      if (custom.isNotEmpty) {
+        return formatMediaMtxWebRtcBaseUrl(custom);
+      }
+    }
+    if (runtimeMediaMtxWebRtcBaseUrl != null &&
+        runtimeMediaMtxWebRtcBaseUrl!.isNotEmpty) {
+      return formatMediaMtxWebRtcBaseUrl(runtimeMediaMtxWebRtcBaseUrl!);
     }
     if (isUsingCloud && defaultMediaMtxHost.trim().isNotEmpty) {
       return formatMediaMtxWebRtcBaseUrl(defaultMediaMtxHost);
@@ -101,8 +152,8 @@ class ApiConfig {
     return null;
   }
 
-  /// Lưu hoặc xóa host MediaMTX tùy chỉnh trên máy
   static Future<void> setCustomMediaMtxHost(String? host) async {
+    if (!allowCustomServerOverride) return;
     final cleaned = host?.trim();
     customMediaMtxHost = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
     try {
@@ -115,9 +166,8 @@ class ApiConfig {
     } catch (_) {}
   }
 
-  /// Cập nhật URL/IP máy chủ mới và lưu vào bộ nhớ máy
-  /// Nếu truyền null hoặc rỗng hoặc trùng defaultCloudUrl => Xóa custom để dùng mặc định Cloud
   static Future<void> setCustomHost(String? host) async {
+    if (!allowCustomServerOverride) return;
     final cleaned = host?.trim();
     if (cleaned == null || cleaned.isEmpty || cleaned == defaultCloudUrl) {
       customServerHost = null;
@@ -142,44 +192,29 @@ class ApiConfig {
     } catch (_) {}
   }
 
-  /// Chuẩn hoá địa chỉ server thông minh:
-  /// - Full URL (https://... hoặc http://...): Giữ nguyên giao thức, bỏ dấu gạch chéo cuối
-  /// - Domain cloud (vd: xxx.onrender.com): Tự động thêm https://, KHÔNG ép cổng 4000
-  /// - IP local kèm port (vd: 192.168.1.50:4000): Tự động thêm http://
-  /// - IP local thuần (vd: 192.168.1.50 hoặc localhost): Tự động thêm http:// và :4000
   static String formatBaseUrl(String input) {
     var raw = input.trim().replaceAll(RegExp(r'/+$'), '');
     if (raw.endsWith('/api')) {
       raw = raw.substring(0, raw.length - 4);
     }
-
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
       return raw;
     }
-
-    // Nếu là tên miền Cloud (Render, Vercel, hoặc domain thông thường không phải IP)
     final isLikelyDomain = raw.contains('.onrender.com') ||
         (!raw.contains(':') && raw.contains('.') && !RegExp(r'^\d').hasMatch(raw));
-
     if (isLikelyDomain) {
       return 'https://$raw';
     }
-
-    // Nếu là IP có kèm cổng
     if (raw.contains(':')) {
       return 'http://$raw';
     }
-
-    // Nếu là IP thuần hoặc localhost chưa có cổng
     return 'http://$raw:4000';
   }
 
-  /// Cấu hình địa chỉ HTTP Backend:
-  /// 1. Nếu người dùng nhập custom host => Dùng custom đã format
-  /// 2. Khi chạy Flutter Web => Tự động nhận diện host trình duyệt
-  /// 3. Mặc định toàn hệ thống => Backend Render Cloud (hoặc LAN nếu override)
   static String get baseUrl {
-    if (customServerHost != null && customServerHost!.isNotEmpty) {
+    if (allowCustomServerOverride &&
+        customServerHost != null &&
+        customServerHost!.isNotEmpty) {
       return formatBaseUrl(customServerHost!);
     }
     if (kIsWeb) {
@@ -194,29 +229,33 @@ class ApiConfig {
     return defaultCloudUrl;
   }
 
-  /// Địa chỉ WebSocket Chat realtime đồng bộ đa nền tảng:
-  /// - Nếu baseUrl là https:// => Dùng wss://.../ws/chat (Render SSL an toàn)
-  /// - Nếu baseUrl là http:// => Dùng ws://.../ws/chat (Local dev)
   static String get wsChatUrl {
     final base = baseUrl;
     if (base.startsWith('https://')) {
-      return base.replaceFirst('https://', 'wss://') + '/ws/chat';
+      return '${base.replaceFirst('https://', 'wss://')}/ws/chat';
     }
     if (base.startsWith('http://')) {
-      return base.replaceFirst('http://', 'ws://') + '/ws/chat';
+      return '${base.replaceFirst('http://', 'ws://')}/ws/chat';
     }
     return 'ws://$base/ws/chat';
   }
 
-  /// Kiểm tra xem hiện tại đang kết nối qua Cloud (Render) hay Server tùy chỉnh
+  /// Trả về URL WebSocket có gắn JWT token để xác thực phiên kết nối với Backend
+  static String wsChatUrlWithToken(String? token) {
+    final base = wsChatUrl;
+    final clean = (token ?? '').trim();
+    if (clean.isEmpty) return base;
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base${sep}token=${Uri.encodeQueryComponent(clean)}';
+  }
+
   static bool get isUsingCloud {
     final lower = baseUrl.toLowerCase();
     return lower.startsWith('https://') || lower.contains('onrender.com');
   }
 
-  /// Nhãn hiển thị trạng thái kết nối
   static String get connectionBadgeText {
-    final baseLabel = isUsingCloud ? 'Render Cloud' : 'Máy chủ riêng';
+    final baseLabel = isUsingCloud ? 'Austec Cloud' : 'Máy chủ riêng';
     final media = resolvedMediaMtxBaseUrl;
     if (isUsingCloud && media != null) {
       return '$baseLabel + MediaMTX (${media.replaceFirst(RegExp(r'^https?://'), '')})';

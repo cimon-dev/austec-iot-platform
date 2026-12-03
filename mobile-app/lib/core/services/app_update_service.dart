@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -111,8 +113,23 @@ class AppUpdateService {
     return null;
   }
 
-  /// Kiểm tra và hiển thị hộp thoại cập nhật nếu có bản mới
+  /// Kiểm tra và hiển thị hộp thoại cập nhật nếu có bản mới (Chỉ hỗ trợ tải APK trực tiếp trên Android; iOS dùng App Store)
   Future<void> checkForUpdatesAndPrompt(BuildContext context, {bool manualTrigger = false}) async {
+    if (kIsWeb || !Platform.isAndroid) {
+      if (manualTrigger && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Vui lòng kiểm tra và cập nhật phiên bản mới nhất trên App Store.',
+              style: TextStyle(color: Colors.white),
+            ),
+            backgroundColor: AppTheme.surface,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
     // Tránh kiểm tra quá dồn dập
     if (!manualTrigger && _lastAutoCheck != null) {
       if (DateTime.now().difference(_lastAutoCheck!).inMinutes < 15) {

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_theme.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/constants/device_provisioning_catalog.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/ble_provisioning_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
 import '../../../core/models/device_model.dart';
@@ -473,10 +474,25 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       debugPrint("Native WiFi info read note: $e");
     }
 
-    // 3. Quét bổ sung từ Backend API (nếu Backend có card Wi-Fi quét sóng)
+    // 2.5. Lấy cấu hình MQTT Broker động từ /api/config/runtime
+    await ApiConfig.fetchRuntimeConfig();
+    if (ApiConfig.runtimeMqttHost != null && ApiConfig.runtimeMqttHost!.isNotEmpty) {
+      _brokerIp = ApiConfig.runtimeMqttHost!;
+    }
+    if (ApiConfig.runtimeMqttPort != null && ApiConfig.runtimeMqttPort! > 0) {
+      _brokerPort = ApiConfig.runtimeMqttPort!;
+    }
+
+    // 3. Quét bổ sung từ Backend API (kèm Bearer JWT)
     try {
+      final token = AuthService().token ?? '';
       final res = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/api/wifi/current'))
+          .get(
+            Uri.parse('${ApiConfig.baseUrl}/api/wifi/current'),
+            headers: {
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          )
           .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);

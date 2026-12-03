@@ -26,17 +26,24 @@ class CskhChatService {
 
   void connectWebSocket() {
     try {
-      final wsUri = Uri.parse(ApiConfig.wsChatUrl);
+      final token = AuthService().token ?? '';
+      final user = AuthService().currentUser;
+      if (token.isEmpty || user == null || user.id.isEmpty) {
+        _isConnected = false;
+        onConnectionChanged?.call(false);
+        return;
+      }
+      final wsUri = Uri.parse(ApiConfig.wsChatUrlWithToken(token));
       _wsChannel = WebSocketChannel.connect(wsUri);
 
-      final user = AuthService().currentUser;
-      final customerId = user?.id ?? '00000000-0000-0000-0000-000000000001';
-      final customerName = user?.fullName ?? 'Khách Hàng Austec';
-      final customerPhone = user?.phoneNumber ?? '0912 345 678';
+      final customerId = user.id;
+      final customerName = user.fullName.isNotEmpty ? user.fullName : 'Khách Hàng Austec';
+      final customerPhone = user.phoneNumber;
 
-      // Send JOIN event immediately
+      // Send JOIN event kèm JWT xác thực
       _wsChannel?.sink.add(jsonEncode({
         'type': 'JOIN',
+        'token': token,
         'role': 'CUSTOMER',
         'customerId': customerId,
         'userId': customerId,
@@ -147,12 +154,13 @@ class CskhChatService {
     required String greeting,
   }) async {
     final user = AuthService().currentUser;
-    final customerId = user?.id ?? '00000000-0000-0000-0000-000000000001';
-    String customerName = (user?.fullName ?? '').trim();
+    if (user == null || user.id.isEmpty) return;
+    final customerId = user.id;
+    String customerName = user.fullName.trim();
     if (customerName.contains('@') || customerName.startsWith('USR-') || customerName.isEmpty) {
       customerName = 'Quý khách';
     }
-    final customerPhone = user?.phoneNumber ?? '0912 345 678';
+    final customerPhone = user.phoneNumber;
     final hardwareId = selectedDevice?.hardwareId ?? '';
     final deviceName = selectedDevice?.deviceName ?? '';
 

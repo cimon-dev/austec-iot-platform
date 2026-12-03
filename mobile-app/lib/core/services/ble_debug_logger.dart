@@ -3,13 +3,42 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_config.dart';
+import 'auth_service.dart';
 
-/// Fire-and-forget BLE packet telemetry logger.
-/// When the phone has internet access (Wi-Fi/4G) even though the MCU is offline,
-/// every BLE RX write and TX notification is streamed to Backend so `/protocol`
-/// can display real-time Phone <-> MCU BLE communication.
+/// Fire-and-forget BLE packet telemetry logger (chỉ hoạt động ở chế độ Debug/Dev, tự ẩn mật khẩu Wi-Fi).
 class BleDebugLogger {
   BleDebugLogger._();
+
+  static String _redactPayload(String raw) {
+    if (raw.isEmpty) return raw;
+    final lower = raw.toLowerCase();
+    // Ẩn mật khẩu Wi-Fi trong chuỗi onboard/{ssid}/{pass}/{user}/{broker}/{port}
+    if (lower.startsWith('onboard/')) {
+      final parts = raw.split('/');
+      if (parts.length >= 3) {
+        parts[2] = '***';
+        return parts.join('/');
+      }
+    }
+    // Ẩn mật khẩu Wi-Fi trong chuỗi PAIR:ssid,pass,user,broker,port hoặc ssid,pass,...
+    if (lower.startsWith('pair:')) {
+      final body = raw.substring(5);
+      final parts = body.split(',');
+      if (parts.length >= 2) {
+        parts[1] = '***';
+        return 'PAIR:${parts.join(',')}';
+      }
+    }
+    if (raw.contains(',') && raw.split(',').length >= 3 && !raw.startsWith('{')) {
+      final parts = raw.split(',');
+      parts[1] = '***';
+      return parts.join(',');
+    }
+    return raw.replaceAllMapped(
+      RegExp(r'("?(?:password|pass|pwd)"?\s*:\s*)"[^"]*"', caseSensitive: false),
+      (m) => '${m.group(1)}"***"',
+    );
+  }
 
   static void log({
     required String direction, // OUTGOING | INCOMING | INFO
@@ -21,8 +50,12 @@ class BleDebugLogger {
     String status = 'OK', // OK | ERROR | INFO
     int? latencyMs,
   }) {
-    if (kIsWeb) return;
-    final cleanPayload = payload.trim();
+    // Tuyệt đối không gửi BLE telemetry ra ngoài trong bản Production Release
+    if (kIsWeb || kReleaseMode) return;
+    final token = AuthService().token ?? '';
+    if (token.isEmpty) return;
+
+    final cleanPayload = _redactPayload(payload.trim());
     if (cleanPayload.isEmpty && status != 'ERROR') return;
 
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -41,12 +74,14 @@ class BleDebugLogger {
       'timestampMs': ts,
     });
 
-    // Non-blocking: never delay BLE control if phone is offline
     unawaited(
       http
           .post(
             uri,
-            headers: const {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
             body: body,
           )
           .timeout(const Duration(milliseconds: 2500))
@@ -107,4 +142,3 @@ class BleDebugLogger {
         status: 'ERROR',
       );
 }
-

@@ -100,8 +100,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       setState(() => _errorMsg = 'Vui lòng nhập đủ mã OTP 6 chữ số.');
       return;
     }
-    if (newPwd.length < 6) {
-      setState(() => _errorMsg = 'Mật khẩu mới phải có tối thiểu 6 ký tự.');
+    if (newPwd.length < 8) {
+      setState(() => _errorMsg = 'Mật khẩu mới phải có tối thiểu 8 ký tự.');
       return;
     }
     if (newPwd != confPwd) {
@@ -350,7 +350,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     obscureText: _obscurePwd,
                     style: TextStyle(color: textPrimary, fontSize: 14),
                     decoration: InputDecoration(
-                      labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
+                      labelText: 'Mật khẩu mới (tối thiểu 8 ký tự)',
                       filled: true,
                       fillColor: raised,
                       suffixIcon: IconButton(

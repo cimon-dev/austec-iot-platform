@@ -52,10 +52,10 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
   Map<String, dynamic>? _channels;
   String _selectedChannel = 'EMAIL';
   String? _challengeId;
-  bool _otpSent = false;
+  final Map<String, bool> _sentChannels = {'EMAIL': false, 'ZALO': false};
   bool _isSending = false;
   bool _isConfirming = false;
-  int _cooldown = 0;
+  final Map<String, int> _cooldowns = {'EMAIL': 0, 'ZALO': 0};
   Timer? _timer;
   String? _infoMsg;
   String? _errorMsg;
@@ -80,21 +80,32 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
     }
   }
 
-  void _startCooldown(int seconds) {
-    _timer?.cancel();
-    setState(() => _cooldown = seconds);
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || _cooldown <= 1) {
+  void _startCooldown(String channel, int seconds) {
+    setState(() => _cooldowns[channel] = seconds);
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
         t.cancel();
-        if (mounted) setState(() => _cooldown = 0);
-      } else {
-        setState(() => _cooldown -= 1);
+        _timer = null;
+        return;
+      }
+      final nextEmail = (_cooldowns['EMAIL'] ?? 0) > 0 ? (_cooldowns['EMAIL']! - 1) : 0;
+      final nextZalo = (_cooldowns['ZALO'] ?? 0) > 0 ? (_cooldowns['ZALO']! - 1) : 0;
+      setState(() {
+        _cooldowns['EMAIL'] = nextEmail;
+        _cooldowns['ZALO'] = nextZalo;
+      });
+      if (nextEmail == 0 && nextZalo == 0) {
+        t.cancel();
+        _timer = null;
       }
     });
   }
 
-  Future<void> _sendOtp() async {
+  Future<void> _sendOtp([String? channelOverride]) async {
+    final targetCh = channelOverride ?? _selectedChannel;
+    if ((_cooldowns[targetCh] ?? 0) > 0 || _isSending) return;
     setState(() {
+      _selectedChannel = targetCh;
       _isSending = true;
       _errorMsg = null;
       _infoMsg = null;
@@ -102,7 +113,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
 
     final res = await AuthService().requestStepUpOtp(
       purpose: widget.purpose,
-      channel: _selectedChannel,
+      channel: targetCh,
       targetOverride: widget.targetOverride,
     );
 
@@ -111,11 +122,11 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
 
     if (res['success'] == true) {
       setState(() {
-        _otpSent = true;
+        _sentChannels[targetCh] = true;
         _challengeId = res['challengeId']?.toString();
         _infoMsg = res['message']?.toString() ?? 'Đã gửi mã OTP 6 chữ số!';
       });
-      _startCooldown((res['cooldownSeconds'] as num?)?.toInt() ?? 45);
+      _startCooldown(targetCh, (res['cooldownSeconds'] as num?)?.toInt() ?? 45);
     } else {
       setState(() => _errorMsg = res['error']?.toString() ?? 'Không thể gửi mã OTP.');
     }
@@ -386,7 +397,9 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                       side: const BorderSide(color: AppTheme.cyanAccent),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    onPressed: (_isSending || _cooldown > 0) ? null : _sendOtp,
+                    onPressed: (_isSending || (_cooldowns[_selectedChannel] ?? 0) > 0)
+                        ? null
+                        : () => _sendOtp(_selectedChannel),
                     icon: _isSending
                         ? const SizedBox(
                             width: 16,
@@ -395,9 +408,9 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                           )
                         : const Icon(Icons.send_rounded, size: 16),
                     label: Text(
-                      _cooldown > 0
-                          ? 'Gửi lại mã sau ${_cooldown}s'
-                          : (_otpSent
+                      (_cooldowns[_selectedChannel] ?? 0) > 0
+                          ? 'Gửi lại qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} sau ${_cooldowns[_selectedChannel]}s'
+                          : (_sentChannels[_selectedChannel] == true
                               ? 'Gửi lại mã qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}'
                               : 'Gửi mã OTP qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}'),
                       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
