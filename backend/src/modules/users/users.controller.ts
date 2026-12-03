@@ -1,10 +1,26 @@
 import { Request, Response } from 'express';
 import { UsersService } from './users.service.js';
 import {
+  ALLOWED_STEPUP_PURPOSES,
   AuthService,
   AuthenticatedRequest,
   StepUpPurpose,
 } from '../../services/auth.service.js';
+import { createRateLimiter } from '../../core/middlewares/security.middleware.js';
+
+const authLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyPrefix: 'auth-login',
+  message: 'Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ít phút.',
+});
+
+const authOtpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: 'auth-otp',
+  message: 'Bạn đã gửi quá nhiều yêu cầu OTP. Vui lòng chờ ít phút.',
+});
 import { GoogleAuthService } from '../../services/google-auth.service.js';
 import { EmailOtpService } from '../../services/email-otp.service.js';
 import { ZaloZnsService } from '../../services/zalo-zns.service.js';
@@ -44,7 +60,7 @@ export class UsersController {
   // ==========================================
   // AUTHENTICATION & GOOGLE OAUTH
   // ==========================================
-  @Post('/auth/login')
+  @Post('/auth/login', authLoginLimiter)
   public async login(req: Request, res: Response) {
     try {
       const result = await this.service.login(req.body || {});
@@ -58,7 +74,7 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/login/verify-2fa')
+  @Post('/auth/login/verify-2fa', authLoginLimiter)
   public async verifyAdminLogin2FA(req: Request, res: Response) {
     try {
       const { preAuthToken, code, otp, challengeId } = req.body || {};
@@ -77,7 +93,7 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/google')
+  @Post('/auth/google', authLoginLimiter)
   public async googleAuth(req: Request, res: Response) {
     try {
       const { idToken, credential, accessToken, portal, mode, phoneNumber, department, company } = req.body || {};
@@ -106,7 +122,28 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/register')
+  @Post('/auth/register/request-otp', authOtpLimiter)
+  public async requestRegisterOtp(req: Request, res: Response) {
+    try {
+      const { email, phoneNumber, channel, fullName, portal } = req.body || {};
+      const resolvedChannel: OtpChannel =
+        String(channel || 'EMAIL').toUpperCase() === 'ZALO' ? 'ZALO' : 'EMAIL';
+      const resolvedPortal: 'admin' | 'mobile' | 'web' =
+        portal === 'admin' ? 'admin' : portal === 'web' ? 'web' : 'mobile';
+      const result = await this.service.requestRegisterOtp({
+        email: String(email || ''),
+        phoneNumber: phoneNumber ? String(phoneNumber) : undefined,
+        channel: resolvedChannel,
+        fullName: fullName ? String(fullName) : undefined,
+        portal: resolvedPortal,
+      });
+      res.json({ success: true, ...result });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  @Post('/auth/register', authLoginLimiter)
   public async register(req: Request, res: Response) {
     try {
       const result = await this.service.register(req.body || {});
@@ -120,24 +157,47 @@ export class UsersController {
     }
   }
 
+  @Post('/auth/logout', authenticate)
+  public async logout(req: AuthenticatedRequest, res: Response) {
+    try {
+      await this.service.logout(req.user!.id);
+      res.json({ success: true, message: 'Đã đăng xuất và thu hồi phiên đăng nhập thành công!' });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
+  @Post('/auth/refresh', authenticate)
+  public async refresh(req: AuthenticatedRequest, res: Response) {
+    try {
+      const aud = req.user!.aud === 'admin' ? 'admin' : 'customer';
+      const result = await this.service.refreshSession(req.user!.id, aud);
+      res.json({ success: true, ...result });
+    } catch (e: any) {
+      res.status(401).json({ success: false, error: e.message });
+    }
+  }
+
   @Get('/auth/me', authenticate)
   public async me(req: AuthenticatedRequest, res: Response) {
     try {
       const freshUser = await this.service.findByIdAsync(req.user!.id);
-      if (freshUser) {
-        if (!freshUser.isActive || freshUser.approvalStatus === 'PENDING') {
-          res.status(401).json({ success: false, error: 'Tài khoản đã bị khóa hoặc chưa được phê duyệt.' });
-          return;
-        }
-        res.json({
-          success: true,
-          user: this.service.buildUserPayload(freshUser),
-          channels: VerificationService.getAvailableChannels(freshUser),
-        });
+      if (!freshUser) {
+        res.status(401).json({ success: false, error: 'Tài khoản không tồn tại hoặc đã bị xóa.' });
         return;
       }
-    } catch (_) {}
-    res.json({ success: true, user: req.user });
+      if (!freshUser.isActive || freshUser.approvalStatus === 'PENDING' || freshUser.approvalStatus === 'REJECTED') {
+        res.status(401).json({ success: false, error: 'Tài khoản đã bị khóa hoặc chưa được phê duyệt.' });
+        return;
+      }
+      res.json({
+        success: true,
+        user: this.service.buildUserPayload(freshUser),
+        channels: VerificationService.getAvailableChannels(freshUser),
+      });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: 'Không thể tải thông tin tài khoản.' });
+    }
   }
 
   // ==========================================
@@ -148,13 +208,6 @@ export class UsersController {
     const userId = req.user!.id;
     try {
       if (postgresClient.getConnected()) {
-        await postgresClient.query(`
-          CREATE TABLE IF NOT EXISTS user_ui_preferences (
-            user_id VARCHAR(100) PRIMARY KEY,
-            dashboard_layout JSONB DEFAULT '{}'::jsonb,
-            updated_at TIMESTAMP DEFAULT NOW()
-          )
-        `);
         const r = await postgresClient.query(
           'SELECT dashboard_layout, updated_at FROM user_ui_preferences WHERE user_id = $1',
           [userId]
@@ -188,13 +241,6 @@ export class UsersController {
 
     try {
       if (postgresClient.getConnected()) {
-        await postgresClient.query(`
-          CREATE TABLE IF NOT EXISTS user_ui_preferences (
-            user_id VARCHAR(100) PRIMARY KEY,
-            dashboard_layout JSONB DEFAULT '{}'::jsonb,
-            updated_at TIMESTAMP DEFAULT NOW()
-          )
-        `);
         await postgresClient.query(
           `INSERT INTO user_ui_preferences (user_id, dashboard_layout, updated_at)
            VALUES ($1, $2::jsonb, NOW())
@@ -226,26 +272,39 @@ export class UsersController {
   /**
    * Hỗ trợ cả user đã đăng nhập (Bearer token) lẫn Admin đang ở bước 2FA (preAuthToken)
    */
-  @Post('/auth/verify/request')
+  @Post('/auth/verify/request', authOtpLimiter)
   public async requestStepUpOtp(req: AuthenticatedRequest, res: Response) {
     try {
       const { purpose, channel, preAuthToken, targetOverride } = req.body || {};
       const resolvedChannel: OtpChannel =
         String(channel || 'EMAIL').toUpperCase() === 'ZALO' ? 'ZALO' : 'EMAIL';
       const resolvedPurpose = String(purpose || '') as StepUpPurpose;
-      if (!resolvedPurpose) {
-        res.status(400).json({ success: false, error: 'Thiếu mục đích xác thực (purpose).' });
+      if (!resolvedPurpose || !ALLOWED_STEPUP_PURPOSES.has(resolvedPurpose)) {
+        res.status(400).json({ success: false, error: 'Mục đích xác thực (purpose) không hợp lệ.' });
+        return;
+      }
+
+      if (resolvedPurpose === 'REGISTER_VERIFY' || resolvedPurpose === 'FORGOT_PASSWORD') {
+        res.status(400).json({ success: false, error: 'Vui lòng dùng endpoint chuyên biệt cho mục đích này.' });
         return;
       }
 
       let userId: string | undefined;
-      if (preAuthToken) {
+      if (resolvedPurpose === 'ADMIN_LOGIN_2FA') {
+        // Bắt buộc dùng preAuthToken cho ADMIN_LOGIN_2FA (chống user khác tạo challenge 2FA giả)
+        if (!preAuthToken) {
+          res.status(401).json({ success: false, error: 'Thiếu preAuthToken cho xác thực 2FA Quản trị viên.' });
+          return;
+        }
         const preAuth = AuthService.verifyPreAuthToken(String(preAuthToken));
         if (!preAuth) {
           res.status(401).json({ success: false, error: 'Phiên đăng nhập 2FA đã hết hạn. Vui lòng đăng nhập lại.' });
           return;
         }
         userId = preAuth.userId;
+      } else if (preAuthToken) {
+        res.status(403).json({ success: false, error: 'preAuthToken chỉ hợp lệ cho mục đích ADMIN_LOGIN_2FA.' });
+        return;
       } else {
         const authHeader = req.headers.authorization;
         const token = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1]?.trim() : '';
@@ -292,7 +351,7 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/verify/confirm', authenticate)
+  @Post('/auth/verify/confirm', authenticate, authOtpLimiter)
   public async confirmStepUpOtp(req: AuthenticatedRequest, res: Response) {
     try {
       const { purpose, code, otp, challengeId } = req.body || {};
@@ -320,7 +379,7 @@ export class UsersController {
   // ==========================================
   // FORGOT PASSWORD (CHỨC NĂNG #3)
   // ==========================================
-  @Post('/auth/forgot-password/options')
+  @Post('/auth/forgot-password/options', authOtpLimiter)
   public async forgotPasswordOptions(req: Request, res: Response) {
     try {
       const { identifier } = req.body || {};
@@ -331,7 +390,7 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/forgot-password/request')
+  @Post('/auth/forgot-password/request', authOtpLimiter)
   public async requestForgotPasswordOtp(req: Request, res: Response) {
     try {
       const { identifier, channel } = req.body || {};
@@ -355,7 +414,7 @@ export class UsersController {
     }
   }
 
-  @Post('/auth/forgot-password/confirm')
+  @Post('/auth/forgot-password/confirm', authOtpLimiter)
   public async confirmForgotPassword(req: Request, res: Response) {
     try {
       const { identifier, code, otp, newPassword, confirmPassword, challengeId } = req.body || {};
@@ -390,7 +449,12 @@ export class UsersController {
         res.status(400).json({ success: false, error: 'Xác nhận mật khẩu mới không khớp.' });
         return;
       }
-      const result = await this.service.changePassword(req.user!.id, currentPassword, newPassword);
+      const result = await this.service.changePassword(
+        req.user!.id,
+        currentPassword,
+        newPassword,
+        req.user!.aud === 'admin' ? 'admin' : 'customer'
+      );
       res.json({ success: true, ...result });
     } catch (e: any) {
       res.status(400).json({ success: false, error: e.message });
@@ -411,6 +475,30 @@ export class UsersController {
   public async updateContact(req: AuthenticatedRequest, res: Response) {
     try {
       const { email, phoneNumber } = req.body || {};
+      const verifiedTarget = (req.stepUp?.target || '').trim().toLowerCase().replace(/[\s.-]/g, '');
+      const submittedEmail = email ? String(email).trim().toLowerCase() : '';
+      const submittedPhone = phoneNumber ? String(phoneNumber).trim().replace(/[\s.-]/g, '') : '';
+
+      // Bảo mật: Step-up token đổi liên hệ phải xác minh đúng Email/SĐT hiện tại của chủ tài khoản HOẶC đúng Email/SĐT mới
+      if (verifiedTarget) {
+        const freshUser = await this.service.findByIdAsync(req.user!.id);
+        const curEmail = (freshUser?.email || '').trim().toLowerCase();
+        const curPhone = (freshUser?.phoneNumber || '').trim().replace(/[\s.-]/g, '');
+        const matchesCurrent =
+          (curEmail && verifiedTarget === curEmail.replace(/[\s.-]/g, '')) ||
+          (curPhone && verifiedTarget === curPhone);
+        const matchesNew =
+          (submittedEmail && verifiedTarget === submittedEmail.replace(/[\s.-]/g, '')) ||
+          (submittedPhone && verifiedTarget === submittedPhone);
+        if (!matchesCurrent && !matchesNew) {
+          res.status(403).json({
+            success: false,
+            error: 'Mã xác thực OTP không khớp với thông tin liên hệ cần thay đổi.',
+          });
+          return;
+        }
+      }
+
       const updatedUser = await this.service.updateContact(req.user!.id, { email, phoneNumber });
       res.json({
         success: true,
@@ -666,7 +754,7 @@ export class UsersController {
   // ==========================================
   // SYSTEM ROLES & PERMISSIONS
   // ==========================================
-  @Get('/admin/roles', authenticate)
+  @Get('/admin/roles', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getRoles(_req: Request, res: Response) {
     try {
       const roles = await this.service.getRoles();

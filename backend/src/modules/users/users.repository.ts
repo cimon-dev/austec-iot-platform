@@ -1,6 +1,7 @@
 import { postgresClient, PostgresClient } from '../../core/database/postgres.client.js';
 import { UserEntity } from './entities/user.entity.js';
 import { DeviceMemberPermission } from '@austec/database';
+import { AuthService } from '../../services/auth.service.js';
 
 export class UsersRepository {
   private client: PostgresClient;
@@ -123,7 +124,7 @@ export class UsersRepository {
     }
     const entity = this.mapRowToEntity(res.rows[0]);
     this.syncMemoryUser(entity);
-    this.onPersist?.();
+    AuthService.invalidateUserCache(entity.id);
     return entity;
   }
 
@@ -134,6 +135,7 @@ export class UsersRepository {
          admin_portal_status = 'REJECTED',
          approval_status = CASE WHEN role = 'CUSTOMER' THEN approval_status ELSE 'REJECTED' END,
          is_active = CASE WHEN role = 'CUSTOMER' THEN is_active ELSE false END,
+         token_version = CASE WHEN role = 'CUSTOMER' THEN COALESCE(token_version, 0) ELSE COALESCE(token_version, 0) + 1 END,
          updated_at = $1,
          updated_by = $2
        WHERE id = $3
@@ -144,7 +146,7 @@ export class UsersRepository {
     if (res.rows.length === 0) return false;
     const entity = this.mapRowToEntity(res.rows[0]);
     this.syncMemoryUser(entity);
-    this.onPersist?.();
+    AuthService.invalidateUserCache(entity.id);
     return true;
   }
 
@@ -277,36 +279,16 @@ export class UsersRepository {
 
   public async add(user: UserEntity): Promise<void> {
     try {
-      await this.client.query(
+      const res = await this.client.query(
         `INSERT INTO public.users (
            id, emp_id, full_name, email, phone_number, company, department, role, role_title,
            password, google_id, auth_provider, has_password, email_verified, phone_verified,
            approval_status, admin_portal_status,
-           address, province, avatar_url, is_active, registered_at, updated_at, updated_by, devices
+           address, province, avatar_url, is_active, token_version, registered_at, updated_at, updated_by, devices
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
-         ON CONFLICT (id) DO UPDATE SET
-           full_name = EXCLUDED.full_name,
-           email = EXCLUDED.email,
-           phone_number = EXCLUDED.phone_number,
-           company = EXCLUDED.company,
-           department = EXCLUDED.department,
-           role = EXCLUDED.role,
-           role_title = EXCLUDED.role_title,
-           password = COALESCE(EXCLUDED.password, public.users.password),
-           google_id = COALESCE(EXCLUDED.google_id, public.users.google_id),
-           auth_provider = EXCLUDED.auth_provider,
-           has_password = EXCLUDED.has_password,
-           email_verified = EXCLUDED.email_verified,
-           phone_verified = EXCLUDED.phone_verified,
-           approval_status = EXCLUDED.approval_status,
-           admin_portal_status = EXCLUDED.admin_portal_status,
-           address = EXCLUDED.address,
-           province = EXCLUDED.province,
-           avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
-           is_active = EXCLUDED.is_active,
-           updated_at = EXCLUDED.updated_at,
-           updated_by = EXCLUDED.updated_by`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, $22, $23, $24, $25)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
         [
           user.id,
           user.empID || null,
@@ -338,13 +320,41 @@ export class UsersRepository {
           JSON.stringify(user.devices || []),
         ]
       );
+      if (res.rows.length === 0) {
+        throw new Error('duplicate key: Mã định danh tài khoản đã tồn tại.');
+      }
     } catch (e: any) {
       console.error('[UsersRepository] DB add user failed:', e.message);
       throw e;
     }
 
     this.syncMemoryUser(user, true);
-    this.onPersist?.();
+    AuthService.invalidateUserCache(user.id);
+  }
+
+  public async incrementTokenVersion(userId: string): Promise<number> {
+    let nextTv = 1;
+    try {
+      const res = await this.client.query(
+        `UPDATE public.users
+         SET token_version = COALESCE(token_version, 0) + 1,
+             updated_at = NOW()::text
+         WHERE id = $1
+         RETURNING token_version`,
+        [userId]
+      );
+      if (res.rows.length > 0) {
+        nextTv = Number(res.rows[0].token_version || 1);
+      }
+    } catch (e: any) {
+      console.warn('[UsersRepository] incrementTokenVersion warning:', e.message);
+    }
+    const memUser = this.usersStore.find(u => u.id === userId);
+    if (memUser) {
+      memUser.tokenVersion = nextTv;
+    }
+    AuthService.invalidateUserCache(userId);
+    return nextTv;
   }
 
   public async update(id: string, updates: Partial<UserEntity>): Promise<UserEntity | null> {
@@ -396,21 +406,23 @@ export class UsersRepository {
       throw e;
     }
 
-    this.onPersist?.();
+    AuthService.invalidateUserCache(user?.id || id);
     return user || null;
   }
 
   public async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
-    await this.client.query(
+    const res = await this.client.query(
       `UPDATE public.users
        SET password = $1,
            has_password = true,
+           token_version = COALESCE(token_version, 0) + 1,
            auth_provider = CASE
              WHEN google_id IS NOT NULL AND google_id != '' THEN 'local+google'
              ELSE 'local'
            END,
            updated_at = NOW()::text
-       WHERE id = $2`,
+       WHERE id = $2
+       RETURNING token_version`,
       [passwordHash, userId]
     );
     const memUser = this.usersStore.find(u => u.id === userId);
@@ -418,8 +430,11 @@ export class UsersRepository {
       memUser.password = passwordHash;
       memUser.hasPassword = true;
       memUser.authProvider = memUser.googleId ? 'local+google' : 'local';
+      if (res.rows[0]?.token_version !== undefined) {
+        memUser.tokenVersion = Number(res.rows[0].token_version);
+      }
     }
-    this.onPersist?.();
+    AuthService.invalidateUserCache(userId);
   }
 
   public async linkGoogleAccount(
@@ -608,7 +623,7 @@ export class UsersRepository {
         this.permissionsStore.splice(i, 1);
       }
     }
-    this.onPersist?.();
+    AuthService.invalidateUserCache(userId);
 
     return { deletedUserId: userId, email: row.email };
   }
@@ -630,7 +645,7 @@ export class UsersRepository {
     if (idx !== -1) {
       this.usersStore.splice(idx, 1);
     }
-    this.onPersist?.();
+    AuthService.invalidateUserCache(id);
     return true;
   }
 
@@ -860,6 +875,7 @@ export class UsersRepository {
       province: r.province || undefined,
       avatarUrl: r.avatar_url || undefined,
       isActive: r.is_active ?? true,
+      tokenVersion: Number(r.token_version || 0),
       registeredAt: r.registered_at || new Date().toISOString(),
       updatedAt: r.updated_at || undefined,
       updatedBy: r.updated_by || undefined,

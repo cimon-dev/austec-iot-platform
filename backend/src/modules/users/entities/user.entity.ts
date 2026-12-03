@@ -24,6 +24,7 @@ export interface UserEntity {
   approvalStatus?: ApprovalStatus;
   adminPortalStatus?: AdminPortalStatus;
   isActive: boolean;
+  tokenVersion?: number;
   registeredAt: string;
   updatedAt?: string;
   updatedBy?: string;

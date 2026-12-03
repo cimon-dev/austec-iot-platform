@@ -21,6 +21,11 @@ export const RegisterSchema = z.object({
   portal: z.enum(['admin', 'mobile', 'web']).optional(),
   department: z.string().optional(),
   company: z.string().optional(),
+  otpCode: z.string().optional(),
+  code: z.string().optional(),
+  otpChallengeId: z.string().optional(),
+  challengeId: z.string().optional(),
+  otpChannel: z.enum(['EMAIL', 'ZALO']).optional(),
 });
 
 export type RegisterDto = z.infer<typeof RegisterSchema>;

@@ -69,12 +69,31 @@ export class GoogleAuthService {
   }
 
   public static async verifyAccessToken(accessToken: string): Promise<VerifiedGoogleProfile> {
+    const audiences = this.getAllowedClientIds();
+    if (audiences.length === 0) {
+      throw new Error('Hệ thống chưa cấu hình Google OAuth (GOOGLE_WEB_CLIENT_ID).');
+    }
     if (!accessToken || !accessToken.trim()) {
       throw new Error('Thiếu mã xác thực Google (accessToken).');
     }
 
+    const cleanToken = accessToken.trim();
+
+    // BẢO MẬT: Kiểm tra audience (aud / azp) qua Google tokeninfo để từ chối token sinh từ app bên thứ 3
+    const infoRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(cleanToken)}`
+    );
+    if (!infoRes.ok) {
+      throw new Error('Mã phiên Google không hợp lệ hoặc đã hết hạn.');
+    }
+    const tokenInfo: any = await infoRes.json();
+    const tokenAud = String(tokenInfo?.aud || tokenInfo?.azp || '').trim();
+    if (!tokenAud || !audiences.includes(tokenAud)) {
+      throw new Error('Mã phiên Google không thuộc ứng dụng Austec (sai OAuth Client ID).');
+    }
+
     const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${accessToken.trim()}` },
+      headers: { Authorization: `Bearer ${cleanToken}` },
     });
     if (!res.ok) {
       throw new Error('Mã phiên Google không hợp lệ hoặc đã hết hạn.');
@@ -109,4 +128,3 @@ export class GoogleAuthService {
     throw new Error('Thiếu mã xác thực Google (idToken hoặc accessToken).');
   }
 }
-

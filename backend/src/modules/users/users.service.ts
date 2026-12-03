@@ -1,13 +1,15 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { UsersRepository } from './users.repository.js';
 import { LoginDto, RegisterDto, CreateStaffDto, CreateCustomerDto } from './dto/user.dto.js';
-import { AuthService } from '../../services/auth.service.js';
+import { AuthService, TokenAudience } from '../../services/auth.service.js';
 import { GoogleAuthService } from '../../services/google-auth.service.js';
 import { OtpChannel, VerificationService } from '../../services/verification.service.js';
 import { AdminPortalStatus, UserEntity } from './entities/user.entity.js';
 import { UnifiedUser } from '../../app.js';
 
 const BCRYPT_ROUNDS = 10;
+const MIN_NEW_PASSWORD_LENGTH = 8;
 
 export class UsersService {
   constructor(private repo: UsersRepository) {}
@@ -63,7 +65,7 @@ export class UsersService {
     };
   }
 
-  private async verifyPasswordWithAutoUpgrade(
+  private async verifyPasswordStrict(
     userRecord: UserEntity,
     plainPassword: string
   ): Promise<boolean> {
@@ -71,24 +73,11 @@ export class UsersService {
       return false;
     }
 
-    if (userRecord.password.startsWith('$2')) {
-      return bcrypt.compare(plainPassword, userRecord.password);
+    // Chỉ chấp nhận mật khẩu đã băm bằng bcrypt ($2a/$2b/$2y) — tuyệt đối không so sánh plaintext
+    if (!userRecord.password.startsWith('$2')) {
+      return false;
     }
-
-    // Tự động nâng cấp mật khẩu plaintext cũ sang bcrypt sau lần đăng nhập đúng đầu tiên
-    if (userRecord.password === plainPassword) {
-      try {
-        const hashed = await bcrypt.hash(plainPassword, BCRYPT_ROUNDS);
-        await this.repo.updatePasswordHash(userRecord.id, hashed);
-        userRecord.password = hashed;
-        userRecord.hasPassword = true;
-      } catch (e: any) {
-        console.warn('[UsersService] Auto-upgrade password hash warning:', e.message);
-      }
-      return true;
-    }
-
-    return false;
+    return bcrypt.compare(plainPassword, userRecord.password);
   }
 
   public async login(dto: LoginDto) {
@@ -110,12 +99,10 @@ export class UsersService {
     }
 
     if (!userRecord.password || userRecord.hasPassword === false) {
-      throw new Error(
-        'Tài khoản này đăng ký bằng Google và chưa thiết lập mật khẩu. Vui lòng đăng nhập bằng Google hoặc dùng Quên mật khẩu.'
-      );
+      throw new Error('Tài khoản hoặc mật khẩu không chính xác. Nếu bạn đăng ký bằng Google, vui lòng đăng nhập bằng Google.');
     }
 
-    const isMatched = await this.verifyPasswordWithAutoUpgrade(userRecord, dto.password);
+    const isMatched = await this.verifyPasswordStrict(userRecord, dto.password);
     if (!isMatched) {
       throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
     }
@@ -138,7 +125,7 @@ export class UsersService {
       if (!userRecord.isActive) {
         throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
       }
-      // Cách B: User (CUSTOMER) dùng chính tài khoản của mình đăng nhập sang /admin -> tự động gửi yêu cầu chờ Admin duyệt
+      // User (CUSTOMER) lỡ đăng nhập vào /admin -> tự động gửi yêu cầu nâng quyền CSKH chờ Admin duyệt
       if (adminStatus === 'NONE' || userRecord.role === 'CUSTOMER') {
         const updated = (await this.repo.requestAdminPortalAccess(userRecord.id)) || userRecord;
         return {
@@ -150,29 +137,23 @@ export class UsersService {
         };
       }
 
-      // Chức năng #1: Bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo) cho tài khoản ADMIN khi đăng nhập cổng Quản trị (portal === 'admin')
-      if (userRecord.role === 'ADMIN') {
-        const preAuthToken = AuthService.signPreAuthToken({
-          id: userRecord.id,
-          email: userRecord.email,
-          role: userRecord.role,
-        });
-        const channels = VerificationService.getAvailableChannels(userRecord);
-        return {
-          require2FA: true,
-          preAuthToken,
-          channels,
-          user: this.buildUserPayload(userRecord),
-          message: 'Mật khẩu hợp lệ. Vui lòng xác thực mã OTP 2FA qua Gmail hoặc Zalo để hoàn tất đăng nhập.',
-        };
-      }
-
-      const payload = this.buildUserPayload(userRecord);
-      const token = AuthService.signToken(payload as any);
-      return { token, user: payload, require2FA: false };
+      // Bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo) cho TẤT CẢ tài khoản đăng nhập Cổng Quản Trị (ADMIN & CSKH)
+      const preAuthToken = AuthService.signPreAuthToken({
+        id: userRecord.id,
+        email: userRecord.email,
+        role: userRecord.role,
+      });
+      const channels = VerificationService.getAvailableChannels(userRecord);
+      return {
+        require2FA: true,
+        preAuthToken,
+        channels,
+        user: this.buildUserPayload(userRecord),
+        message: 'Mật khẩu hợp lệ. Vui lòng chọn kênh Gmail hoặc Zalo để nhận mã OTP 2FA.',
+      };
     }
 
-    // Luồng User (Web Customer / Mobile App): cả CUSTOMER, CSKH và ADMIN đều dùng chung 1 tài khoản
+    // Luồng User (Web Customer / Mobile App): cấp phiên aud='customer' (KHÔNG gọi được API Cổng Quản Trị)
     if (userRecord.approvalStatus === 'PENDING') {
       throw new Error('Tài khoản của bạn đang chờ Quản trị viên phê duyệt.');
     }
@@ -184,7 +165,10 @@ export class UsersService {
     }
 
     const payload = this.buildUserPayload(userRecord);
-    const token = AuthService.signToken(payload as any);
+    const token = AuthService.signToken(payload as any, {
+      audience: 'customer',
+      tokenVersion: userRecord.tokenVersion || 0,
+    });
     return { token, user: payload, require2FA: false };
   }
 
@@ -202,12 +186,44 @@ export class UsersService {
     });
 
     const userRecord = await this.repo.findByIdAsync(preAuth.userId);
-    if (!userRecord || !userRecord.isActive || userRecord.approvalStatus === 'PENDING') {
-      throw new Error('Tài khoản không khả dụng.');
+    const adminStatus = userRecord ? this.resolveAdminPortalStatus(userRecord) : 'NONE';
+    if (
+      !userRecord ||
+      !userRecord.isActive ||
+      (userRecord.role !== 'ADMIN' && userRecord.role !== 'CSKH') ||
+      adminStatus !== 'APPROVED'
+    ) {
+      throw new Error('Tài khoản Cổng Quản Trị không khả dụng hoặc chưa được phê duyệt.');
     }
 
     const payload = this.buildUserPayload(userRecord);
-    const token = AuthService.signToken(payload as any);
+    const token = AuthService.signToken(payload as any, {
+      audience: 'admin',
+      tokenVersion: userRecord.tokenVersion || 0,
+    });
+    return { token, user: payload };
+  }
+
+  public async logout(userId: string): Promise<void> {
+    await this.repo.incrementTokenVersion(userId);
+  }
+
+  public async refreshSession(userId: string, audience: TokenAudience) {
+    const userRecord = await this.repo.findByIdAsync(userId);
+    if (!userRecord || !userRecord.isActive || userRecord.approvalStatus !== 'APPROVED') {
+      throw new Error('Tài khoản không còn hợp lệ để làm mới phiên.');
+    }
+    if (audience === 'admin') {
+      const adminStatus = this.resolveAdminPortalStatus(userRecord);
+      if ((userRecord.role !== 'ADMIN' && userRecord.role !== 'CSKH') || adminStatus !== 'APPROVED') {
+        throw new Error('Quyền truy cập Cổng Quản Trị không còn hiệu lực.');
+      }
+    }
+    const payload = this.buildUserPayload(userRecord);
+    const token = AuthService.signToken(payload as any, {
+      audience,
+      tokenVersion: userRecord.tokenVersion || 0,
+    });
     return { token, user: payload };
   }
 
@@ -251,8 +267,13 @@ export class UsersService {
           if (!userRecord.isActive) {
             throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ quản trị viên.');
           }
-          // Tài khoản Khách hàng đã có -> dùng chung 1 tài khoản và gửi yêu cầu duyệt CSKH
+          // Bảo mật: không tự liên kết Google vào tài khoản local chưa xác minh email (chống pre-account takeover)
           if (!userRecord.googleId) {
+            if (!userRecord.emailVerified && userRecord.hasPassword !== false && userRecord.password) {
+              throw new Error(
+                'Email này đã tồn tại trên hệ thống nhưng chưa xác minh Email. Vui lòng đăng nhập bằng mật khẩu rồi liên kết Google trong Bảo mật tài khoản.'
+              );
+            }
             userRecord =
               (await this.repo.linkGoogleAccount(userRecord.id, profile.googleId, profile.avatarUrl)) ||
               userRecord;
@@ -272,7 +293,7 @@ export class UsersService {
         }
 
         const newStaff: UnifiedUser = {
-          id: `staff-${Date.now()}`,
+          id: `STF-${crypto.randomUUID()}`,
           fullName: profile.fullName,
           email: profile.email,
           phoneNumber: cleanPhone || undefined,
@@ -328,12 +349,17 @@ export class UsersService {
       }
 
       if (!userRecord.googleId) {
+        if (!userRecord.emailVerified && userRecord.hasPassword !== false && userRecord.password) {
+          throw new Error(
+            'Email này đã đăng ký bằng mật khẩu nhưng chưa xác minh Email. Vui lòng đăng nhập bằng mật khẩu trước.'
+          );
+        }
         userRecord =
           (await this.repo.linkGoogleAccount(userRecord.id, profile.googleId, profile.avatarUrl)) ||
           userRecord;
       }
 
-      // Cách B: User (CUSTOMER) đăng nhập sang /admin bằng Google -> tự động gửi yêu cầu chờ Admin duyệt
+      // User (CUSTOMER) đăng nhập sang /admin bằng Google -> tự động gửi yêu cầu chờ Admin duyệt
       if (adminStatus === 'NONE' || userRecord.role === 'CUSTOMER') {
         const updated = (await this.repo.requestAdminPortalAccess(userRecord.id)) || userRecord;
         return {
@@ -345,27 +371,21 @@ export class UsersService {
         };
       }
 
-      // Nếu là ADMIN -> vẫn bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo)
-      if (userRecord.role === 'ADMIN') {
-        const preAuthToken = AuthService.signPreAuthToken({
-          id: userRecord.id,
-          email: userRecord.email,
-          role: userRecord.role,
-        });
-        const channels = VerificationService.getAvailableChannels(userRecord);
-        return {
-          require2FA: true,
-          preAuthToken,
-          channels,
-          user: this.buildUserPayload(userRecord),
-          message:
-            'Xác thực Google thành công. Vui lòng nhập mã OTP 2FA (Gmail hoặc Zalo) để vào cổng Quản trị.',
-        };
-      }
-
-      const payload = this.buildUserPayload(userRecord);
-      const token = AuthService.signToken(payload as any);
-      return { token, user: payload, require2FA: false };
+      // Bắt buộc xác thực bước 2 (2FA OTP qua Gmail hoặc Zalo) cho TẤT CẢ tài khoản đăng nhập Cổng Quản Trị (ADMIN & CSKH)
+      const preAuthToken = AuthService.signPreAuthToken({
+        id: userRecord.id,
+        email: userRecord.email,
+        role: userRecord.role,
+      });
+      const channels = VerificationService.getAvailableChannels(userRecord);
+      return {
+        require2FA: true,
+        preAuthToken,
+        channels,
+        user: this.buildUserPayload(userRecord),
+        message:
+          'Xác thực Google thành công. Vui lòng chọn kênh Gmail hoặc Zalo để nhận mã OTP 2FA.',
+      };
     }
 
     // ========================
@@ -375,20 +395,31 @@ export class UsersService {
       if (userRecord.approvalStatus === 'PENDING') {
         throw new Error('Tài khoản đang chờ phê duyệt.');
       }
+      if (userRecord.approvalStatus === 'REJECTED') {
+        throw new Error('Yêu cầu đăng ký tài khoản của bạn đã bị từ chối.');
+      }
       if (!userRecord.isActive) {
         throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ tổng đài hỗ trợ.');
       }
       if (!userRecord.googleId) {
+        if (!userRecord.emailVerified && userRecord.hasPassword !== false && userRecord.password) {
+          throw new Error(
+            'Email này đã đăng ký bằng mật khẩu nhưng chưa xác minh Email. Vui lòng đăng nhập bằng mật khẩu rồi liên kết Google trong Bảo mật tài khoản.'
+          );
+        }
         userRecord =
           (await this.repo.linkGoogleAccount(userRecord.id, profile.googleId, profile.avatarUrl)) ||
           userRecord;
       }
       const payload = this.buildUserPayload(userRecord);
-      const token = AuthService.signToken(payload as any);
-      return { token, user: payload, isNewUser: false };
+      const token = AuthService.signToken(payload as any, {
+        audience: 'customer',
+        tokenVersion: userRecord.tokenVersion || 0,
+      });
+      return { token, user: payload, isNewUser: false, require2FA: false };
     }
 
-    const newId = `USR-${Date.now().toString().slice(-6)}`;
+    const newId = `USR-${crypto.randomUUID()}`;
     const newCustomer: UnifiedUser = {
       id: newId,
       fullName: profile.fullName,
@@ -414,8 +445,68 @@ export class UsersService {
 
     await this.repo.add(newCustomer);
     const payload = this.buildUserPayload(newCustomer);
-    const token = AuthService.signToken(payload as any);
-    return { token, user: payload, isNewUser: true };
+    const token = AuthService.signToken(payload as any, {
+      audience: 'customer',
+      tokenVersion: 0,
+    });
+    return { token, user: payload, isNewUser: true, require2FA: false };
+  }
+
+  public async requestRegisterOtp(params: {
+    email: string;
+    phoneNumber?: string;
+    channel: OtpChannel;
+    fullName?: string;
+    portal?: 'admin' | 'mobile' | 'web';
+  }) {
+    const cleanEmail = (params.email || '').trim().toLowerCase();
+    const cleanPhone = (params.phoneNumber || '').trim().replace(/[\s.-]/g, '');
+    const channel: OtpChannel = params.channel === 'ZALO' ? 'ZALO' : 'EMAIL';
+
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Địa chỉ Email không hợp lệ.');
+    }
+    if (channel === 'ZALO' && (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 9)) {
+      throw new Error('Vui lòng nhập Số điện thoại hợp lệ (tối thiểu 9 số) để nhận mã OTP qua Zalo.');
+    }
+
+    const existing = await this.repo.findByEmailOrPhoneAsync(cleanEmail, cleanPhone);
+    if (existing) {
+      const existingAdminStatus = this.resolveAdminPortalStatus(existing);
+      if (params.portal === 'admin' && existing.role === 'CUSTOMER') {
+        if (existingAdminStatus === 'PENDING') {
+          throw new Error('Tài khoản này đã gửi yêu cầu cấp quyền CSKH và đang chờ Quản trị viên phê duyệt.');
+        }
+        if (existingAdminStatus === 'APPROVED') {
+          throw new Error('Tài khoản này đã có quyền truy cập Cổng Quản Trị. Vui lòng đăng nhập.');
+        }
+        return {
+          existingCustomerUpgrade: true,
+          message:
+            'Email/SĐT đã thuộc tài khoản Khách hàng Austec. Bạn chỉ cần nhập đúng mật khẩu hiện có để gửi yêu cầu duyệt quyền CSKH (không cần tạo tài khoản mới).',
+        };
+      }
+      throw new Error('Email hoặc số điện thoại này đã được đăng ký trong hệ thống.');
+    }
+
+    const target = channel === 'EMAIL' ? cleanEmail : cleanPhone;
+    const otpRes = await VerificationService.requestOtp({
+      identifier: cleanEmail,
+      purpose: 'REGISTER_VERIFY',
+      channel,
+      target,
+      recipientName: params.fullName?.trim() || 'Khách hàng mới',
+    });
+
+    return {
+      existingCustomerUpgrade: false,
+      ...otpRes,
+      message: otpRes.devConsoleMode
+        ? `Mã OTP đăng ký (Dev) đã được in ra Terminal Backend cho ${otpRes.maskedTarget}.`
+        : channel === 'EMAIL'
+        ? `Đã gửi mã xác thực 6 chữ số tới Gmail ${otpRes.maskedTarget}.`
+        : `Đã gửi mã xác thực 6 chữ số qua Zalo tới SĐT ${otpRes.maskedTarget}.`,
+    };
   }
 
   public async register(dto: RegisterDto) {
@@ -428,8 +519,8 @@ export class UsersService {
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new Error('Địa chỉ Email không hợp lệ.');
     }
-    if (!dto.password || dto.password.length < 6) {
-      throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
+    if (!dto.password || dto.password.length < MIN_NEW_PASSWORD_LENGTH) {
+      throw new Error(`Mật khẩu phải có ít nhất ${MIN_NEW_PASSWORD_LENGTH} ký tự.`);
     }
 
     const isAdminPortal = dto.portal === 'admin';
@@ -451,7 +542,7 @@ export class UsersService {
             'Email/SĐT này thuộc tài khoản Khách hàng đăng ký bằng Google. Vui lòng bấm Đăng nhập bằng Google tại trang Đăng nhập Quản trị để gửi yêu cầu duyệt CSKH.'
           );
         }
-        const matched = await this.verifyPasswordWithAutoUpgrade(existing, dto.password);
+        const matched = await this.verifyPasswordStrict(existing, dto.password);
         if (!matched) {
           throw new Error(
             'Email hoặc số điện thoại này đã thuộc tài khoản Nhà thông minh Austec. Vui lòng nhập đúng mật khẩu hiện có hoặc đăng nhập tại trang Đăng nhập Quản trị để gửi yêu cầu duyệt CSKH.'
@@ -470,10 +561,30 @@ export class UsersService {
             'Đã gửi yêu cầu cấp quyền Cổng Quản Trị (CSKH) cho tài khoản hiện có của bạn! Vui lòng chờ Quản trị viên phê duyệt.',
         };
       }
-      if (existing.approvalStatus === 'PENDING' || existingAdminStatus === 'PENDING') {
-        throw new Error('Email hoặc số điện thoại này đã đăng ký và đang chờ Quản trị viên phê duyệt.');
-      }
       throw new Error('Email hoặc số điện thoại này đã được đăng ký trong hệ thống.');
+    }
+
+    // BẮT BUỘC xác minh OTP (Email hoặc Zalo) trước khi tạo tài khoản mới
+    const otpCode = String(dto.otpCode || dto.code || '').trim();
+    const otpChallengeId = String(dto.otpChallengeId || dto.challengeId || '').trim() || undefined;
+    if (!otpCode) {
+      throw new Error('Vui lòng xác thực mã OTP 6 chữ số (Gmail hoặc Zalo) trước khi hoàn tất đăng ký.');
+    }
+
+    const otpVerified = await VerificationService.verifyOtp({
+      identifier: cleanEmail,
+      purpose: 'REGISTER_VERIFY',
+      code: otpCode,
+      challengeId: otpChallengeId,
+    });
+
+    // Đảm bảo target đã xác minh OTP khớp đúng Email hoặc SĐT đang đăng ký
+    const verifiedTargetClean = otpVerified.target.trim().toLowerCase().replace(/[\s.-]/g, '');
+    if (otpVerified.channel === 'EMAIL' && otpVerified.target.trim().toLowerCase() !== cleanEmail) {
+      throw new Error('Mã OTP Gmail không khớp với địa chỉ Email đăng ký.');
+    }
+    if (otpVerified.channel === 'ZALO' && (!cleanPhone || verifiedTargetClean !== cleanPhone.toLowerCase())) {
+      throw new Error('Mã OTP Zalo không khớp với Số điện thoại đăng ký.');
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
@@ -481,7 +592,7 @@ export class UsersService {
     // Web Admin /register: Luôn mặc định CSKH + trạng thái PENDING chờ Admin phê duyệt
     if (isAdminPortal) {
       const newStaff: UnifiedUser = {
-        id: `staff-${Date.now()}`,
+        id: `STF-${crypto.randomUUID()}`,
         fullName: dto.fullName.trim(),
         email: cleanEmail,
         phoneNumber: cleanPhone || undefined,
@@ -492,8 +603,8 @@ export class UsersService {
         password: hashedPassword,
         authProvider: 'local',
         hasPassword: true,
-        emailVerified: false,
-        phoneVerified: false,
+        emailVerified: otpVerified.channel === 'EMAIL',
+        phoneVerified: otpVerified.channel === 'ZALO',
         approvalStatus: 'PENDING',
         adminPortalStatus: 'PENDING',
         isActive: false,
@@ -509,8 +620,8 @@ export class UsersService {
       };
     }
 
-    // Mobile App /register: Luôn tạo CUSTOMER kích hoạt ngay (KHÔNG tạo thiết bị giả!)
-    const newId = `USR-${Date.now().toString().slice(-6)}`;
+    // Khách hàng (User Web / Mobile App): kích hoạt ngay sau khi xác minh OTP (không cần Admin duyệt)
+    const newId = `USR-${crypto.randomUUID()}`;
     const newUser: UnifiedUser = {
       id: newId,
       fullName: dto.fullName.trim(),
@@ -523,8 +634,8 @@ export class UsersService {
       password: hashedPassword,
       authProvider: 'local',
       hasPassword: true,
-      emailVerified: false,
-      phoneVerified: false,
+      emailVerified: otpVerified.channel === 'EMAIL',
+      phoneVerified: otpVerified.channel === 'ZALO',
       approvalStatus: 'APPROVED',
       adminPortalStatus: 'NONE',
       isActive: true,
@@ -542,17 +653,21 @@ export class UsersService {
     }
 
     const payload = this.buildUserPayload(newUser);
-    const token = AuthService.signToken(payload as any);
+    const token = AuthService.signToken(payload as any, {
+      audience: 'customer',
+      tokenVersion: 0,
+    });
     return { token, user: payload, pendingApproval: false };
   }
 
   public async changePassword(
     userId: string,
     currentPass: string | undefined,
-    newPass: string
+    newPass: string,
+    currentAudience: TokenAudience = 'customer'
   ) {
-    if (!newPass || newPass.length < 6) {
-      throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+    if (!newPass || newPass.length < MIN_NEW_PASSWORD_LENGTH) {
+      throw new Error(`Mật khẩu mới phải có ít nhất ${MIN_NEW_PASSWORD_LENGTH} ký tự.`);
     }
 
     const userRecord = await this.repo.findByIdAsync(userId);
@@ -568,7 +683,7 @@ export class UsersService {
       if (currentPass === newPass) {
         throw new Error('Mật khẩu mới không được trùng với mật khẩu hiện tại.');
       }
-      const matched = await this.verifyPasswordWithAutoUpgrade(userRecord, currentPass);
+      const matched = await this.verifyPasswordStrict(userRecord, currentPass);
       if (!matched) {
         throw new Error('Mật khẩu hiện tại không chính xác!');
       }
@@ -577,11 +692,20 @@ export class UsersService {
     const hashed = await bcrypt.hash(newPass, BCRYPT_ROUNDS);
     await this.repo.updatePasswordHash(userId, hashed);
     const updatedUser = await this.repo.findByIdAsync(userId);
+    const userPayload = updatedUser ? this.buildUserPayload(updatedUser) : undefined;
+    const newToken =
+      updatedUser && userPayload
+        ? AuthService.signToken(userPayload as any, {
+            audience: currentAudience,
+            tokenVersion: updatedUser.tokenVersion || 0,
+          })
+        : undefined;
     return {
       wasInitialSetup: !userHasPassword,
-      user: updatedUser ? this.buildUserPayload(updatedUser) : undefined,
+      user: userPayload,
+      token: newToken,
       message: userHasPassword
-        ? 'Đổi mật khẩu thành công!'
+        ? 'Đổi mật khẩu thành công! Các phiên đăng nhập cũ trên thiết bị khác đã được đăng xuất.'
         : 'Thiết lập mật khẩu thành công! Tài khoản của bạn giờ có thể đăng nhập bằng cả Google lẫn Email/SĐT + Mật khẩu.',
     };
   }
@@ -593,19 +717,12 @@ export class UsersService {
       throw new Error('Vui lòng nhập Email hoặc Số điện thoại đã đăng ký.');
     }
     const user = await this.repo.findUserForAuthAsync(cleanId, cleanPhone);
-    if (!user) {
-      throw new Error('Không tìm thấy tài khoản tương ứng trên hệ thống.');
-    }
-    if (user.approvalStatus === 'PENDING') {
-      throw new Error('Tài khoản đang chờ Quản trị viên phê duyệt.');
-    }
-    if (!user.isActive) {
-      throw new Error('Tài khoản này đang bị tạm khóa.');
+    if (!user || user.approvalStatus === 'PENDING' || !user.isActive) {
+      throw new Error('Không thể khôi phục mật khẩu cho thông tin vừa nhập. Vui lòng kiểm tra lại.');
     }
 
+    // Chống lộ PII: chỉ trả danh sách kênh che dấu, KHÔNG trả userId / fullName
     return {
-      userId: user.id,
-      fullName: user.fullName,
       channels: VerificationService.getAvailableChannels(user),
     };
   }
@@ -635,15 +752,15 @@ export class UsersService {
     newPassword: string,
     challengeId?: string
   ) {
-    if (!newPassword || newPassword.length < 6) {
-      throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+    if (!newPassword || newPassword.length < MIN_NEW_PASSWORD_LENGTH) {
+      throw new Error(`Mật khẩu mới phải có ít nhất ${MIN_NEW_PASSWORD_LENGTH} ký tự.`);
     }
 
     const cleanId = (identifier || '').trim().toLowerCase();
     const cleanPhone = cleanId.replace(/[\s.-]/g, '');
     const user = await this.repo.findUserForAuthAsync(cleanId, cleanPhone);
     if (!user) {
-      throw new Error('Không tìm thấy tài khoản tương ứng.');
+      throw new Error('Thông tin xác thực hoặc mã OTP không hợp lệ.');
     }
 
     await VerificationService.verifyOtp({
@@ -833,14 +950,15 @@ export class UsersService {
     const staffList = await this.repo.getStaff();
     const newEmpId = `AUSTEC${String(staffList.length + 1).padStart(3, '0')}`;
 
-    const rawPassword = dto.password && dto.password.trim().length >= 6 ? dto.password.trim() : null;
+    const rawPassword =
+      dto.password && dto.password.trim().length >= MIN_NEW_PASSWORD_LENGTH ? dto.password.trim() : null;
     if (!rawPassword) {
-      throw new Error('Vui lòng nhập mật khẩu khởi tạo (tối thiểu 6 ký tự) cho cán bộ mới.');
+      throw new Error(`Vui lòng nhập mật khẩu khởi tạo (tối thiểu ${MIN_NEW_PASSWORD_LENGTH} ký tự) cho cán bộ mới.`);
     }
     const hashedPassword = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
 
     const newStaff: UnifiedUser = {
-      id: `staff-${Date.now()}`,
+      id: `STF-${crypto.randomUUID()}`,
       empID: newEmpId,
       fullName: dto.fullName.trim(),
       email: cleanEmail,
@@ -868,13 +986,13 @@ export class UsersService {
   }
 
   public async updateStaff(id: string, updates: any, updaterEmail: string) {
-    let staff = this.repo.findById(id);
-    if (!staff) {
-      staff = (await this.repo.findByIdAsync(id)) || undefined;
-    }
+    let staff = await this.repo.findByIdAsync(id);
     if (!staff || staff.role === 'CUSTOMER') {
       throw new Error('Không tìm thấy cán bộ quản trị.');
     }
+
+    const prevRole = staff.role;
+    let shouldRevokeTokens = false;
 
     if (updates.fullName || updates.name) staff.fullName = (updates.fullName || updates.name).trim();
     if (updates.email) staff.email = updates.email.trim().toLowerCase();
@@ -887,11 +1005,19 @@ export class UsersService {
       staff.roleTitle = updates.role;
       staff.role = this.isAdminRoleInput(updates.role, updates.systemRole) ? 'ADMIN' : 'CSKH';
     } else if (updates.systemRole) {
-      staff.role = updates.systemRole;
+      const normalizedSysRole = String(updates.systemRole).toUpperCase();
+      if (normalizedSysRole !== 'ADMIN' && normalizedSysRole !== 'CSKH') {
+        throw new Error('Vai trò hệ thống không hợp lệ (chỉ chấp nhận ADMIN hoặc CSKH).');
+      }
+      staff.role = normalizedSysRole;
     }
-    if (updates.password && updates.password.trim().length >= 6) {
+    if (staff.role !== prevRole) {
+      shouldRevokeTokens = true;
+    }
+    if (updates.password && updates.password.trim().length >= MIN_NEW_PASSWORD_LENGTH) {
       staff.password = await bcrypt.hash(updates.password.trim(), BCRYPT_ROUNDS);
       staff.hasPassword = true;
+      shouldRevokeTokens = true;
     } else {
       delete (updates as any).password;
     }
@@ -899,14 +1025,14 @@ export class UsersService {
     staff.updatedBy = updaterEmail;
 
     await this.repo.update(id, staff);
+    if (shouldRevokeTokens) {
+      await this.repo.incrementTokenVersion(staff.id);
+    }
     return staff;
   }
 
   public async deleteStaff(id: string) {
-    let staff = this.repo.findById(id);
-    if (!staff) {
-      staff = (await this.repo.findByIdAsync(id)) || undefined;
-    }
+    const staff = await this.repo.findByIdAsync(id);
     if (!staff || staff.role === 'CUSTOMER') {
       throw new Error('Không tìm thấy cán bộ.');
     }
@@ -914,16 +1040,16 @@ export class UsersService {
   }
 
   public async toggleStaffStatus(id: string, isActive?: boolean) {
-    let staff = this.repo.findById(id);
-    if (!staff) {
-      staff = (await this.repo.findByIdAsync(id)) || undefined;
-    }
+    const staff = await this.repo.findByIdAsync(id);
     if (!staff || staff.role === 'CUSTOMER') {
       throw new Error('Không tìm thấy cán bộ.');
     }
     staff.isActive = isActive !== undefined ? Boolean(isActive) : !staff.isActive;
     staff.updatedAt = new Date().toISOString().split('T')[0];
     await this.repo.update(id, staff);
+    if (!staff.isActive) {
+      await this.repo.incrementTokenVersion(staff.id);
+    }
     return staff;
   }
 
@@ -940,10 +1066,11 @@ export class UsersService {
       throw new Error('Khách hàng với Email hoặc Số điện thoại này đã tồn tại.');
     }
 
-    const newId = `USR-${Date.now().toString().slice(-6)}`;
-    const rawPassword = dto.password && dto.password.trim().length >= 6 ? dto.password.trim() : null;
+    const newId = `USR-${crypto.randomUUID()}`;
+    const rawPassword =
+      dto.password && dto.password.trim().length >= MIN_NEW_PASSWORD_LENGTH ? dto.password.trim() : null;
     if (!rawPassword) {
-      throw new Error('Vui lòng nhập mật khẩu (tối thiểu 6 ký tự) cho tài khoản khách hàng.');
+      throw new Error(`Vui lòng nhập mật khẩu (tối thiểu ${MIN_NEW_PASSWORD_LENGTH} ký tự) cho tài khoản khách hàng.`);
     }
     const hashedPassword = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
 
@@ -971,25 +1098,22 @@ export class UsersService {
   }
 
   public async toggleCustomerStatus(id: string, isActive?: boolean) {
-    let cust = this.repo.findById(id);
-    if (!cust) {
-      cust = (await this.repo.findByIdAsync(id)) || undefined;
-    }
-    if (!cust) {
-      throw new Error('Không tìm thấy khách hàng.');
+    const cust = await this.repo.findByIdAsync(id);
+    if (!cust || cust.role !== 'CUSTOMER') {
+      throw new Error('Không tìm thấy tài khoản khách hàng hợp lệ.');
     }
     cust.isActive = isActive !== undefined ? Boolean(isActive) : !cust.isActive;
     await this.repo.update(id, cust);
+    if (!cust.isActive) {
+      await this.repo.incrementTokenVersion(cust.id);
+    }
     return cust;
   }
 
   public async updateCustomer(id: string, updates: any) {
-    let cust = this.repo.findById(id);
-    if (!cust) {
-      cust = (await this.repo.findByIdAsync(id)) || undefined;
-    }
-    if (!cust) {
-      throw new Error('Không tìm thấy khách hàng.');
+    const cust = await this.repo.findByIdAsync(id);
+    if (!cust || cust.role !== 'CUSTOMER') {
+      throw new Error('Không tìm thấy tài khoản khách hàng hợp lệ.');
     }
 
     if (updates.fullName || updates.name) cust.fullName = (updates.fullName || updates.name).trim();
@@ -1003,16 +1127,16 @@ export class UsersService {
     cust.updatedAt = new Date().toISOString().split('T')[0];
 
     await this.repo.update(id, cust);
+    if (cust.isActive === false) {
+      await this.repo.incrementTokenVersion(cust.id);
+    }
     return cust;
   }
 
   public async deleteCustomer(id: string) {
-    let cust = this.repo.findById(id);
-    if (!cust) {
-      cust = (await this.repo.findByIdAsync(id)) || undefined;
-    }
-    if (!cust) {
-      throw new Error('Không tìm thấy khách hàng.');
+    const cust = await this.repo.findByIdAsync(id);
+    if (!cust || cust.role !== 'CUSTOMER') {
+      throw new Error('Không tìm thấy tài khoản khách hàng hợp lệ.');
     }
     return await this.repo.remove(id);
   }

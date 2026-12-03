@@ -3,6 +3,7 @@ import { StepUpPurpose } from './auth.service.js';
 
 const PURPOSE_LABELS: Record<StepUpPurpose, string> = {
   ADMIN_LOGIN_2FA: 'Xác thực đăng nhập Quản trị viên (2FA)',
+  REGISTER_VERIFY: 'Xác thực đăng ký tài khoản mới Austec',
   CHANGE_PASSWORD: 'Đổi / Thiết lập mật khẩu tài khoản',
   FORGOT_PASSWORD: 'Khôi phục mật khẩu tài khoản',
   UPDATE_CONTACT: 'Thay đổi Email / Số điện thoại định danh',

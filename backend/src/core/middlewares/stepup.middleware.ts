@@ -33,13 +33,13 @@ export function assertStepUpFromRequest(
     return false;
   }
 
-  const verified = AuthService.verifyStepUpToken(token, req.user.id, purpose);
+  const verified = AuthService.verifyStepUpToken(token, req.user.id, purpose, true);
   if (!verified) {
     res.status(403).json({
       success: false,
       requireStepUp: true,
       stepUpPurpose: purpose,
-      error: 'Phiên xác thực OTP không hợp lệ hoặc đã hết hạn. Vui lòng xác thực lại.',
+      error: 'Phiên xác thực OTP không hợp lệ, đã sử dụng hoặc đã hết hạn. Vui lòng xác thực lại.',
     });
     return false;
   }
@@ -59,4 +59,3 @@ export function requireStepUp(purpose: StepUpPurpose) {
     next();
   };
 }
-
