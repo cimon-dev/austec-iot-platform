@@ -7,9 +7,7 @@ export class PostgresClient {
   private connectionString: string;
 
   private constructor() {
-    this.connectionString =
-      process.env.DATABASE_URL ||
-      'postgresql://austec_admin:AustecSecure2026Password!@127.0.0.1:5432/austec_iot_db';
+    this.connectionString = (process.env.DATABASE_URL || '').trim();
   }
 
   public static getInstance(): PostgresClient {
@@ -25,16 +23,27 @@ export class PostgresClient {
     }
 
     if (process.env.DATABASE_URL) {
-      this.connectionString = process.env.DATABASE_URL;
+      this.connectionString = process.env.DATABASE_URL.trim();
+    }
+
+    if (!this.connectionString) {
+      console.error('[PostgresClient] ❌ Thiếu biến môi trường DATABASE_URL (đã gỡ bỏ mật khẩu fallback cố định).');
+      this.isConnected = false;
+      return false;
     }
 
     try {
+      const explicitSsl = (process.env.DATABASE_SSL || '').trim().toLowerCase();
       const isRemote =
-        this.connectionString.includes('supabase.co') ||
-        this.connectionString.includes('pooler.supabase.com') ||
-        (!this.connectionString.includes('127.0.0.1') &&
-          !this.connectionString.includes('localhost') &&
-          !this.connectionString.includes('postgres-db'));
+        explicitSsl === 'true'
+          ? true
+          : explicitSsl === 'false'
+          ? false
+          : this.connectionString.includes('supabase.co') ||
+            this.connectionString.includes('pooler.supabase.com') ||
+            (!this.connectionString.includes('127.0.0.1') &&
+              !this.connectionString.includes('localhost') &&
+              !this.connectionString.includes('postgres-db'));
 
       let connStr = this.connectionString;
       if (connStr.includes('pooler.supabase.com:5432')) {
@@ -43,10 +52,10 @@ export class PostgresClient {
 
       this.pool = new Pool({
         connectionString: connStr,
-        max: 5,
-        idleTimeoutMillis: 5000,
+        max: Number(process.env.PG_POOL_MAX || 10),
+        idleTimeoutMillis: 15000,
         connectionTimeoutMillis: 10000,
-        ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+        ssl: isRemote ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' } : undefined,
       });
 
       const client = await this.pool.connect();

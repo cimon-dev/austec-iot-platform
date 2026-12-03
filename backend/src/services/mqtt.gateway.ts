@@ -481,14 +481,23 @@ export class MqttGateway {
 
   public start(port: number = 1883): Promise<boolean> {
     const isCloudEnv = !!(process.env.RENDER || process.env.NODE_ENV === 'production');
-    this.brokerUrl = process.env.MQTT_BROKER_URL || (isCloudEnv ? 'mqtt://broker.emqx.io:1883' : `mqtt://127.0.0.1:${port}`);
+    this.brokerUrl = (process.env.MQTT_BROKER_URL || '').trim() || (isCloudEnv ? 'mqtt://broker.emqx.io:1883' : `mqtt://127.0.0.1:${port}`);
+    const mqttUsername = (process.env.MQTT_USERNAME || '').trim() || undefined;
+    const mqttPassword = (process.env.MQTT_PASSWORD || '').trim() || undefined;
+    const isTls = this.brokerUrl.toLowerCase().startsWith('mqtts://') || this.brokerUrl.toLowerCase().startsWith('wss://');
+
     return new Promise((resolve) => {
-      console.log(`[MQTT Gateway] 🔌 Đang kết nối tới EMQX MQTT Broker tại ${this.brokerUrl}...`);
+      console.log(`[MQTT Gateway] 🔌 Đang kết nối tới MQTT Broker tại ${this.brokerUrl}${mqttUsername ? ' (có xác thực user/pass)' : ''}...`);
 
       this.client = mqtt.connect(this.brokerUrl, {
         clientId: `austec_backend_${Date.now()}`,
         reconnectPeriod: 3000,
         connectTimeout: 5000,
+        ...(mqttUsername ? { username: mqttUsername } : {}),
+        ...(mqttPassword ? { password: mqttPassword } : {}),
+        ...(isTls
+          ? { rejectUnauthorized: process.env.MQTT_TLS_REJECT_UNAUTHORIZED !== 'false' }
+          : {}),
       });
 
       this.client.on('connect', () => {
@@ -826,19 +835,20 @@ export class MqttGateway {
             if (devOwnerRes?.rows?.length > 0 && devOwnerRes.rows[0].owner_id) {
               const ownerId = devOwnerRes.rows[0].owner_id;
               const devName = devOwnerRes.rows[0].custom_name || hwId;
-              const notifId = `NOTIF-ALERT-${Date.now()}`;
               await this.postgresService?.query(
-                `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
-                 VALUES ($1, $2, $3, $4, 'ALERT_DANGER', false, NOW()::text)`,
+                `INSERT INTO notifications (title, message, category, channel, target, target_role, target_user_id, status, type, is_read, created_at)
+                 VALUES ($1, $2, 'SECURITY_ALERT', 'APP_PUSH', $3, 'CUSTOMER', $4, 'SENT', 'ALERT_DANGER', false, NOW()::text)`,
                 [
-                  notifId,
-                  ownerId,
                   `🚨 CẢNH BÁO NGUY HIỂM: ${devName}`,
                   `Phát hiện sự cố an toàn: ${json.message || 'Cảnh báo rơ-le / sự cố quá tải'} trên thiết bị ${devName} (${hwId}).`,
+                  `Thiết bị ${devName}`,
+                  ownerId,
                 ]
               );
             }
-          } catch (_) { }
+          } catch (notifErr: any) {
+            console.warn('[MQTT Gateway] Lỗi lưu thông báo cảnh báo an toàn:', notifErr?.message || notifErr);
+          }
 
           if (this.onStateChangeCallback) {
             this.onStateChangeCallback(hwId, { ...alarmState.currentProperties, isOnline: true, lastHeartbeat: alarmState.lastHeartbeat });
@@ -1307,17 +1317,18 @@ export class MqttGateway {
                 const ownerId = devInfo?.rows?.[0]?.owner_id || user;
                 const devName = devInfo?.rows?.[0]?.custom_name || hwId;
                 await this.postgresService.query(
-                  `INSERT INTO notifications (id, user_id, title, body, type, reference_id, is_read, created_at)
-                   VALUES ($1, $2, $3, $4, 'ALERT_DANGER', $5, false, NOW()::text)`,
+                  `INSERT INTO notifications (title, message, category, channel, target, target_role, target_user_id, status, type, is_read, created_at)
+                   VALUES ($1, $2, 'SECURITY_ALERT', 'APP_PUSH', $3, 'CUSTOMER', $4, 'SENT', 'ALERT_DANGER', false, NOW()::text)`,
                   [
-                    `NOTI-M5-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                    ownerId,
                     `CẢNH BÁO AN TOÀN ĐIỆN: ${devName}`,
                     `${summary}. Hệ thống đã tự động ngắt nguồn an toàn — vui lòng kiểm tra và xác nhận.`,
-                    hwId,
+                    `Thiết bị ${devName}`,
+                    ownerId,
                   ]
                 );
-              } catch (_) { }
+              } catch (notifErr: any) {
+                console.warn('[MQTT Gateway] Lỗi lưu thông báo cmd 5:', notifErr?.message || notifErr);
+              }
             } else if (cmdNum === 6 || canonAction === 'ACK_FAULT') {
               meterPatch.alarm = null;
               meterPatch.active_fault = null;
@@ -1437,6 +1448,34 @@ export class MqttGateway {
           } catch (_) { }
           if (this.onStateChangeCallback) {
             this.onStateChangeCallback(hwId, { ...energyProps, isOnline: true, lastHeartbeat: new Date().toISOString() });
+          }
+          this.resolvePendingAck(hwId, cleanPayload);
+          return;
+        }
+
+        // Nếu thiết bị đã được đăng ký trong ProtocolRegistry thuộc nhóm khác (vd: smartLock/sensor) thì KHÔNG ghi đè door_state của cửa cuốn
+        if (regAct && regAct.device.category !== 'rollerDoor') {
+          const nowIso = new Date().toISOString();
+          const genericPatch: Record<string, any> = {
+            lastAction: actionVal,
+            ownerId: user,
+          };
+          if (parsedActionJson && typeof parsedActionJson === 'object') {
+            for (const [k, v] of Object.entries(parsedActionJson)) {
+              if (!['__proto__', 'constructor', 'prototype', 'ownerId', 'is_child_lock', 'schedules'].includes(k)) {
+                genericPatch[k] = v;
+              }
+            }
+          }
+          await this.hotCache.setDeviceState(hwId, { isOnline: true, currentProperties: genericPatch, lastHeartbeat: nowIso });
+          try {
+            await this.postgresService.query(
+              `UPDATE device_instances SET is_online = true, last_heartbeat = NOW()::text, current_properties = COALESCE(current_properties, '{}'::jsonb) || $2::jsonb WHERE LOWER(hardware_id) = LOWER($1)`,
+              [hwId, JSON.stringify(genericPatch)]
+            );
+          } catch (_) { }
+          if (this.onStateChangeCallback) {
+            this.onStateChangeCallback(hwId, { ...genericPatch, isOnline: true, lastHeartbeat: nowIso });
           }
           this.resolvePendingAck(hwId, cleanPayload);
           return;
@@ -1636,12 +1675,28 @@ export class MqttGateway {
         ...(user ? { ownerId: user } : {}),
       };
 
-      // Nếu payload là JSON (VD telemetry / cảm biến môi trường / sự kiện tùy chỉnh) thì gộp các trường vào currentProperties
+      // Nếu payload là JSON (VD telemetry / cảm biến môi trường / sự kiện tùy chỉnh) thì gộp các trường an toàn vào currentProperties
       if (cleanPayload.startsWith('{') && cleanPayload.endsWith('}')) {
         try {
           const parsedObj = JSON.parse(cleanPayload);
           if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
-            Object.assign(extraProps, parsedObj);
+            const BLOCKED_UPLINK_KEYS = new Set([
+              '__proto__',
+              'constructor',
+              'prototype',
+              'ownerId',
+              'owner_id',
+              'role',
+              'is_child_lock',
+              'is_locked',
+              'schedules',
+              'flash_schedules',
+            ]);
+            for (const [k, v] of Object.entries(parsedObj)) {
+              if (!BLOCKED_UPLINK_KEYS.has(k) && k.length <= 64) {
+                extraProps[k] = v;
+              }
+            }
           }
         } catch (_) {}
       }

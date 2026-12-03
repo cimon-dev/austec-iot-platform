@@ -1,31 +1,36 @@
 # Multi-stage production Dockerfile for Austec IoT Gateway Backend
+# Build from monorepo root: docker build -f backend/Dockerfile .
 FROM node:20-alpine AS builder
 
-WORKDIR /app
+WORKDIR /workspace
 
-# Copy package manifests
-COPY package*.json ./
-COPY tsconfig.json ./
+# Copy shared database package first (referenced via file:../database)
+COPY database/ ./database/
+WORKDIR /workspace/database
+RUN npm ci && npm run build
 
-# Install build dependencies
+# Copy backend manifests & install dependencies
+WORKDIR /workspace/backend
+COPY backend/package*.json ./
+COPY backend/tsconfig.json ./
 RUN npm ci
 
-# Copy source code
-COPY src/ ./src/
-
-# Compile TypeScript
+# Copy backend source & compile TypeScript
+COPY backend/src/ ./src/
 RUN npm run build
 
-# Production runtime stage
+# Production runner stage
 FROM node:20-alpine AS runner
 
-WORKDIR /app
+WORKDIR /workspace
 ENV NODE_ENV=production
+ENV PORT=4000
 
-COPY package*.json ./
-RUN npm ci --only=production
-
-COPY --from=builder /app/dist ./dist
+COPY --from=builder /workspace/database /workspace/database
+WORKDIR /workspace/backend
+COPY backend/package*.json ./
+RUN npm ci --omit=dev
+COPY --from=builder /workspace/backend/dist ./dist
 
 EXPOSE 4000
 

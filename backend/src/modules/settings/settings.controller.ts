@@ -14,8 +14,64 @@ import {
 export class SettingsController {
   constructor(private settingsService: SettingsService) {}
 
-  @Get('/admin/settings', authenticate)
-  @Get('/settings', authenticate)
+  /**
+   * GET /api/config/runtime
+   * Endpoint cấu hình động trung tâm cho Mobile App & Web — chỉ cần 1 URL Backend duy nhất,
+   * mọi cấu hình MQTT / MediaMTX / Support / Store đều đọc động từ biến môi trường!
+   */
+  @Get('/config/runtime')
+  public async getRuntimeConfig(_req: Request, res: Response) {
+    let mqttHost = (process.env.MQTT_PUBLIC_HOST || process.env.MQTT_BROKER_HOST || '').trim();
+    if (!mqttHost && process.env.MQTT_BROKER_URL) {
+      try {
+        mqttHost = new URL(process.env.MQTT_BROKER_URL).hostname;
+      } catch (_) {}
+    }
+    const mqttPort = Number(process.env.MQTT_PUBLIC_PORT || process.env.MQTT_BROKER_PORT || 1883);
+    const mqttTlsPort = Number(process.env.MQTT_TLS_PORT || 8883);
+
+    const mediaHost = (process.env.MEDIAMTX_HOST || process.env.STREAM_SERVER_HOST || '').trim();
+    const webrtcPort = (process.env.STREAM_SERVER_PORT_WEBRTC || '8889').trim();
+    const hlsPort = (process.env.STREAM_SERVER_PORT_HLS || '8888').trim();
+    const rtspPort = Number(process.env.STREAM_SERVER_PORT_RTSP || 8554);
+
+    const webrtcBaseUrl = (process.env.MEDIAMTX_PUBLIC_WEBRTC_BASE_URL || '').trim().replace(/\/+$/, '') ||
+      (mediaHost ? `http://${mediaHost}:${webrtcPort}` : '');
+    const hlsBaseUrl = (process.env.MEDIAMTX_PUBLIC_HLS_BASE_URL || '').trim().replace(/\/+$/, '') ||
+      (mediaHost ? `http://${mediaHost}:${hlsPort}` : '');
+
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      success: true,
+      mqtt: {
+        host: mqttHost,
+        port: mqttPort,
+        tlsPort: mqttTlsPort,
+      },
+      media: {
+        host: mediaHost,
+        webrtcBaseUrl,
+        hlsBaseUrl,
+        rtspHost: mediaHost,
+        rtspPort,
+      },
+      support: {
+        hotline: (process.env.SUPPORT_HOTLINE || '').trim(),
+        email: (process.env.SUPPORT_EMAIL || 'support@austec.vn').trim(),
+        privacyUrl: (process.env.PRIVACY_POLICY_URL || '').trim(),
+        deleteAccountUrl: (process.env.DELETE_ACCOUNT_URL || '').trim(),
+      },
+      store: {
+        androidUrl: (process.env.PLAY_STORE_URL || '').trim(),
+        iosUrl: (process.env.APP_STORE_URL || '').trim(),
+        minSupportedVersion: (process.env.APP_MIN_VERSION || '2.0.0').trim(),
+        latestVersion: (process.env.APP_LATEST_VERSION || '2.17.4').trim(),
+      },
+    });
+  }
+
+  @Get('/admin/settings', authenticate, requireRole(['ADMIN', 'CSKH']))
+  @Get('/settings', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async getSettings(_req: Request, res: Response) {
     try {
       const settings = await this.settingsService.getSettings();
@@ -29,7 +85,6 @@ export class SettingsController {
   @Put('/settings', authenticate, requireRole(['ADMIN']))
   public async updateSettings(req: AuthenticatedRequest, res: Response) {
     try {
-      // Chức năng #10: Bắt buộc Step-up OTP khi thay đổi cấu hình hạ tầng MQTT (Broker, Port, TLS, KeepAlive)
       const current = await this.settingsService.getSettings();
       const body = req.body || {};
       const mqttChanged =
@@ -58,15 +113,14 @@ export class SettingsController {
 
   /**
    * GET /api/system/app-version hoặc /api/app/version
-   * Public API cho Mobile App kiểm tra phiên bản mới nhất và link tải APK
    */
   @Get('/system/app-version')
   @Get('/app/version')
   public async getAppVersion(req: Request, res: Response) {
     try {
-      const latestVersion = process.env.APP_LATEST_VERSION || '2.5.2';
-      const buildCode = parseInt(process.env.APP_BUILD_CODE || '19', 10);
-      const minRequiredVersion = process.env.APP_MIN_VERSION || '2.0.0';
+      const latestVersion = (process.env.APP_LATEST_VERSION || '2.17.4').trim();
+      const buildCode = parseInt(process.env.APP_BUILD_CODE || '50', 10);
+      const minRequiredVersion = (process.env.APP_MIN_VERSION || '2.0.0').trim();
       const minRequiredBuild = parseInt(process.env.APP_MIN_BUILD || '10', 10);
       const forceUpdate = process.env.APP_FORCE_UPDATE === 'true';
 
@@ -74,11 +128,9 @@ export class SettingsController {
       const protocol = req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
       const baseUrl = `${protocol}://${host}`;
 
-      const directApkUrl = process.env.APP_DIRECT_APK_URL || 'http://103.82.135.110/Austec_IoT_latest.apk';
-      const apkUrl = process.env.APP_APK_URL || `${baseUrl}/api/system/download-apk`;
-
-      const releaseNotes = process.env.APP_RELEASE_NOTES ||
-        'Bản cập nhật v2.5.2:\n• Tối ưu kích thước ảnh banner Hub (chiều cao khoảng 3/4, cover full khung) thoáng đãng, không che khuất các cụm điều khiển bên dưới\n• Nút thêm thiết bị và thanh công cụ Hub chống tràn mép trên mọi dòng máy\n• Nâng cao vùng thả đóng nút CSKH nổi trên Android\n• Bỏ viền bao quanh thanh điều hướng đáy (Bottom Nav), giao diện liền mạch\n• Lịch trình tự động cho phép chọn Lặp lại hàng tuần hoặc Chỉ tuần này\n• Cảnh báo ngoài khung giờ điều khiển trực tiếp trên danh sách xem trước thiết bị';
+      const directApkUrl = (process.env.APP_DIRECT_APK_URL || '').trim();
+      const apkUrl = (process.env.APP_APK_URL || (directApkUrl ? directApkUrl : `${baseUrl}/api/system/download-apk`)).trim();
+      const releaseNotes = (process.env.APP_RELEASE_NOTES || '').trim();
 
       res.json({
         success: true,
@@ -88,6 +140,8 @@ export class SettingsController {
         minRequiredBuild,
         apkUrl,
         directApkUrl,
+        playStoreUrl: (process.env.PLAY_STORE_URL || '').trim(),
+        appStoreUrl: (process.env.APP_STORE_URL || '').trim(),
         releaseNotes,
         forceUpdate,
         publishedAt: new Date().toISOString(),
@@ -97,21 +151,13 @@ export class SettingsController {
     }
   }
 
-  /**
-   * GET /api/system/download-apk hoặc /api/app/download
-   * Phục vụ tải trực tiếp file APK mới nhất
-   */
   @Get('/system/download-apk')
   @Get('/app/download')
   public async downloadLatestApk(_req: Request, res: Response) {
     try {
       const candidates = [
         path.resolve(process.cwd(), 'public/downloads/Austec_IoT_latest.apk'),
-        path.resolve(process.cwd(), 'public/downloads/Austec_IoT_v2.5.1.apk'),
-        path.resolve(process.cwd(), 'public/downloads/Austec_IoT_v2.5.0.apk'),
         path.resolve(process.cwd(), '../dist-apk/Austec_IoT_latest.apk'),
-        path.resolve(process.cwd(), '../dist-apk/Austec_IoT_v2.5.1.apk'),
-        path.resolve(process.cwd(), '../dist-apk/Austec_IoT_v2.5.0.apk'),
         path.resolve(process.cwd(), '../../dist-apk/Austec_IoT_latest.apk'),
       ];
 
@@ -121,11 +167,13 @@ export class SettingsController {
         }
       }
 
-      const fallbackUrl = process.env.APP_APK_URL || process.env.APP_DIRECT_APK_URL || 'http://103.82.135.110/Austec_IoT_latest.apk';
-      return res.redirect(fallbackUrl);
+      const fallbackUrl = (process.env.APP_APK_URL || process.env.APP_DIRECT_APK_URL || '').trim();
+      if (fallbackUrl) {
+        return res.redirect(fallbackUrl);
+      }
+      return res.status(404).json({ success: false, error: 'Chưa có tệp APK phát hành trên máy chủ.' });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });
     }
   }
 }
-

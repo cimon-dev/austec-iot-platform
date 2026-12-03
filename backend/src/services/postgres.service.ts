@@ -1,4 +1,5 @@
 import { Pool, PoolClient } from 'pg';
+import bcrypt from 'bcryptjs';
 import {
   Product,
   DeviceMemberPermission,
@@ -28,20 +29,30 @@ export class PostgresService {
   private connectionString: string;
 
   constructor(connectionString?: string) {
-    this.connectionString =
-      connectionString ||
-      process.env.DATABASE_URL ||
-      'postgresql://austec_admin:AustecSecure2026Password!@127.0.0.1:5432/austec_iot_db';
+    this.connectionString = (connectionString || process.env.DATABASE_URL || '').trim();
   }
 
   public async connect(): Promise<boolean> {
+    if (!this.connectionString && process.env.DATABASE_URL) {
+      this.connectionString = process.env.DATABASE_URL.trim();
+    }
+    if (!this.connectionString) {
+      console.error('[PostgresService] ❌ Thiếu biến môi trường DATABASE_URL.');
+      this.isConnected = false;
+      return false;
+    }
     try {
+      const explicitSsl = (process.env.DATABASE_SSL || '').trim().toLowerCase();
       const isRemote =
-        this.connectionString.includes('supabase.co') ||
-        this.connectionString.includes('pooler.supabase.com') ||
-        (!this.connectionString.includes('127.0.0.1') &&
-          !this.connectionString.includes('localhost') &&
-          !this.connectionString.includes('postgres-db'));
+        explicitSsl === 'true'
+          ? true
+          : explicitSsl === 'false'
+          ? false
+          : this.connectionString.includes('supabase.co') ||
+            this.connectionString.includes('pooler.supabase.com') ||
+            (!this.connectionString.includes('127.0.0.1') &&
+              !this.connectionString.includes('localhost') &&
+              !this.connectionString.includes('postgres-db'));
 
       let connStr = this.connectionString;
       if (connStr.includes('pooler.supabase.com:5432')) {
@@ -50,10 +61,10 @@ export class PostgresService {
 
       this.pool = new Pool({
         connectionString: connStr,
-        max: 5,
-        idleTimeoutMillis: 5000,
+        max: Number(process.env.PG_POOL_MAX || 10),
+        idleTimeoutMillis: 15000,
         connectionTimeoutMillis: 10000,
-        ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+        ssl: isRemote ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' } : undefined,
       });
 
       const client = await this.pool.connect();
@@ -125,9 +136,10 @@ export class PostgresService {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) DEFAULT 'APPROVED';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_portal_status VARCHAR(20) DEFAULT 'NONE';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INT DEFAULT 0;
       UPDATE users
       SET password = NULL
-      WHERE has_password = false AND auth_provider = 'google' AND password = 'Austec123!@#';
+      WHERE has_password = false AND auth_provider = 'google' AND password IS NOT NULL AND password NOT LIKE '$2%';
       UPDATE users
       SET admin_portal_status = CASE
         WHEN role IN ('ADMIN', 'CSKH') AND COALESCE(approval_status, 'APPROVED') = 'APPROVED' THEN 'APPROVED'
@@ -248,7 +260,15 @@ export class PostgresService {
         group_name VARCHAR(100),
         owner_name VARCHAR(255),
         owner_phone VARCHAR(50),
-        created_at VARCHAR(50)
+        created_at VARCHAR(50),
+        updated_at VARCHAR(50)
+      );
+      ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS updated_at VARCHAR(50);
+
+      CREATE TABLE IF NOT EXISTS user_ui_preferences (
+        user_id VARCHAR(100) PRIMARY KEY,
+        dashboard_layout JSONB DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMP DEFAULT NOW()
       );
 
       -- 8. BẢNG PHÂN QUYỀN THÀNH VIÊN GIA ĐÌNH (RBAC FAMILY)
@@ -651,10 +671,34 @@ export class PostgresService {
       CREATE INDEX IF NOT EXISTS idx_chat_part_conv ON chat_participants(conversation_id);
       CREATE INDEX IF NOT EXISTS idx_chat_msg_conv ON chat_messages(conversation_id, id ASC);
       CREATE INDEX IF NOT EXISTS idx_chat_msg_client_temp ON chat_messages(client_temp_id);
+      CREATE INDEX IF NOT EXISTS idx_devices_hw_lower ON device_instances(LOWER(hardware_id));
+      CREATE INDEX IF NOT EXISTS idx_permissions_hw_lower ON device_permissions(LOWER(hardware_id));
+      CREATE INDEX IF NOT EXISTS idx_blackbox_hw_lower_id ON blackbox_logs(LOWER(hardware_id), id DESC);
     `;
 
     await this.pool.query(ddl);
-    console.log('[PostgresService] Đã khởi tạo hoàn tất cấu trúc 22 bảng chuẩn hóa và toàn bộ Index trong PostgreSQL!');
+
+    // Nâng cấp tự động 1 lần cho mọi mật khẩu plaintext cũ còn sót trong DB sang bcrypt
+    try {
+      const legacyPwdRes = await this.pool.query(
+        `SELECT id, password FROM public.users
+         WHERE password IS NOT NULL AND password != '' AND password NOT LIKE '$2%'`
+      );
+      for (const row of legacyPwdRes.rows) {
+        const hashed = await bcrypt.hash(String(row.password), 10);
+        await this.pool.query(
+          `UPDATE public.users SET password = $1, has_password = true WHERE id = $2`,
+          [hashed, row.id]
+        );
+      }
+      if (legacyPwdRes.rows.length > 0) {
+        console.log(`[PostgresService] 🔐 Đã tự động mã hóa bcrypt cho ${legacyPwdRes.rows.length} tài khoản mật khẩu cũ.`);
+      }
+    } catch (err: any) {
+      console.warn('[PostgresService] Cảnh báo nâng cấp mật khẩu cũ:', err.message);
+    }
+
+    console.log('[PostgresService] Đã khởi tạo hoàn tất cấu trúc bảng chuẩn hóa và toàn bộ Index trong PostgreSQL!');
   }
 
   /**
@@ -776,7 +820,13 @@ export class PostgresService {
       // 7. Seed Orders sample - Giữ trắng
       // const orderCheck = await this.pool.query('SELECT COUNT(*) FROM orders');
 
-      // 8. Seed Firmware Releases
+      // 8, 9, 10. KHÔNG tự động nạp dữ liệu mẫu (firmware giả localhost, video hướng dẫn giả, sản phẩm mẫu)
+      // trừ khi bật rõ ràng SEED_DEMO_DATA=true trong môi trường thử nghiệm.
+      if (process.env.SEED_DEMO_DATA !== 'true') {
+        return;
+      }
+
+      // 8. Seed Firmware Releases (chỉ chạy khi SEED_DEMO_DATA=true)
       const fwCheck = await this.pool.query('SELECT COUNT(*) FROM firmware_releases');
       if (parseInt(fwCheck.rows[0].count) === 0) {
         const firmwares = [

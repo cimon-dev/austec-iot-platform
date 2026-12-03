@@ -43,8 +43,12 @@ coverage/
 .flutter-plugins-dependencies
 .packages
 
-# Persistent database temp files
+# Persistent database files (never commit local JSON snapshots or secrets)
 data/*.tmp
+data/austec_database.json
+mobile-app/android/key.properties
+mobile-app/android/*.jks
+mobile-app/android/*.keystore
 
 # Mobile build binaries
 *.apk
