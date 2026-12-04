@@ -26,6 +26,7 @@ class PublicAuthConfig {
   final bool emailOtpEnabled;
   final bool zaloOtpEnabled;
   final bool devConsoleOtpMode;
+  final bool loadedFromServer;
 
   const PublicAuthConfig({
     this.googleWebClientId = '',
@@ -34,9 +35,10 @@ class PublicAuthConfig {
     this.emailOtpEnabled = true,
     this.zaloOtpEnabled = false,
     this.devConsoleOtpMode = false,
+    this.loadedFromServer = false,
   });
 
-  factory PublicAuthConfig.fromJson(Map<String, dynamic> json) {
+  factory PublicAuthConfig.fromJson(Map<String, dynamic> json, {bool loadedFromServer = true}) {
     return PublicAuthConfig(
       googleWebClientId: json['googleWebClientId']?.toString() ?? '',
       googleIosClientId: json['googleIosClientId']?.toString() ?? '',
@@ -44,8 +46,18 @@ class PublicAuthConfig {
       emailOtpEnabled: json['emailOtpEnabled'] != false,
       zaloOtpEnabled: json['zaloOtpEnabled'] == true,
       devConsoleOtpMode: json['devConsoleOtpMode'] == true,
+      loadedFromServer: loadedFromServer,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'googleWebClientId': googleWebClientId,
+        'googleIosClientId': googleIosClientId,
+        'googleAuthEnabled': googleAuthEnabled,
+        'emailOtpEnabled': emailOtpEnabled,
+        'zaloOtpEnabled': zaloOtpEnabled,
+        'devConsoleOtpMode': devConsoleOtpMode,
+      };
 }
 
 class AuthService {
@@ -55,6 +67,7 @@ class AuthService {
 
   static const String _tokenKey = 'austec_auth_token';
   static const String _userKey = 'austec_user_profile';
+  static const String _publicConfigCacheKey = 'austec_public_auth_config';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static String get _baseUrl => ApiConfig.baseUrl;
 
@@ -92,6 +105,15 @@ class AuthService {
         final Map<String, dynamic> userMap = jsonDecode(userJsonStr);
         _currentUser = UserModel.fromJson(userMap, token: _token);
       }
+      final cachedCfgStr = prefs.getString(_publicConfigCacheKey);
+      if (cachedCfgStr != null && cachedCfgStr.isNotEmpty) {
+        try {
+          final cfgMap = jsonDecode(cachedCfgStr);
+          if (cfgMap is Map<String, dynamic>) {
+            _publicConfig = PublicAuthConfig.fromJson(cfgMap, loadedFromServer: false);
+          }
+        } catch (_) {}
+      }
       unawaited(fetchPublicAuthConfig());
       unawaited(ApiConfig.fetchRuntimeConfig());
       if (_token != null && _token!.isNotEmpty) {
@@ -102,16 +124,20 @@ class AuthService {
     }
   }
 
-  /// Lấy cấu hình xác thực công khai từ Backend (GOOGLE_WEB_CLIENT_ID, trạng thái Zalo ZNS)
-  Future<PublicAuthConfig> fetchPublicAuthConfig() async {
+  /// Lấy cấu hình xác thực công khai từ Backend (GOOGLE_WEB_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, trạng thái Zalo ZNS)
+  Future<PublicAuthConfig> fetchPublicAuthConfig({Duration timeout = const Duration(seconds: 20)}) async {
     try {
       final res = await http
           .get(Uri.parse('$_baseUrl/api/auth/public-config'))
-          .timeout(const Duration(seconds: 10));
+          .timeout(timeout);
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data is Map<String, dynamic> && data['success'] == true) {
-          _publicConfig = PublicAuthConfig.fromJson(data);
+          _publicConfig = PublicAuthConfig.fromJson(data, loadedFromServer: true);
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_publicConfigCacheKey, jsonEncode(_publicConfig.toJson()));
+          } catch (_) {}
         }
       }
     } catch (_) {}
@@ -213,10 +239,22 @@ class AuthService {
     }
   }
 
+  static const String _defaultGoogleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue: '387788814857-dkrc07feq7btlpr5974460tchbc4imqp.apps.googleusercontent.com',
+  );
+
   static const String _defaultGoogleIosClientId = String.fromEnvironment(
     'GOOGLE_IOS_CLIENT_ID',
     defaultValue: '387788814857-psep0h4dd6e65j4tf3kq8b44rporr35n.apps.googleusercontent.com',
   );
+
+  String _resolveGoogleWebClientId(PublicAuthConfig cfg) {
+    if (cfg.googleWebClientId.trim().isNotEmpty) {
+      return cfg.googleWebClientId.trim();
+    }
+    return _defaultGoogleWebClientId;
+  }
 
   GoogleSignIn _buildGoogleSignIn(PublicAuthConfig cfg) {
     final bool isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
@@ -226,19 +264,32 @@ class AuthService {
     return GoogleSignIn(
       scopes: const ['email', 'profile'],
       clientId: iosClientId,
-      serverClientId: cfg.googleWebClientId,
+      serverClientId: _resolveGoogleWebClientId(cfg),
     );
   }
 
   /// Đăng nhập / Đăng ký nhanh bằng Google (Gmail OAuth)
   Future<AuthResult> signInWithGoogle() async {
     try {
-      final cfg = await fetchPublicAuthConfig();
-      if (!cfg.googleAuthEnabled || cfg.googleWebClientId.isEmpty) {
+      // Nếu đã có cấu hình từ server hoặc mới cài app (Render đang cold-start):
+      // Thử tải nhanh 6s; nếu server chưa kịp dậy thì vẫn dùng Client ID công khai mặc định để mở hộp thoại Google ngay,
+      // trong lúc người dùng chọn tài khoản thì server kịp thức dậy và xử lý POST /api/auth/google mượt mà.
+      final cfg = _publicConfig.loadedFromServer
+          ? _publicConfig
+          : await fetchPublicAuthConfig(timeout: const Duration(seconds: 6));
+      if (cfg.loadedFromServer && !cfg.googleAuthEnabled) {
         return AuthResult(
           success: false,
           error:
-              'Máy chủ chưa cấu hình Google OAuth (GOOGLE_WEB_CLIENT_ID trong backend/.env). Vui lòng điền key để sử dụng.',
+              'Máy chủ chưa bật đăng nhập Google (GOOGLE_WEB_CLIENT_ID). Vui lòng thử lại sau hoặc dùng mật khẩu.',
+        );
+      }
+
+      final webClientId = _resolveGoogleWebClientId(cfg);
+      if (webClientId.isEmpty) {
+        return AuthResult(
+          success: false,
+          error: 'Ứng dụng chưa có mã định danh Google OAuth (GOOGLE_WEB_CLIENT_ID).',
         );
       }
 
@@ -703,11 +754,13 @@ class AuthService {
 
   Future<Map<String, dynamic>> linkGoogleAccount() async {
     try {
-      final cfg = await fetchPublicAuthConfig();
-      if (!cfg.googleAuthEnabled || cfg.googleWebClientId.isEmpty) {
+      final cfg = _publicConfig.loadedFromServer
+          ? _publicConfig
+          : await fetchPublicAuthConfig(timeout: const Duration(seconds: 6));
+      if (cfg.loadedFromServer && !cfg.googleAuthEnabled) {
         return {
           'success': false,
-          'error': 'Hệ thống chưa cấu hình GOOGLE_WEB_CLIENT_ID trong backend/.env.',
+          'error': 'Hệ thống chưa bật liên kết Google OAuth.',
         };
       }
       final googleSignIn = _buildGoogleSignIn(cfg);
