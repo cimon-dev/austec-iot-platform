@@ -12,7 +12,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsEntity = {
   tlsEnabled: true,
   keepAliveSeconds: 60,
   companyName: 'CÔNG TY CỔ PHẦN CÔNG NGHỆ AUSTEC',
-  hotline: '1900 6868',
+  hotline: '0944333000',
   supportEmail: 'support@austec.vn',
   timezone: 'Asia/Ho_Chi_Minh (GMT+7)',
 };

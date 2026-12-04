@@ -5,7 +5,6 @@ import '../../../core/constants/app_theme.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/auth_service.dart';
-import '../../../core/services/biometric_auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
 import '../../cskh/screens/customer_support_tickets_screen.dart';
 import '../../devices/devices.dart';
@@ -29,9 +28,6 @@ class AppSettingsScreen extends StatefulWidget {
 }
 
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
-  bool _biometricLock = false;
-  bool _biometricSupported = false;
-  bool _isTogglingBiometric = false;
   bool _isClosingAllDoors = false;
   bool _isCheckingUpdate = false;
   bool _isLoggingOut = false;
@@ -41,91 +37,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
   void initState() {
     super.initState();
     _loadAppVersion();
-    _loadBiometricState();
     ApiConfig.fetchRuntimeConfig().then((_) {
       if (mounted) setState(() {});
     });
-  }
-
-  Future<void> _loadBiometricState() async {
-    final supported = await BiometricAuthService().isHardwareAvailable();
-    final enabled = await BiometricAuthService().isEnabled();
-    if (mounted) {
-      setState(() {
-        _biometricSupported = supported;
-        _biometricLock = enabled;
-      });
-    }
-  }
-
-  Future<void> _toggleBiometricLock(bool enable) async {
-    if (_isTogglingBiometric) return;
-    setState(() => _isTogglingBiometric = true);
-    try {
-      if (!enable) {
-        await BiometricAuthService().disable();
-        if (mounted) {
-          setState(() => _biometricLock = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppTheme.tr(
-                'Đã tắt đăng nhập nhanh bằng sinh trắc học.',
-                'Biometric quick sign-in disabled.',
-              )),
-            ),
-          );
-        }
-        return;
-      }
-
-      final auth = AuthService();
-      final tok = auth.token;
-      final user = auth.currentUser;
-      if (tok == null || tok.isEmpty || user == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppTheme.tr(
-                'Vui lòng đăng nhập lại trước khi bật sinh trắc học.',
-                'Please sign in again before enabling biometrics.',
-              )),
-              backgroundColor: AppTheme.roseDanger,
-            ),
-          );
-        }
-        return;
-      }
-
-      final res = await BiometricAuthService().enable(
-        token: tok,
-        identifier: user.email.isNotEmpty ? user.email : user.phoneNumber,
-        displayName: user.fullName,
-      );
-
-      if (!mounted) return;
-      if (res.success) {
-        setState(() => _biometricLock = true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppTheme.tr(
-              'Đã bật đăng nhập nhanh bằng Vân tay / FaceID thành công!',
-              'Biometric / FaceID sign-in enabled!',
-            )),
-            backgroundColor: AppTheme.emeraldSuccess,
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res.error ??
-                AppTheme.tr('Không thể bật sinh trắc học.', 'Could not enable biometrics.')),
-            backgroundColor: AppTheme.roseDanger,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isTogglingBiometric = false);
-    }
   }
 
   Future<void> _loadAppVersion() async {
@@ -318,13 +232,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     if (digits.length == 10) {
       return '${digits.substring(0, 4)} ${digits.substring(4, 7)} ${digits.substring(7)}';
     }
-    return raw.isNotEmpty ? raw : '0984 806 086';
+    return raw.isNotEmpty ? raw : '0944 333 000';
   }
 
   Future<void> _callHotline() async {
     final raw = ApiConfig.runtimeSupportHotline.trim();
     final digits = raw.replaceAll(RegExp(r'[^0-9+]'), '');
-    final phone = digits.isNotEmpty ? digits : '0984806086';
+    final phone = digits.isNotEmpty ? digits : '0944333000';
     final uri = Uri(scheme: 'tel', path: phone);
     try {
       final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -387,7 +301,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
         Icons.add_circle_outline_rounded,
         AppTheme.tr('Bước 2: Bấm "+ Thêm thiết bị" trên màn chính', 'Step 2: Tap "+ Add device" on Home'),
         AppTheme.tr(
-          'Chọn thiết bị tìm thấy qua Bluetooth hoặc quét mã QR, nhập mật khẩu Wi-Fi gia đình để mạch kết nối Cloud.',
+          'Chọn thiết bị tìm thấy qua Bluetooth hoặc quét mã QR, nhập mật khẩu Wi-Fi gia đình để hoàn tất kết nối.',
           'Select your discovered device via Bluetooth or QR scan, then enter your home 2.4GHz Wi-Fi credentials.',
         ),
       ),
@@ -924,37 +838,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                _buildDivider(cardBorder),
-
-                // Sinh trắc học & FaceID
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  child: Row(
-                    children: [
-                      _buildIconBadge(Icons.fingerprint_rounded, iconCol, isDark),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          AppTheme.tr('Khóa sinh trắc học & FaceID', 'Biometrics & FaceID Login'),
-                          style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (_isTogglingBiometric)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        Switch(
-                          value: _biometricLock,
-                          activeThumbColor: Colors.white,
-                          activeTrackColor: AppTheme.brandBlue,
-                          onChanged: _biometricSupported ? _toggleBiometricLock : null,
-                        ),
                     ],
                   ),
                 ),

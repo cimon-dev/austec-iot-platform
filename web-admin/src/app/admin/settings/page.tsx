@@ -30,7 +30,7 @@ export default function SystemSettingsPage() {
   const [keepAliveSeconds, setKeepAliveSeconds] = useState(60);
 
   const [companyName, setCompanyName] = useState("CÔNG TY CỔ PHẦN CÔNG NGHỆ AUSTEC");
-  const [hotline, setHotline] = useState("1900 6868");
+  const [hotline, setHotline] = useState("0944333000");
   const [supportEmail, setSupportEmail] = useState("support@austec.vn");
   const [timezone, setTimezone] = useState("Asia/Ho_Chi_Minh (GMT+7)");
 

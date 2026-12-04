@@ -3,6 +3,7 @@
 import React from "react";
 import { Search, MessageSquare, Clock, CheckCheck } from "lucide-react";
 import { Ticket } from "../../types";
+import { ChatUserAvatar } from "@/components/chat/ChatAvatar";
 
 interface TicketListPanelProps {
   tickets: Ticket[];
@@ -20,24 +21,24 @@ export const TicketListPanel: React.FC<TicketListPanelProps> = ({
   onSearchChange,
 }) => {
   return (
-    <div className="w-full md:w-80 shrink-0 flex flex-col h-full bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-      <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 shrink-0 space-y-2">
+    <div className="w-full md:w-80 shrink-0 flex flex-col h-full bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+      <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 shrink-0 space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-            Hàng Chờ CSKH
+            Hộp Thư CSKH
           </span>
-          <span className="text-[10px] font-mono font-bold text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 px-1.5 py-0.2 rounded border border-cyan-500/20">
-            {tickets.length} luồng
+          <span className="text-[10.5px] font-semibold text-[#0068FF] bg-[#0068FF]/10 px-2 py-0.5 rounded-full">
+            {tickets.length} khách
           </span>
         </div>
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            placeholder="Tìm theo Serial, tên, SĐT..."
+            placeholder="Tìm theo tên, SĐT, thiết bị..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            className="w-full text-xs pl-7 pr-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+            className="w-full text-xs pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#0068FF]"
           />
         </div>
       </div>
@@ -48,7 +49,7 @@ export const TicketListPanel: React.FC<TicketListPanelProps> = ({
             <MessageSquare className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-700 mb-2 opacity-60" />
             <p className="font-semibold text-slate-600 dark:text-slate-400">Chưa có cuộc trò chuyện nào</p>
             <p className="text-[11px] text-slate-400 mt-1">
-              Hàng chờ sẽ tự động cập nhật ngay khi khách hàng gửi tin nhắn từ Mobile App qua WebSocket.
+              Tin nhắn từ khách hàng sẽ tự động xuất hiện tại đây theo thời gian thực.
             </p>
           </div>
         ) : (
@@ -57,69 +58,78 @@ export const TicketListPanel: React.FC<TicketListPanelProps> = ({
             const lastMsg = t.messages && t.messages.length > 0 ? t.messages[t.messages.length - 1] : null;
             const lastTime = lastMsg?.time || (t.createdAt ? t.createdAt.substring(11, 16) : "--:--");
             const isCustomerSender = lastMsg
-              ? lastMsg.sender === "CUSTOMER" || (lastMsg as any).senderRole === "CUSTOMER"
+              ? lastMsg.sender === "CUSTOMER" ||
+                lastMsg.sender === "user" ||
+                lastMsg.senderRole === "CUSTOMER"
               : false;
             const isUnread = isCustomerSender;
+
+            const lastPreview = lastMsg
+              ? lastMsg.isRecalled
+                ? "Tin nhắn đã được thu hồi"
+                : lastMsg.messageType === "STICKER"
+                  ? "[Sticker]"
+                  : lastMsg.text ||
+                    lastMsg.content ||
+                    lastMsg.message ||
+                    (lastMsg.attachments?.length || lastMsg.attachmentUrls?.length
+                      ? "[Đính kèm]"
+                      : "Đã gửi tin nhắn")
+              : t.subject;
 
             return (
               <div
                 key={t.id}
                 onClick={() => onSelectTicket(t)}
-                className={`p-2.5 cursor-pointer transition-colors ${
+                className={`p-2.5 cursor-pointer transition-colors flex items-start gap-2.5 ${
                   isSelected
-                    ? "bg-cyan-50 dark:bg-cyan-950/40 border-l-4 border-cyan-500"
+                    ? "bg-[#0068FF]/10 border-l-[3px] border-[#0068FF]"
                     : isUnread
-                    ? "bg-cyan-500/[0.04] dark:bg-cyan-950/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 border-l-2 border-cyan-400"
-                    : "hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-700 dark:text-slate-300 border-l-2 border-transparent"
+                      ? "bg-[#0068FF]/[0.03] hover:bg-slate-50 dark:hover:bg-slate-800/40 border-l-[3px] border-sky-400"
+                      : "hover:bg-slate-50 dark:hover:bg-slate-800/40 border-l-[3px] border-transparent"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    {isUnread ? (
-                      <span className="relative flex h-2 w-2 shrink-0" title="Khách gửi tin nhắn mới - Chưa phản hồi">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
-                      </span>
-                    ) : (
-                      <span title="CSKH đã trả lời" className="flex items-center">
-                        <CheckCheck className="w-3.5 h-3.5 text-emerald-500/90 shrink-0" />
-                      </span>
-                    )}
-                    <span className="font-mono text-[10px] font-bold text-cyan-600 dark:text-cyan-400">{t.id}</span>
-                  </div>
+                <div className="relative shrink-0 mt-0.5">
+                  <ChatUserAvatar
+                    name={t.customerName || "Khách hàng"}
+                    avatarUrl={t.customerAvatar}
+                    size={40}
+                  />
+                  {isUnread && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#0068FF] ring-2 ring-white dark:ring-slate-900" />
+                  )}
+                </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="flex items-center gap-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500"
-                      title="Thời gian trả lời cuối cùng"
-                    >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className={`text-xs truncate ${isUnread ? "font-bold text-slate-900 dark:text-white" : "font-semibold text-slate-800 dark:text-slate-200"}`}>
+                      {t.customerName}
+                    </span>
+                    <span className="flex items-center gap-0.5 text-[10px] text-slate-400 shrink-0">
+                      {!isUnread && <CheckCheck className="w-3 h-3 text-emerald-500 mr-0.5" />}
                       <Clock className="w-2.5 h-2.5" />
                       {lastTime}
                     </span>
+                  </div>
+
+                  <div className={`text-[11.5px] truncate mt-0.5 ${isUnread ? "text-slate-800 dark:text-slate-200 font-medium" : "text-slate-500 dark:text-slate-400"}`}>
+                    {lastPreview}
+                  </div>
+
+                  <div className="text-[10px] font-mono text-slate-400 mt-1 flex items-center justify-between gap-1">
+                    <span className="truncate">{t.customerPhone}</span>
                     {t.selectedDevice && (
                       <span
-                        className={`text-[8px] font-bold px-1 py-0.2 rounded ${
+                        className={`text-[8.5px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
                           t.selectedDevice.isOwned
-                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                            : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                            ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                            : "bg-amber-500/12 text-amber-600 dark:text-amber-400"
                         }`}
                       >
                         {t.selectedDevice.isOwned ? "ĐÃ SỞ HỮU" : "TƯ VẤN"}
                       </span>
                     )}
                   </div>
-                </div>
-
-                <div className="font-semibold text-slate-900 dark:text-white text-xs mt-1 truncate flex items-center justify-between">
-                  <span className="truncate">{t.customerName}</span>
-                  {isUnread && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 ml-1"></span>}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {lastMsg ? (lastMsg.text || (lastMsg as any).content || (lastMsg as any).message || "[Đã gửi tin nhắn]") : t.subject}
-                </div>
-                <div className="text-[10px] font-mono text-slate-400 mt-1 flex justify-between">
-                  <span>{t.customerPhone}</span>
-                  <span className="truncate max-w-[120px]">{t.deviceName || "Hỗ trợ chung"}</span>
                 </div>
               </div>
             );

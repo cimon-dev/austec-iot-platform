@@ -1,5 +1,9 @@
 import { ChatRepository, ChatConversationEntity, ChatMessageEntity } from './chat.repository.js';
-import { CreateGroupChatDto, SendChatMessageDto } from './dto/chat.dto.js';
+import {
+  CreateGroupChatDto,
+  SendChatMessageDto,
+  UpdateConversationDto,
+} from './dto/chat.dto.js';
 
 export class ChatService {
   constructor(private repo: ChatRepository = new ChatRepository()) {}
@@ -25,11 +29,32 @@ export class ChatService {
     return this.repo.createGroupConversation(creatorId, creatorName, dto.title, dto.memberIds, dto.avatarUrl);
   }
 
-  public async addGroupMembers(conversationId: string, actorId: string, actorName: string, memberIds: string[]): Promise<void> {
+  public async updateGroupConversation(
+    conversationId: string,
+    actorId: string,
+    actorName: string,
+    dto: UpdateConversationDto
+  ) {
+    return this.repo.updateGroupConversation(conversationId, actorId, actorName, dto);
+  }
+
+  public async updateConversationAlias(conversationId: string, userId: string, alias?: string | null) {
+    return this.repo.updateConversationAlias(conversationId, userId, alias);
+  }
+
+  public async markConversationRead(conversationId: string, userId: string) {
+    return this.repo.markConversationRead(conversationId, userId);
+  }
+
+  public async ensureCskhConversation(userId: string, userName?: string): Promise<string> {
+    return this.repo.ensureCskhConversation(userId, userName);
+  }
+
+  public async addGroupMembers(conversationId: string, actorId: string, actorName: string, memberIds: string[]): Promise<ChatMessageEntity | null> {
     return this.repo.addMembersToGroup(conversationId, actorId, actorName, memberIds);
   }
 
-  public async removeGroupMember(conversationId: string, actorId: string, actorName: string, targetUserId: string): Promise<void> {
+  public async removeGroupMember(conversationId: string, actorId: string, actorName: string, targetUserId: string): Promise<ChatMessageEntity | null> {
     return this.repo.removeMemberFromGroup(conversationId, actorId, actorName, targetUserId);
   }
 
@@ -37,8 +62,12 @@ export class ChatService {
     return this.repo.updateMemberRole(conversationId, targetUserId, role);
   }
 
-  public async getMessages(conversationId: string, limit: number = 50, beforeId?: number): Promise<ChatMessageEntity[]> {
+  public async getMessages(conversationId: string, limit: number = 80, beforeId?: number): Promise<ChatMessageEntity[]> {
     return this.repo.getMessages(conversationId, limit, beforeId);
+  }
+
+  public async getMessageById(messageId: number): Promise<ChatMessageEntity | null> {
+    return this.repo.getMessageById(messageId);
   }
 
   public async sendMessage(data: {
@@ -60,7 +89,21 @@ export class ChatService {
       attachments: data.dto.attachments,
       clientTempId: data.dto.clientTempId,
       metadata: data.dto.metadata,
+      replyToId: data.dto.replyToId,
+      forwardedFrom: data.dto.forwardedFrom,
     });
+  }
+
+  public async toggleReaction(messageId: number, userId: string, emoji: string): Promise<ChatMessageEntity | null> {
+    return this.repo.toggleReaction(messageId, userId, emoji);
+  }
+
+  public async setMessagePinned(messageId: number, pinned: boolean, actorId: string, actorName: string) {
+    return this.repo.setMessagePinned(messageId, pinned, actorId, actorName);
+  }
+
+  public async recallMessage(messageId: number, actorId: string, isStaff: boolean = false) {
+    return this.repo.recallMessage(messageId, actorId, isStaff);
   }
 
   public async getParticipantUserIds(conversationId: string): Promise<string[]> {

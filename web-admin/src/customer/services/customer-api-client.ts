@@ -76,18 +76,18 @@ class CustomerApiClient {
 
       const json = await response.json().catch(() => ({
         success: response.ok,
-        error: `Lỗi kết nối máy chủ (HTTP ${response.status})`,
+        error: "Không thể xử lý yêu cầu. Vui lòng thử lại.",
       }));
 
       if (!response.ok && !json.error) {
-        json.error = `HTTP error ${response.status}`;
+        json.error = "Không thể xử lý yêu cầu. Vui lòng thử lại.";
       }
 
       return json;
-    } catch (error: any) {
+    } catch {
       return {
         success: false,
-        error: error.message || "Không thể kết nối đến máy chủ",
+        error: "Không có kết nối mạng. Vui lòng thử lại.",
       };
     }
   }
@@ -167,10 +167,12 @@ class CustomerApiClient {
 
   public async uploadFile(
     file: File,
-    endpoint: string = "/api/upload/file"
-  ): Promise<CustomerApiResponse<{ url: string; fileName?: string }>> {
+    endpoint: string = "/api/upload/file",
+    folder?: string
+  ): Promise<CustomerApiResponse<{ url: string; filename?: string; size?: number; mimeType?: string; mediaType?: string }>> {
     const formData = new FormData();
     formData.append("file", file);
+    if (folder) formData.append("folder", folder);
     return this.request(endpoint, {
       method: "POST",
       body: formData,

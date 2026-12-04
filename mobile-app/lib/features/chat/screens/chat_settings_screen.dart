@@ -1,22 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/services/auth_service.dart';
 import '../models/conversation_item.dart';
 import '../models/chat_message_model.dart';
 import '../models/chat_attachment.dart';
 import '../services/chat_service.dart';
+import '../widgets/chat_avatar_widget.dart';
+import 'chat_media_viewer_screen.dart';
 
 class ChatSettingsScreen extends StatefulWidget {
   final ConversationItem conversation;
   final List<ChatMessageModel> messages;
   final Function(ConversationItem updated)? onConversationUpdated;
+  final Function(int messageId)? onJumpToMessage;
 
   const ChatSettingsScreen({
     super.key,
     required this.conversation,
     required this.messages,
     this.onConversationUpdated,
+    this.onJumpToMessage,
   });
 
   @override
@@ -27,14 +33,15 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   final ChatService _chatService = ChatService();
   late ConversationItem _conversation;
   bool _isMuted = false;
-  bool _isPinned = false;
   bool _isLoading = false;
+  bool _isUploadingAvatar = false;
 
   @override
   void initState() {
     super.initState();
     _conversation = widget.conversation;
     _loadLocalPrefs();
+    _refreshConversation();
   }
 
   Future<void> _loadLocalPrefs() async {
@@ -43,7 +50,6 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       if (mounted) {
         setState(() {
           _isMuted = prefs.getBool('chat_muted_${_conversation.id}') ?? false;
-          _isPinned = prefs.getBool('chat_pinned_${_conversation.id}') ?? false;
         });
       }
     } catch (_) {}
@@ -58,13 +64,302 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
     } catch (_) {}
   }
 
-  Future<void> _togglePinned() async {
-    final next = !_isPinned;
-    setState(() => _isPinned = next);
+  Future<void> _refreshConversation() async {
+    if (_conversation.isDraft) return;
+    final updated = await _chatService.fetchConversationById(_conversation.id);
+    if (updated != null && mounted) {
+      setState(() => _conversation = updated);
+      widget.onConversationUpdated?.call(updated);
+    }
+  }
+
+  bool get _isCurrentUserAdmin {
+    final currentUserId = AuthService().currentUser?.id;
+    if (_conversation.creatorId == currentUserId) return true;
+    final me = _conversation.participants.firstWhere(
+      (p) => p.userId == currentUserId,
+      orElse: () => ChatParticipant(userId: '', fullName: '', email: '', role: '', chatRole: 'MEMBER'),
+    );
+    return me.chatRole == 'ADMIN';
+  }
+
+  List<ChatMessageModel> get _pinnedMessages =>
+      widget.messages.where((m) => m.isPinned && !m.isRecalled).toList().reversed.toList();
+
+  List<ChatGalleryImageItem> get _imageGallery {
+    final list = <ChatGalleryImageItem>[];
+    for (final m in widget.messages) {
+      if (m.isRecalled) continue;
+      for (final att in m.attachments) {
+        if (att.mediaType == 'image') {
+          list.add(ChatGalleryImageItem(
+            url: att.url,
+            name: att.name,
+            senderName: m.senderName,
+            time: m.timeFormatted,
+            messageId: m.numericId,
+          ));
+        }
+      }
+    }
+    return list.reversed.toList();
+  }
+
+  List<ChatAttachment> get _fileAttachments {
+    final list = <ChatAttachment>[];
+    for (final m in widget.messages) {
+      if (m.isRecalled) continue;
+      for (final att in m.attachments) {
+        if (att.mediaType != 'image') {
+          list.add(att);
+        }
+      }
+    }
+    return list.reversed.toList();
+  }
+
+  // ==========================================
+  // GROUP AVATAR, GROUP RENAME & PERSONAL ALIAS
+  // ==========================================
+
+  void _openGroupAvatarOptions() {
+    if (!_conversation.isGroup) return;
+    final isDark = AppTheme.isDarkMode;
+    final surface = isDark ? const Color(0xFF141B29) : Colors.white;
+    final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF0068FF)),
+                title: Text(AppTheme.tr('Chọn ảnh từ thư viện', 'Choose from photo library'), style: TextStyle(color: textCol)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _pickAndUploadGroupAvatar(ImageSource.gallery);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_rounded, color: Color(0xFF10B981)),
+                title: Text(AppTheme.tr('Chụp ảnh mới', 'Take a photo'), style: TextStyle(color: textCol)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _pickAndUploadGroupAvatar(ImageSource.camera);
+                },
+              ),
+              if (_conversation.cleanAvatarUrl != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline_rounded, color: AppTheme.roseDanger),
+                  title: Text(
+                    AppTheme.tr('Gỡ ảnh nhóm (dùng ảnh ghép thành viên)', 'Remove group photo (use member cluster)'),
+                    style: const TextStyle(color: AppTheme.roseDanger),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    setState(() => _isUploadingAvatar = true);
+                    final updated = await _chatService.updateGroupConversation(_conversation.id, removeAvatar: true);
+                    if (mounted) {
+                      setState(() {
+                        _isUploadingAvatar = false;
+                        if (updated != null) _conversation = updated;
+                      });
+                      if (updated != null) widget.onConversationUpdated?.call(updated);
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUploadGroupAvatar(ImageSource source) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('chat_pinned_${_conversation.id}', next);
-    } catch (_) {}
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 900,
+        maxHeight: 900,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      setState(() => _isUploadingAvatar = true);
+
+      final bytes = await picked.readAsBytes();
+      final url = await _chatService.uploadGroupAvatar(bytes, picked.name);
+      if (url != null) {
+        final updated = await _chatService.updateGroupConversation(_conversation.id, avatarUrl: url);
+        if (mounted) {
+          setState(() {
+            _isUploadingAvatar = false;
+            if (updated != null) _conversation = updated;
+          });
+          if (updated != null) {
+            widget.onConversationUpdated?.call(updated);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                behavior: SnackBarBehavior.floating,
+                backgroundColor: AppTheme.emeraldSuccess,
+                content: Text(AppTheme.tr('Đã cập nhật ảnh nhóm.', 'Group photo updated.')),
+              ),
+            );
+          }
+        }
+      } else if (mounted) {
+        setState(() => _isUploadingAvatar = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppTheme.roseDanger,
+            content: Text(AppTheme.tr('Không thể cập nhật ảnh nhóm.', 'Unable to update group photo.')),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isUploadingAvatar = false);
+    }
+  }
+
+  Future<void> _openRenameGroupDialog() async {
+    final ctrl = TextEditingController(text: _conversation.originalTitle ?? _conversation.title);
+    final isDark = AppTheme.isDarkMode;
+    final surface = isDark ? const Color(0xFF141B29) : Colors.white;
+    final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(AppTheme.tr('Đổi tên nhóm', 'Rename Group'), style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: TextStyle(color: textCol, fontSize: 14),
+          decoration: InputDecoration(
+            hintText: AppTheme.tr('Nhập tên nhóm mới...', 'Enter new group name...'),
+            hintStyle: TextStyle(color: subCol),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(AppTheme.tr('Hủy', 'Cancel'), style: TextStyle(color: subCol))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0068FF), foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(AppTheme.tr('Lưu', 'Save')),
+          ),
+        ],
+      ),
+    );
+
+    if (newName != null && newName.isNotEmpty) {
+      setState(() => _isLoading = true);
+      final updated = await _chatService.updateGroupConversation(_conversation.id, title: newName);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          if (updated != null) _conversation = updated;
+        });
+        if (updated != null) {
+          widget.onConversationUpdated?.call(updated);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(AppTheme.tr('Đã đổi tên nhóm.', 'Group renamed.')),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _openEditAliasDialog() async {
+    final ctrl = TextEditingController(text: _conversation.customAlias ?? '');
+    final isDark = AppTheme.isDarkMode;
+    final surface = isDark ? const Color(0xFF141B29) : Colors.white;
+    final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          AppTheme.tr('Đặt tên gợi nhớ', 'Set Nickname'),
+          style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              AppTheme.tr(
+                'Tên gợi nhớ chỉ hiển thị với riêng bạn.',
+                'This nickname is only visible to you.',
+              ),
+              style: TextStyle(color: subCol, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLength: 80,
+              style: TextStyle(color: textCol, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: _conversation.originalTitle ?? _conversation.title,
+                hintStyle: TextStyle(color: subCol),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (_conversation.customAlias != null && _conversation.customAlias!.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: Text(AppTheme.tr('Xóa tên gợi nhớ', 'Clear'), style: const TextStyle(color: AppTheme.roseDanger)),
+            ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: Text(AppTheme.tr('Hủy', 'Cancel'), style: TextStyle(color: subCol))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0068FF), foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(AppTheme.tr('Lưu', 'Save')),
+          ),
+        ],
+      ),
+    );
+
+    if (result == null) return;
+    setState(() => _isLoading = true);
+    final updated = await _chatService.updateConversationAlias(_conversation.id, result.isEmpty ? null : result);
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        if (updated != null) _conversation = updated;
+      });
+      if (updated != null) {
+        widget.onConversationUpdated?.call(updated);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              result.isEmpty
+                  ? AppTheme.tr('Đã xóa tên gợi nhớ.', 'Nickname cleared.')
+                  : AppTheme.tr('Đã lưu tên gợi nhớ.', 'Nickname saved.'),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   void _openSearchMessagesSheet() {
@@ -79,7 +374,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
           final matched = q.isEmpty
               ? <ChatMessageModel>[]
               : widget.messages
-                  .where((m) => m.content.toLowerCase().contains(q))
+                  .where((m) => !m.isRecalled && m.content.toLowerCase().contains(q))
                   .toList()
                   .reversed
                   .toList();
@@ -92,23 +387,18 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               decoration: BoxDecoration(
                 color: AppTheme.dynamicSurface,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-                border: Border(top: BorderSide(color: AppTheme.dynamicCardBorder)),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.search_rounded, color: AppTheme.brandBlue, size: 20),
+                      const Icon(Icons.search_rounded, color: Color(0xFF0068FF), size: 20),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           AppTheme.tr('Tìm kiếm tin nhắn', 'Search Messages'),
-                          style: TextStyle(
-                            color: AppTheme.dynamicTextPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w700),
                         ),
                       ),
                       IconButton(
@@ -124,7 +414,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     onChanged: (_) => setSheetState(() {}),
                     style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 13.5),
                     decoration: InputDecoration(
-                      hintText: AppTheme.tr('Nhập từ khóa cần tìm...', 'Enter keyword to search...'),
+                      hintText: AppTheme.tr('Nhập từ khóa...', 'Enter keyword...'),
                       prefixIcon: const Icon(Icons.search_rounded, size: 18),
                     ),
                   ),
@@ -134,10 +424,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                         ? Padding(
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             child: Text(
-                              AppTheme.tr(
-                                'Nhập từ khóa để tìm trong ${widget.messages.length} tin nhắn',
-                                'Type a keyword to search ${widget.messages.length} messages',
-                              ),
+                              AppTheme.tr('Nhập từ khóa để tìm tin nhắn', 'Type a keyword to search'),
                               style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12.5),
                             ),
                           )
@@ -145,7 +432,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                             ? Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 24),
                                 child: Text(
-                                  AppTheme.tr('Không tìm thấy tin nhắn nào khớp.', 'No matching messages found.'),
+                                  AppTheme.tr('Không tìm thấy kết quả phù hợp.', 'No matching messages.'),
                                   style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12.5),
                                 ),
                               )
@@ -157,24 +444,14 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                                   final m = matched[idx];
                                   return ListTile(
                                     dense: true,
-                                    title: Text(
-                                      m.senderName.isNotEmpty ? m.senderName : AppTheme.tr('Bạn', 'You'),
-                                      style: TextStyle(
-                                        color: AppTheme.dynamicTextPrimary,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      m.content,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12),
-                                    ),
-                                    trailing: Text(
-                                      m.timeFormatted,
-                                      style: TextStyle(color: AppTheme.dynamicTextMuted, fontSize: 10.5),
-                                    ),
+                                    onTap: () {
+                                      Navigator.of(sheetCtx).pop();
+                                      if (m.numericId != null) widget.onJumpToMessage?.call(m.numericId!);
+                                    },
+                                    leading: ChatUserAvatar(name: m.senderName, avatarUrl: m.senderAvatar, size: 34),
+                                    title: Text(m.senderName, style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                    subtitle: Text(m.content, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12)),
+                                    trailing: Text(m.timeFormatted, style: TextStyle(color: AppTheme.dynamicTextMuted, fontSize: 10.5)),
                                   );
                                 },
                               ),
@@ -188,101 +465,37 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
     );
   }
 
-  // Lấy danh sách ảnh & video đã gửi trong đoạn chat
-  List<ChatAttachment> get _mediaAttachments {
-    final List<ChatAttachment> list = [];
-    for (final m in widget.messages) {
-      for (final att in m.attachments) {
-        if (att.mediaType == 'image' || att.mediaType == 'video') {
-          list.add(att);
-        }
-      }
-    }
-    return list;
-  }
-
-  // Lấy danh sách file/tài liệu đã gửi trong đoạn chat
-  List<ChatAttachment> get _fileAttachments {
-    final List<ChatAttachment> list = [];
-    for (final m in widget.messages) {
-      for (final att in m.attachments) {
-        if (att.mediaType != 'image' && att.mediaType != 'video') {
-          list.add(att);
-        }
-      }
-    }
-    return list;
-  }
-
-  bool get _isCurrentUserAdmin {
-    final currentUserId = AuthService().currentUser?.id;
-    if (_conversation.creatorId == currentUserId) return true;
-    final me = _conversation.participants.firstWhere(
-      (p) => p.userId == currentUserId,
-      orElse: () => ChatParticipant(userId: '', fullName: '', email: '', role: '', chatRole: 'MEMBER'),
-    );
-    return me.chatRole == 'ADMIN';
-  }
-
-  Future<void> _refreshConversation() async {
-    final updated = await _chatService.fetchConversationById(_conversation.id);
-    if (updated != null && mounted) {
-      setState(() => _conversation = updated);
-      widget.onConversationUpdated?.call(updated);
-    }
-  }
-
-  void _openImageViewer(String imageUrl, String imageName) {
+  void _openMediaViewer(int index) {
+    final gallery = _imageGallery;
+    if (gallery.isEmpty) return;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black.withValues(alpha: 0.8),
-            elevation: 0,
-            leading: IconButton(
-              icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            title: Text(imageName, style: const TextStyle(color: Colors.white, fontSize: 13)),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              panEnabled: true,
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(
-                imageUrl,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white54, size: 48),
-              ),
-            ),
-          ),
-        ),
+        builder: (_) => ChatMediaViewerScreen(images: gallery, initialIndex: index),
       ),
     );
   }
 
   void _showAllMediaGallery() {
+    final gallery = _imageGallery;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
-        height: MediaQuery.of(context).size.height * 0.85,
+        height: MediaQuery.of(context).size.height * 0.82,
         decoration: BoxDecoration(
           color: AppTheme.dynamicSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.panel)),
-          border: Border(top: BorderSide(color: AppTheme.dynamicHairline)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
         ),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(AppTheme.tr("Ảnh và video đã gửi", "Shared Media"), style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text(AppTheme.tr('Ảnh đã chia sẻ (${gallery.length})', 'Shared Photos (${gallery.length})'),
+                      style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
                   IconButton(
                     icon: Icon(Icons.close_rounded, color: AppTheme.dynamicTextSecondary),
                     onPressed: () => Navigator.of(ctx).pop(),
@@ -291,23 +504,30 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               ),
             ),
             Expanded(
-              child: _mediaAttachments.isEmpty
-                  ? Center(child: Text(AppTheme.tr("Chưa có ảnh/video nào được chia sẻ", "No shared media yet"), style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)))
+              child: gallery.isEmpty
+                  ? Center(child: Text(AppTheme.tr('Chưa có ảnh nào', 'No shared photos'), style: TextStyle(color: AppTheme.dynamicTextSecondary)))
                   : GridView.builder(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(10),
                       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: 3,
-                        crossAxisSpacing: 8,
-                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 6,
+                        mainAxisSpacing: 6,
                       ),
-                      itemCount: _mediaAttachments.length,
+                      itemCount: gallery.length,
                       itemBuilder: (c, i) {
-                        final att = _mediaAttachments[i];
+                        final item = gallery[i];
                         return GestureDetector(
-                          onTap: () => _openImageViewer(att.url, att.name),
+                          onTap: () => _openMediaViewer(i),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.network(att.url, fit: BoxFit.cover),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              resolveChatMediaUrl(item.url) ?? item.url,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                color: Colors.black12,
+                                child: const Icon(Icons.broken_image_outlined),
+                              ),
+                            ),
                           ),
                         );
                       },
@@ -320,69 +540,86 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   }
 
   void _showAllFilesGallery() {
-    final surface = AppTheme.dynamicSurface;
-    final textCol = AppTheme.dynamicTextPrimary;
-    final subCol = AppTheme.dynamicTextSecondary;
-    final border = AppTheme.dynamicHairline;
-    final accent = AppTheme.dynamicAccent;
-
+    final files = _fileAttachments;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
-        height: MediaQuery.of(context).size.height * 0.85,
+        height: MediaQuery.of(context).size.height * 0.78,
         decoration: BoxDecoration(
-          color: surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          border: Border(top: BorderSide(color: border)),
+          color: AppTheme.dynamicSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
         ),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(AppTheme.tr("Tệp & Tài liệu đã gửi", "Shared Files & Documents"), style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700)),
+                  Text(AppTheme.tr('Tệp & Tài liệu (${files.length})', 'Shared Files (${files.length})'),
+                      style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
                   IconButton(
-                    icon: Icon(Icons.close_rounded, color: subCol),
+                    icon: Icon(Icons.close_rounded, color: AppTheme.dynamicTextSecondary),
                     onPressed: () => Navigator.of(ctx).pop(),
                   ),
                 ],
               ),
             ),
             Expanded(
-              child: _fileAttachments.isEmpty
-                  ? Center(child: Text(AppTheme.tr("Chưa có tệp tài liệu nào được chia sẻ", "No shared documents yet"), style: TextStyle(color: subCol, fontSize: 12.5)))
-                  : ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      itemCount: _fileAttachments.length,
+              child: files.isEmpty
+                  ? Center(child: Text(AppTheme.tr('Chưa có tệp nào', 'No shared files'), style: TextStyle(color: AppTheme.dynamicTextSecondary)))
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(14),
+                      itemCount: files.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (c, i) {
-                        final att = _fileAttachments[i];
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.dynamicSurfaceRaised,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: border),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.insert_drive_file_rounded, color: accent, size: 24),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(att.name, style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                    const SizedBox(height: 2),
-                                    Text(att.url, style: TextStyle(color: subCol, fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  ],
+                        final att = files[i];
+                        return InkWell(
+                          onTap: () async {
+                            final uri = Uri.tryParse(resolveChatMediaUrl(att.url) ?? att.url);
+                            if (uri != null) {
+                              await launchUrl(uri, mode: LaunchMode.externalApplication);
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppTheme.dynamicSurfaceRaised,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: AppTheme.dynamicCardBorder),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0068FF).withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    att.mediaType == 'video' ? Icons.videocam_rounded : Icons.insert_drive_file_rounded,
+                                    color: const Color(0xFF0068FF),
+                                    size: 20,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(att.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                                      if (att.formattedSize.isNotEmpty)
+                                        Text(att.formattedSize, style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.download_rounded, color: AppTheme.dynamicTextSecondary, size: 19),
+                              ],
+                            ),
                           ),
                         );
                       },
@@ -401,8 +638,6 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
     final surface = AppTheme.dynamicSurface;
     final textCol = AppTheme.dynamicTextPrimary;
     final subCol = AppTheme.dynamicTextSecondary;
-    final border = AppTheme.dynamicHairline;
-    final accent = AppTheme.dynamicAccent;
 
     showDialog(
       context: context,
@@ -412,27 +647,20 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
             if (q.trim().isEmpty) return;
             setDlgState(() => searching = true);
             final res = await _chatService.searchUsers(q);
-            setDlgState(() {
-              searchResults = res;
-              searching = false;
-            });
+            if (dlgCtx.mounted) {
+              setDlgState(() {
+                searchResults = res;
+                searching = false;
+              });
+            }
           }
 
           return AlertDialog(
             backgroundColor: surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: border),
-            ),
-            title: Row(
-              children: [
-                Icon(Icons.person_add_alt_1_rounded, color: accent, size: 20),
-                const SizedBox(width: 8),
-                Text(AppTheme.tr("Thêm người vào nhóm", "Add Members"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
-              ],
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text(AppTheme.tr('Thêm thành viên', 'Add Members'), style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700)),
             content: SizedBox(
-              width: 320,
+              width: 310,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -440,42 +668,38 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     controller: searchCtrl,
                     style: TextStyle(color: textCol, fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: AppTheme.tr("Nhập SĐT hoặc Email...", "Enter phone or email..."),
-                      hintStyle: TextStyle(color: subCol, fontSize: 12),
+                      hintText: AppTheme.tr('Nhập SĐT, Email hoặc tên...', 'Phone, email or name...'),
                       suffixIcon: IconButton(
-                        icon: Icon(Icons.search_rounded, color: accent),
+                        icon: const Icon(Icons.search_rounded, color: Color(0xFF0068FF)),
                         onPressed: () => doSearch(searchCtrl.text),
                       ),
-                      filled: true,
-                      fillColor: AppTheme.dynamicSurfaceRaised,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: border)),
                     ),
                     onSubmitted: doSearch,
                   ),
                   const SizedBox(height: 10),
                   if (searching)
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
-                    )
-                  else ...[
+                    const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(strokeWidth: 2))
+                  else
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 180),
+                      constraints: const BoxConstraints(maxHeight: 200),
                       child: ListView.builder(
                         shrinkWrap: true,
                         itemCount: searchResults.length,
                         itemBuilder: (c, i) {
                           final u = searchResults[i];
+                          final name = (u['fullName'] ?? '').toString();
                           return ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: Text(u['fullName'] ?? '', style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                            subtitle: Text(u['phoneNumber'] ?? u['email'] ?? '', style: TextStyle(color: subCol, fontSize: 11)),
+                            leading: ChatUserAvatar(name: name, avatarUrl: u['avatarUrl']?.toString(), size: 34),
+                            title: Text(name, style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            subtitle: Text((u['phoneNumber'] ?? u['email'] ?? '').toString(), style: TextStyle(color: subCol, fontSize: 11)),
                             trailing: ElevatedButton(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.brandBlue,
+                                backgroundColor: const Color(0xFF0068FF),
                                 foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
                               ),
                               onPressed: () async {
                                 final ok = await _chatService.addGroupMembers(_conversation.id, [u['id'].toString()]);
@@ -483,17 +707,16 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                                   Navigator.of(dlgCtx).pop();
                                   _refreshConversation();
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text("Đã thêm ${u['fullName']} vào nhóm.")),
+                                    SnackBar(behavior: SnackBarBehavior.floating, content: Text(AppTheme.tr('Đã thêm $name vào nhóm.', 'Added $name to group.'))),
                                   );
                                 }
                               },
-                              child: Text(AppTheme.tr("Thêm", "Add"), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                              child: Text(AppTheme.tr('Thêm', 'Add'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                             ),
                           );
                         },
                       ),
                     ),
-                  ],
                 ],
               ),
             ),
@@ -504,45 +727,28 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   }
 
   void _handleKickMember(ChatParticipant participant) {
-    final surface = AppTheme.dynamicSurface;
-    final textCol = AppTheme.dynamicTextPrimary;
-    final subCol = AppTheme.dynamicTextSecondary;
-
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text(AppTheme.tr("Xác nhận xóa thành viên", "Remove Member"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
+        backgroundColor: AppTheme.dynamicSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(AppTheme.tr('Xóa thành viên', 'Remove Member'), style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
         content: Text(
-          AppTheme.tr(
-            "Bạn có chắc muốn xóa ${participant.fullName} khỏi nhóm?",
-            "Are you sure you want to remove ${participant.fullName} from this group?",
-          ),
-          style: TextStyle(color: subCol, fontSize: 12.5),
+          AppTheme.tr('Bạn muốn xóa ${participant.fullName} khỏi nhóm?', 'Remove ${participant.fullName} from this group?'),
+          style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 13),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(AppTheme.t("cancel"), style: TextStyle(color: subCol)),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(AppTheme.tr('Hủy', 'Cancel'))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger),
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger, foregroundColor: Colors.white),
             onPressed: () async {
               Navigator.of(ctx).pop();
               setState(() => _isLoading = true);
               final ok = await _chatService.removeGroupMember(_conversation.id, participant.userId);
-              setState(() => _isLoading = false);
-              if (ok) {
-                _refreshConversation();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(AppTheme.tr("Đã xóa ${participant.fullName} khỏi nhóm.", "Removed ${participant.fullName} from group."))),
-                  );
-                }
-              }
+              if (mounted) setState(() => _isLoading = false);
+              if (ok) _refreshConversation();
             },
-            child: Text(AppTheme.tr("Xóa khỏi nhóm", "Remove"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            child: Text(AppTheme.tr('Xóa', 'Remove')),
           ),
         ],
       ),
@@ -551,82 +757,34 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
 
   void _handleToggleRole(ChatParticipant participant) async {
     final newRole = participant.chatRole == 'ADMIN' ? 'MEMBER' : 'ADMIN';
-    final actionName = newRole == 'ADMIN' ? 'bổ nhiệm làm Quản trị viên' : 'hạ quyền xuống Thành viên';
-    final surface = AppTheme.dynamicSurface;
-    final textCol = AppTheme.dynamicTextPrimary;
-    final subCol = AppTheme.dynamicTextSecondary;
-
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text("Xác nhận phân quyền", style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
-        content: Text("Bạn có muốn $actionName đối với ${participant.fullName}?", style: TextStyle(color: subCol, fontSize: 12.5)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text("Hủy", style: TextStyle(color: subCol)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.brandBlue, foregroundColor: Colors.white),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text("Đồng ý", style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      setState(() => _isLoading = true);
-      final ok = await _chatService.updateMemberRole(_conversation.id, participant.userId, newRole);
-      setState(() => _isLoading = false);
-      if (ok) {
-        _refreshConversation();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Đã cập nhật quyền cho ${participant.fullName}.")),
-          );
-        }
-      }
-    }
+    setState(() => _isLoading = true);
+    final ok = await _chatService.updateMemberRole(_conversation.id, participant.userId, newRole);
+    if (mounted) setState(() => _isLoading = false);
+    if (ok) _refreshConversation();
   }
 
   void _handleLeaveGroup() {
     final currentUserId = AuthService().currentUser?.id ?? '';
-    final surface = AppTheme.dynamicSurface;
-    final textCol = AppTheme.dynamicTextPrimary;
-    final subCol = AppTheme.dynamicTextSecondary;
-
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text(AppTheme.tr("Rời khỏi nhóm", "Leave Group"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
+        backgroundColor: AppTheme.dynamicSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(AppTheme.tr('Rời khỏi nhóm', 'Leave Group'), style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
         content: Text(
-          AppTheme.tr(
-            "Bạn sẽ không thể xem hoặc gửi tin nhắn trong nhóm này nữa.",
-            "You will no longer be able to read or send messages in this group.",
-          ),
-          style: TextStyle(color: subCol, fontSize: 12.5),
+          AppTheme.tr('Bạn sẽ không thể xem hoặc nhắn tin trong nhóm này nữa.', 'You will no longer receive messages from this group.'),
+          style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 13),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(AppTheme.tr("Ở lại", "Stay"), style: TextStyle(color: subCol)),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(AppTheme.tr('Ở lại', 'Stay'))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger),
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger, foregroundColor: Colors.white),
             onPressed: () async {
               Navigator.of(ctx).pop();
               await _chatService.removeGroupMember(_conversation.id, currentUserId);
-              if (mounted) {
-                Navigator.of(context).pop();
-                Navigator.of(context).pop();
-              }
+              if (mounted) Navigator.of(context).pop(true);
             },
-            child: Text(AppTheme.tr("Rời nhóm", "Leave"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            child: Text(AppTheme.tr('Rời nhóm', 'Leave')),
           ),
         ],
       ),
@@ -636,440 +794,494 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = AppTheme.isDarkMode;
-    final bgCol = isDark ? AppTheme.background : const Color(0xFFF3F6FA);
-    final surfaceCol = isDark ? AppTheme.surface : Colors.white;
-    final borderCol = isDark ? AppTheme.cardBorder : const Color(0xFFE2E8F0);
+    final bgCol = isDark ? const Color(0xFF0C111C) : const Color(0xFFF3F6FA);
+    final surfaceCol = isDark ? const Color(0xFF141B29) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF243044) : const Color(0xFFE2E8F0);
     final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
-    final subTextCol = isDark ? AppTheme.textSecondary : const Color(0xFF64748B);
+    final subTextCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final accent = isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068FF);
+    final currentUserId = AuthService().currentUser?.id;
+
+    final images = _imageGallery;
+    final files = _fileAttachments;
+    final pinned = _pinnedMessages;
 
     return Scaffold(
       backgroundColor: bgCol,
       appBar: AppBar(
         backgroundColor: surfaceCol,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios_new_rounded, color: accent, size: 18),
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: accent, size: 19),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          AppTheme.tr("Tùy chọn trò chuyện", "Chat Settings"),
-          style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700),
+          AppTheme.tr('Tùy chọn trò chuyện', 'Chat Settings'),
+          style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.w700),
         ),
         centerTitle: true,
       ),
       body: _isLoading
-          ? Center(child: CircularProgressIndicator(color: accent))
+          ? Center(child: CircularProgressIndicator(color: accent, strokeWidth: 2.2))
           : SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 children: [
-                  _buildHeaderProfile(isDark, textCol, subTextCol, accent),
-                  const SizedBox(height: 16),
-                  _buildQuickActionBar(isDark, surfaceCol, borderCol, subTextCol, accent),
-                  const SizedBox(height: 16),
-                  _buildMediaAndFilesSection(isDark, surfaceCol, borderCol, textCol, subTextCol, accent),
-                  const SizedBox(height: 14),
-                  if (_conversation.isGroup) ...[
-                    _buildGroupMembersSection(isDark, surfaceCol, borderCol, textCol, subTextCol, accent),
-                    const SizedBox(height: 14),
-                    _buildGroupDangerZone(surfaceCol),
-                  ],
-                  const SizedBox(height: 20),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _buildHeaderProfile(bool isDark, Color textCol, Color subTextCol, Color accent) {
-    return Column(
-      children: [
-        Container(
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: accent.withValues(alpha: isDark ? 0.20 : 0.12),
-            border: Border.all(color: accent.withValues(alpha: 0.4), width: 1.5),
-          ),
-          child: Center(
-            child: Icon(
-              _conversation.isGroup
-                  ? Icons.group_rounded
-                  : (_conversation.isCskh ? Icons.support_agent_rounded : Icons.person_rounded),
-              color: accent,
-              size: 36,
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          _conversation.title,
-          style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.w700),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 3),
-        Text(
-          _conversation.isGroup
-              ? "${AppTheme.tr("Nhóm trò chuyện", "Group chat")} · ${_conversation.memberCount} ${AppTheme.tr("thành viên", "members")}"
-              : (_conversation.isCskh
-                  ? AppTheme.tr("Chăm sóc khách hàng & Kỹ thuật Austec", "Austec Customer Care & Support")
-                  : AppTheme.tr("Cuộc trò chuyện cá nhân", "Direct conversation")),
-          style: TextStyle(color: subTextCol, fontSize: 12),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickActionBar(bool isDark, Color surfaceCol, Color borderCol, Color subTextCol, Color accent) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        _buildActionItem(
-          icon: Icons.search_rounded,
-          label: AppTheme.tr("Tìm kiếm", "Search"),
-          surfaceCol: surfaceCol,
-          borderCol: borderCol,
-          subTextCol: subTextCol,
-          accent: accent,
-          onTap: _openSearchMessagesSheet,
-        ),
-        _buildActionItem(
-          icon: _isMuted ? Icons.notifications_off_rounded : Icons.notifications_none_rounded,
-          label: _isMuted ? AppTheme.tr("Đã tắt", "Muted") : AppTheme.tr("Thông báo", "Notify"),
-          color: _isMuted ? AppTheme.amberWarning : null,
-          surfaceCol: surfaceCol,
-          borderCol: borderCol,
-          subTextCol: subTextCol,
-          accent: accent,
-          onTap: _toggleMuted,
-        ),
-        _buildActionItem(
-          icon: _isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-          label: _isPinned ? AppTheme.tr("Đã ghim", "Pinned") : AppTheme.tr("Ghim chat", "Pin"),
-          color: _isPinned ? accent : null,
-          surfaceCol: surfaceCol,
-          borderCol: borderCol,
-          subTextCol: subTextCol,
-          accent: accent,
-          onTap: _togglePinned,
-        ),
-        if (_conversation.isGroup)
-          _buildActionItem(
-            icon: Icons.person_add_alt_1_rounded,
-            label: AppTheme.tr("Thêm người", "Add"),
-            surfaceCol: surfaceCol,
-            borderCol: borderCol,
-            subTextCol: subTextCol,
-            accent: accent,
-            onTap: _openAddMembersDialog,
-          ),
-      ],
-    );
-  }
-
-  Widget _buildActionItem({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    required Color surfaceCol,
-    required Color borderCol,
-    required Color subTextCol,
-    required Color accent,
-    Color? color,
-  }) {
-    final activeColor = color ?? accent;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Column(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: surfaceCol,
-                border: Border.all(color: color != null ? color.withValues(alpha: 0.45) : borderCol),
-              ),
-              child: Icon(icon, color: activeColor, size: 20),
-            ),
-            const SizedBox(height: 5),
-            Text(label, style: TextStyle(color: subTextCol, fontSize: 11, fontWeight: FontWeight.w500)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMediaAndFilesSection(
-    bool isDark,
-    Color surfaceCol,
-    Color borderCol,
-    Color textCol,
-    Color subTextCol,
-    Color accent,
-  ) {
-    final media = _mediaAttachments;
-    final files = _fileAttachments;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceCol,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderCol),
-      ),
-      child: Column(
-        children: [
-          ListTile(
-            dense: true,
-            leading: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.image_outlined, color: accent, size: 18),
-            ),
-            title: Text(AppTheme.tr("Ảnh & Video đã gửi", "Shared Media"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text("${media.length}", style: TextStyle(color: subTextCol, fontSize: 12)),
-                const SizedBox(width: 4),
-                Icon(Icons.arrow_forward_ios_rounded, color: subTextCol, size: 13),
-              ],
-            ),
-            onTap: _showAllMediaGallery,
-          ),
-          if (media.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-              child: SizedBox(
-                height: 60,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: media.length > 5 ? 5 : media.length,
-                  itemBuilder: (c, i) {
-                    final att = media[i];
-                    return GestureDetector(
-                      onTap: () => _openImageViewer(att.url, att.name),
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        width: 60,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: borderCol),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(att.url, fit: BoxFit.cover),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-          Divider(height: 1, color: borderCol),
-          ListTile(
-            dense: true,
-            leading: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.insert_drive_file_outlined, color: accent, size: 18),
-            ),
-            title: Text(AppTheme.tr("Tệp tài liệu", "Documents & Files"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text("${files.length}", style: TextStyle(color: subTextCol, fontSize: 12)),
-                const SizedBox(width: 4),
-                Icon(Icons.arrow_forward_ios_rounded, color: subTextCol, size: 13),
-              ],
-            ),
-            onTap: _showAllFilesGallery,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGroupMembersSection(
-    bool isDark,
-    Color surfaceCol,
-    Color borderCol,
-    Color textCol,
-    Color subTextCol,
-    Color accent,
-  ) {
-    final participants = _conversation.participants;
-    final currentUserId = AuthService().currentUser?.id;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceCol,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderCol),
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                "${AppTheme.tr("Thành viên", "Members")} (${participants.length})",
-                style: TextStyle(color: subTextCol, fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-              InkWell(
-                onTap: _openAddMembersDialog,
-                child: Text(AppTheme.tr("Thêm mới", "Add New"), style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: participants.length,
-            separatorBuilder: (_, __) => Divider(height: 14, color: borderCol),
-            itemBuilder: (c, i) {
-              final p = participants[i];
-              final isCreator = p.userId == _conversation.creatorId;
-              final isAdmin = p.chatRole == 'ADMIN';
-              final isMe = p.userId == currentUserId;
-
-              return Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: accent.withValues(alpha: isDark ? 0.18 : 0.12),
-                      border: Border.all(color: accent.withValues(alpha: 0.3)),
-                    ),
-                    child: Center(
-                      child: Text(
-                        p.fullName.isNotEmpty ? p.fullName[0].toUpperCase() : 'U',
-                        style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  // 1. Header Profile (Avatar + Name + Edit controls)
+                  Column(
+                    children: [
+                      GestureDetector(
+                        onTap: _conversation.isGroup ? _openGroupAvatarOptions : null,
+                        child: Stack(
+                          clipBehavior: Clip.none,
                           children: [
-                            Flexible(
-                              child: Text(
-                                p.fullName + (isMe ? AppTheme.tr(" (Bạn)", " (You)") : ""),
-                                style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600),
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                            ChatConversationAvatar(
+                              conversation: _conversation,
+                              size: 80,
+                              currentUserId: currentUserId,
                             ),
-                            const SizedBox(width: 6),
-                            if (isCreator)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.amberWarning.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(4),
+                            if (_isUploadingAvatar)
+                              Positioned.fill(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.5),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Center(
+                                    child: SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                    ),
+                                  ),
                                 ),
-                                child: Text(AppTheme.tr("Trưởng nhóm", "Owner"), style: const TextStyle(color: AppTheme.amberWarning, fontSize: 9, fontWeight: FontWeight.bold)),
-                              )
-                            else if (isAdmin)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: accent.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(4),
+                              ),
+                            if (_conversation.isGroup && !_isUploadingAvatar)
+                              Positioned(
+                                right: -2,
+                                bottom: -2,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0068FF),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: bgCol, width: 2),
+                                  ),
+                                  child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 14),
                                 ),
-                                child: Text(AppTheme.tr("Quản trị viên", "Admin"), style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.bold)),
                               ),
                           ],
                         ),
-                        const SizedBox(height: 1),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _conversation.isCskh
+                                  ? AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC', 'AUSTEC TECHNICAL SUPPORT & CSKH')
+                                  : _conversation.displayTitle,
+                              style: TextStyle(color: textCol, fontSize: 17.5, fontWeight: FontWeight.w800),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          if (_conversation.isGroup) ...[
+                            const SizedBox(width: 6),
+                            InkWell(
+                              onTap: _openRenameGroupDialog,
+                              borderRadius: BorderRadius.circular(14),
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Icon(Icons.edit_rounded, color: accent, size: 17),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (_conversation.customAlias != null &&
+                          _conversation.customAlias!.isNotEmpty &&
+                          _conversation.originalTitle != null) ...[
+                        const SizedBox(height: 2),
                         Text(
-                          p.phoneNumber ?? p.email,
-                          style: TextStyle(color: subTextCol, fontSize: 11),
+                          '(${_conversation.originalTitle})',
+                          style: TextStyle(color: subTextCol, fontSize: 12),
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _conversation.isGroup
+                            ? AppTheme.tr('Nhóm · ${_conversation.memberCount} thành viên', 'Group · ${_conversation.memberCount} members')
+                            : (_conversation.isCskh
+                                ? AppTheme.tr('Hỗ trợ trực tuyến 24/7', '24/7 Live Support')
+                                : AppTheme.tr('Cuộc trò chuyện cá nhân', 'Direct conversation')),
+                        style: TextStyle(color: subTextCol, fontSize: 12.5),
+                      ),
+                    ],
                   ),
-                  if (_isCurrentUserAdmin && !isMe && !isCreator)
-                    PopupMenuButton<String>(
-                      icon: Icon(Icons.more_vert, color: subTextCol, size: 19),
-                      color: surfaceCol,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      onSelected: (val) {
-                        if (val == 'toggle_role') {
-                          _handleToggleRole(p);
-                        } else if (val == 'kick') {
-                          _handleKickMember(p);
-                        }
-                      },
-                      itemBuilder: (ctx) => [
-                        PopupMenuItem(
-                          value: 'toggle_role',
-                          child: Row(
-                            children: [
-                              Icon(isAdmin ? Icons.remove_moderator_rounded : Icons.admin_panel_settings_rounded, color: accent, size: 18),
-                              const SizedBox(width: 8),
-                              Text(isAdmin ? "Hạ quyền thành viên" : "Bổ nhiệm Quản trị viên", style: TextStyle(color: textCol, fontSize: 12)),
-                            ],
-                          ),
+                  const SizedBox(height: 18),
+
+                  // 2. Quick Actions Row
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _buildActionButton(
+                        icon: Icons.search_rounded,
+                        label: AppTheme.tr('Tìm kiếm', 'Search'),
+                        surfaceCol: surfaceCol,
+                        borderCol: borderCol,
+                        subTextCol: subTextCol,
+                        color: accent,
+                        onTap: _openSearchMessagesSheet,
+                      ),
+                      _buildActionButton(
+                        icon: _isMuted ? Icons.notifications_off_rounded : Icons.notifications_none_rounded,
+                        label: _isMuted ? AppTheme.tr('Đã tắt', 'Muted') : AppTheme.tr('Thông báo', 'Notify'),
+                        surfaceCol: surfaceCol,
+                        borderCol: borderCol,
+                        subTextCol: subTextCol,
+                        color: _isMuted ? AppTheme.amberWarning : accent,
+                        onTap: _toggleMuted,
+                      ),
+                      if (_conversation.isGroup)
+                        _buildActionButton(
+                          icon: Icons.person_add_alt_1_rounded,
+                          label: AppTheme.tr('Thêm người', 'Add'),
+                          surfaceCol: surfaceCol,
+                          borderCol: borderCol,
+                          subTextCol: subTextCol,
+                          color: accent,
+                          onTap: _openAddMembersDialog,
                         ),
-                        const PopupMenuItem(
-                          value: 'kick',
-                          child: Row(
-                            children: [
-                              Icon(Icons.person_remove_rounded, color: AppTheme.roseDanger, size: 18),
-                              SizedBox(width: 8),
-                              Text("Xóa khỏi nhóm", style: TextStyle(color: AppTheme.roseDanger, fontSize: 12)),
-                            ],
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 3. Customization Card (Rename Group, Group Photo, Personal Nickname / Tên gợi nhớ)
+                  if (!_conversation.isCskh) ...[
+                    _buildSectionCard(
+                      surfaceCol: surfaceCol,
+                      borderCol: borderCol,
+                      children: [
+                        if (_conversation.isGroup) ...[
+                          _buildSettingRow(
+                            icon: Icons.drive_file_rename_outline_rounded,
+                            color: accent,
+                            title: AppTheme.tr('Đổi tên nhóm', 'Rename group'),
+                            trailingText: _conversation.originalTitle ?? _conversation.title,
+                            textCol: textCol,
+                            subCol: subTextCol,
+                            onTap: _openRenameGroupDialog,
                           ),
+                          Divider(color: borderCol, height: 1),
+                          _buildSettingRow(
+                            icon: Icons.photo_camera_outlined,
+                            color: const Color(0xFF10B981),
+                            title: AppTheme.tr('Đổi ảnh đại diện nhóm', 'Change group photo'),
+                            textCol: textCol,
+                            subCol: subTextCol,
+                            onTap: _openGroupAvatarOptions,
+                          ),
+                          Divider(color: borderCol, height: 1),
+                        ],
+                        _buildSettingRow(
+                          icon: Icons.badge_outlined,
+                          color: const Color(0xFF8B5CF6),
+                          title: AppTheme.tr('Đặt tên gợi nhớ', 'Set nickname'),
+                          trailingText: _conversation.customAlias ?? AppTheme.tr('Chưa đặt', 'Not set'),
+                          textCol: textCol,
+                          subCol: subTextCol,
+                          onTap: _openEditAliasDialog,
                         ),
                       ],
                     ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // 4. Pinned Messages + Shared Media & Files
+                  _buildSectionCard(
+                    surfaceCol: surfaceCol,
+                    borderCol: borderCol,
+                    children: [
+                      _buildSettingRow(
+                        icon: Icons.push_pin_rounded,
+                        color: const Color(0xFFF59E0B),
+                        title: AppTheme.tr('Tin nhắn đã ghim', 'Pinned messages'),
+                        trailingText: '${pinned.length}',
+                        textCol: textCol,
+                        subCol: subTextCol,
+                        onTap: () {
+                          if (pinned.isNotEmpty && pinned.first.numericId != null) {
+                            widget.onJumpToMessage?.call(pinned.first.numericId!);
+                          }
+                        },
+                      ),
+                      Divider(color: borderCol, height: 1),
+                      _buildSettingRow(
+                        icon: Icons.photo_library_outlined,
+                        color: accent,
+                        title: AppTheme.tr('Ảnh đã gửi', 'Shared photos'),
+                        trailingText: '${images.length}',
+                        textCol: textCol,
+                        subCol: subTextCol,
+                        onTap: _showAllMediaGallery,
+                      ),
+                      if (images.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                          child: SizedBox(
+                            height: 66,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: images.length > 6 ? 6 : images.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 8),
+                              itemBuilder: (_, i) => GestureDetector(
+                                onTap: () => _openMediaViewer(i),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.network(
+                                    resolveChatMediaUrl(images[i].url) ?? images[i].url,
+                                    width: 66,
+                                    height: 66,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Container(
+                                      width: 66,
+                                      height: 66,
+                                      color: Colors.black12,
+                                      child: const Icon(Icons.broken_image_outlined, size: 20),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Divider(color: borderCol, height: 1),
+                      _buildSettingRow(
+                        icon: Icons.folder_outlined,
+                        color: const Color(0xFF10B981),
+                        title: AppTheme.tr('Tệp & Tài liệu', 'Shared files'),
+                        trailingText: '${files.length}',
+                        textCol: textCol,
+                        subCol: subTextCol,
+                        onTap: _showAllFilesGallery,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // 5. Group Members Section
+                  if (_conversation.isGroup) ...[
+                    _buildSectionCard(
+                      surfaceCol: surfaceCol,
+                      borderCol: borderCol,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  AppTheme.tr(
+                                    'Thành viên nhóm (${_conversation.participants.length})',
+                                    'Group Members (${_conversation.participants.length})',
+                                  ),
+                                  style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: _openAddMembersDialog,
+                                icon: Icon(Icons.person_add_alt_1_rounded, size: 16, color: accent),
+                                label: Text(AppTheme.tr('Thêm', 'Add'), style: TextStyle(color: accent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(color: borderCol, height: 1),
+                        ..._conversation.participants.map((p) {
+                          final isMe = p.userId == currentUserId;
+                          return ListTile(
+                            dense: true,
+                            leading: ChatUserAvatar(name: p.fullName, avatarUrl: p.avatarUrl, size: 38),
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    isMe ? '${p.fullName} (${AppTheme.tr("Bạn", "You")})' : p.fullName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                if (p.chatRole == 'ADMIN') ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      AppTheme.tr('Trưởng nhóm', 'Admin'),
+                                      style: TextStyle(color: accent, fontSize: 9.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            subtitle: Text(
+                              p.phoneNumber?.isNotEmpty == true ? p.phoneNumber! : p.email,
+                              style: TextStyle(color: subTextCol, fontSize: 11),
+                            ),
+                            trailing: (!isMe && _isCurrentUserAdmin)
+                                ? PopupMenuButton<String>(
+                                    icon: Icon(Icons.more_vert_rounded, color: subTextCol, size: 18),
+                                    onSelected: (val) {
+                                      if (val == 'role') _handleToggleRole(p);
+                                      if (val == 'kick') _handleKickMember(p);
+                                    },
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem(
+                                        value: 'role',
+                                        child: Text(
+                                          p.chatRole == 'ADMIN'
+                                              ? AppTheme.tr('Gỡ quyền trưởng nhóm', 'Remove admin')
+                                              : AppTheme.tr('Bổ nhiệm trưởng nhóm', 'Make admin'),
+                                        ),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'kick',
+                                        child: Text(
+                                          AppTheme.tr('Xóa khỏi nhóm', 'Remove from group'),
+                                          style: const TextStyle(color: AppTheme.roseDanger),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : null,
+                          );
+                        }),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Leave group button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.roseDanger,
+                          side: BorderSide(color: AppTheme.roseDanger.withValues(alpha: 0.45)),
+                          backgroundColor: surfaceCol,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: _handleLeaveGroup,
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: Text(AppTheme.tr('Rời khỏi nhóm', 'Leave Group'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
                 ],
-              );
-            },
-          ),
-        ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildActionButton({
+    required IconData icon,
+    required String label,
+    required Color surfaceCol,
+    required Color borderCol,
+    required Color subTextCol,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Column(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: surfaceCol,
+                border: Border.all(color: borderCol),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(height: 6),
+            Text(label, style: TextStyle(color: subTextCol, fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildGroupDangerZone(Color surfaceCol) {
+  Widget _buildSectionCard({
+    required Color surfaceCol,
+    required Color borderCol,
+    required List<Widget> children,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: surfaceCol,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderCol),
       ),
-      child: ListTile(
-        dense: true,
-        leading: const Icon(Icons.logout_rounded, color: AppTheme.roseDanger, size: 20),
-        title: Text(
-          AppTheme.tr("Rời khỏi nhóm trò chuyện", "Leave Group"),
-          style: const TextStyle(color: AppTheme.roseDanger, fontSize: 13, fontWeight: FontWeight.w600),
+      child: Column(children: children),
+    );
+  }
+
+  Widget _buildSettingRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    String? trailingText,
+    required Color textCol,
+    required Color subCol,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, color: color, size: 18),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(title, style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.w600)),
+            ),
+            if (trailingText != null)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 130),
+                child: Text(
+                  trailingText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: subCol, fontSize: 12),
+                ),
+              ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, color: subCol, size: 18),
+          ],
         ),
-        trailing: const Icon(Icons.arrow_forward_ios_rounded, color: AppTheme.roseDanger, size: 13),
-        onTap: _handleLeaveGroup,
       ),
     );
   }

@@ -126,12 +126,14 @@ export function createApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-  // Static files & Media upload (chặn thực thi script / inline XSS trên các file local)
+  // Static files & Media upload (chặn thực thi script / inline XSS trên file local; cho phép hiển thị ảnh inline)
   app.use(
     '/uploads',
-    (_req, res, next) => {
+    (req, res, next) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Disposition', 'attachment');
+      if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(req.path || '')) {
+        res.setHeader('Content-Disposition', 'attachment');
+      }
       next();
     },
     express.static(path.resolve(process.cwd(), 'public/uploads'))
@@ -352,8 +354,34 @@ export function createApp() {
     })
   );
   app.use('/api', createBlackboxRouter(postgresClient));
+  const chatRepository = new ChatRepository(postgresClient);
+  const wsClients = new Set<ExtendedWebSocket>();
+
+  const broadcastConversationEvent = async (conversationId: string, event: Record<string, any>) => {
+    try {
+      const convIdStr = String(conversationId);
+      const isCskhConv = convIdStr.startsWith('cskh-');
+      const participantIds = await chatRepository.getParticipantUserIds(convIdStr);
+      const payloadStr = JSON.stringify({ ...event, conversationId: convIdStr, ticketId: convIdStr });
+
+      for (const client of wsClients) {
+        if (client.readyState === WebSocket.OPEN && client.userData) {
+          const inRoom = client.userData.currentConversationId === convIdStr;
+          const isPart = participantIds.includes(client.userData.userId);
+          const isCustomerForTicket = isCskhConv && convIdStr.endsWith(`-${client.userData.userId}`);
+          const isStaffForCskh = isVerifiedAdminStaffSocket(client) && isCskhConv;
+          if (inRoom || isPart || isCustomerForTicket || isStaffForCskh) {
+            client.send(payloadStr);
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('[WebSocket] broadcastConversationEvent warning:', err.message);
+    }
+  };
+
   app.use('/api', createCskhRouter(postgresClient));
-  app.use('/api', createChatRouter(postgresClient));
+  app.use('/api', createChatRouter(postgresClient, broadcastConversationEvent));
   app.use('/api', createNotificationsRouter(postgresClient));
   app.use('/api', createMqttRouter(mqttGateway, protocolRegistry));
   app.use('/api', createProtocolsRouter(protocolRegistry));
@@ -478,9 +506,6 @@ export function createApp() {
       res.status(500).json({ success: false, error: e.message });
     }
   });
-
-  const chatRepository = new ChatRepository(postgresClient);
-  const wsClients = new Set<ExtendedWebSocket>();
 
   function formatLiveMessage(m: any) {
     const d = new Date(m.createdAt);
@@ -972,13 +997,15 @@ export function createApp() {
               clientTempId,
               metadata,
               senderAvatar,
+              replyToId,
+              forwardedFrom,
             } = payload;
 
             const actualSenderId = ws.userData.userId;
             const actualSenderRole = isStaff ? ws.userData.role : 'CUSTOMER';
             const actualSenderName = ws.userData.customerName;
             const actualContent = (content || text || '').toString().trim();
-            const actualAttachments = attachments || [];
+            const actualAttachments = Array.isArray(attachments) ? attachments : [];
 
             if (!conversationId) {
               ws.send(JSON.stringify({ type: 'ERROR', error: 'Thiếu conversationId' }));
@@ -1021,6 +1048,8 @@ export function createApp() {
               attachments: actualAttachments,
               clientTempId,
               metadata,
+              replyToId: replyToId ? Number(replyToId) : null,
+              forwardedFrom: forwardedFrom || null,
             });
 
             ws.send(
@@ -1058,14 +1087,28 @@ export function createApp() {
               const cskhFormatted = {
                 id: savedMsg.id,
                 ticketId: convIdStr,
+                conversationId: convIdStr,
+                senderId: savedMsg.senderId,
+                senderName: savedMsg.senderName,
+                senderAvatar: savedMsg.senderAvatar,
                 sender: actualSenderRole === 'CSKH' || actualSenderRole === 'ADMIN' ? 'CSKH' : 'user',
                 senderRole: actualSenderRole,
+                messageType: savedMsg.messageType,
                 text: savedMsg.content,
                 message: savedMsg.content,
+                content: savedMsg.content,
                 time: timeStr,
                 createdAt: savedMsg.createdAt,
                 attachmentUrls: attUrls,
                 images: attUrls,
+                attachments: savedMsg.attachments,
+                metadata: savedMsg.metadata,
+                replyToId: savedMsg.replyToId,
+                replySnapshot: savedMsg.replySnapshot,
+                reactions: savedMsg.reactions,
+                isPinned: savedMsg.isPinned,
+                isRecalled: savedMsg.isRecalled,
+                forwardedFrom: savedMsg.forwardedFrom,
                 selectedDevice: savedMsg.metadata?.selectedDevice,
                 clientTempId: savedMsg.clientTempId,
               };

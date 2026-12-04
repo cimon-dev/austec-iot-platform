@@ -59,7 +59,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-lg font-bold text-slate-900 mb-2">5. Hỗ trợ khách hàng</h2>
             <p>
-              Hotline: <a href="tel:0984806086" className="text-blue-600 font-medium">0984 806 086</a> • Email:{" "}
+              Hotline: <a href="tel:0944333000" className="text-blue-600 font-medium">0944 333 000</a> • Email:{" "}
               <a href="mailto:austecgreentechnology@gmail.com" className="text-blue-600 font-medium">
                 austecgreentechnology@gmail.com
               </a>

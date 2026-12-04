@@ -803,7 +803,7 @@ export function DeviceImportTab({
                       {/* Footer Note */}
                       <div className="mt-2 pt-1 border-t border-dashed border-slate-200 flex justify-between items-center text-[8px] text-slate-500 font-sans">
                         <span>Quét mã bằng Austec App để kích hoạt</span>
-                        <span>Hotline: 1900 886 999</span>
+                        <span>Hotline: 0944 333 000</span>
                       </div>
                     </div>
                   ))}

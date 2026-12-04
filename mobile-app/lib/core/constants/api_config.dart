@@ -52,7 +52,7 @@ class ApiConfig {
   static int? runtimeMqttPort;
   static String? runtimeMediaMtxWebRtcBaseUrl;
   static String? runtimeMediaMtxHlsBaseUrl;
-  static String runtimeSupportHotline = '0984806086';
+  static String runtimeSupportHotline = '0944333000';
   static String runtimeSupportEmail = 'austecgreentechnology@gmail.com';
   static String runtimePrivacyUrl = 'https://austec-iot-platform.vercel.app/privacy';
   static String runtimeTermsUrl = 'https://austec-iot-platform.vercel.app/terms';

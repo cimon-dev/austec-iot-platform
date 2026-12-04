@@ -7,6 +7,7 @@ import '../../../core/constants/api_config.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
+import '../../../core/widgets/brand_auth_logos.dart';
 import '../../devices/screens/orbital_hub_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -402,7 +403,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               _buildInputField(
                                 controller: _phoneController,
                                 label: AppTheme.tr('Số điện thoại *', 'Phone Number *'),
-                                hint: '0984 806 086',
+                                hint: '09xx xxx xxx',
                                 icon: Icons.phone_android_rounded,
                                 keyboardType: TextInputType.phone,
                               ),
@@ -638,7 +639,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                           height: 16,
                                           child: CircularProgressIndicator(strokeWidth: 2, color: accent),
                                         )
-                                      : const Icon(Icons.g_mobiledata_rounded, color: Color(0xFF4285F4), size: 26),
+                                      : const GoogleBrandLogo(size: 20),
                                   label: Text(
                                     _loadingAction == 'google'
                                         ? AppTheme.tr('Đang xử lý Google...', 'Signing up with Google...')
@@ -680,10 +681,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                               color: isDark ? Colors.black : Colors.white,
                                             ),
                                           )
-                                        : Icon(
-                                            Icons.apple_rounded,
+                                        : AppleBrandLogo(
                                             color: isDark ? Colors.black : Colors.white,
-                                            size: 22,
+                                            size: 20,
                                           ),
                                     label: Text(
                                       _loadingAction == 'apple'

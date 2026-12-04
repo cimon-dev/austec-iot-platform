@@ -62,7 +62,7 @@ export default function DeleteAccountPage() {
             </div>
             <p className="text-sm text-slate-600">
               Hotline xác minh trực tiếp:{" "}
-              <a href="tel:0984806086" className="text-blue-600 font-semibold">0984 806 086</a>{" "}
+              <a href="tel:0944333000" className="text-blue-600 font-semibold">0944 333 000</a>{" "}
               • Email:{" "}
               <a href="mailto:austecgreentechnology@gmail.com" className="text-blue-600 font-semibold">
                 austecgreentechnology@gmail.com

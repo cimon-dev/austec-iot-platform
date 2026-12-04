@@ -24,6 +24,8 @@ class ChatService {
 
   Function(ChatMessageModel)? _onMessageReceived;
   Function(ChatMessageModel)? _onMessageAck;
+  Function(ChatMessageModel)? _onMessageUpdated;
+  Function(ConversationItem)? _onConversationUpdated;
   Function(bool)? _onConnectionChanged;
 
   bool get isConnected => _isConnected;
@@ -90,7 +92,7 @@ class ChatService {
       final res = await ApiClient().post('/api/chat/conversations/group', body: {
         'title': title,
         'memberIds': memberIds,
-        if (avatarUrl != null) 'avatarUrl': avatarUrl,
+        if (avatarUrl != null && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
       });
       if (res.success && res.data != null && res.data['conversationId'] != null) {
         return res.data['conversationId'].toString();
@@ -99,6 +101,51 @@ class ChatService {
       debugPrint('[ChatService] createGroupChat error: $e');
     }
     return null;
+  }
+
+  Future<ConversationItem?> updateGroupConversation(
+    String conversationId, {
+    String? title,
+    String? avatarUrl,
+    bool removeAvatar = false,
+  }) async {
+    try {
+      final body = <String, dynamic>{};
+      if (title != null && title.trim().isNotEmpty) body['title'] = title.trim();
+      if (removeAvatar) {
+        body['avatarUrl'] = null;
+      } else if (avatarUrl != null) {
+        body['avatarUrl'] = avatarUrl;
+      }
+      final res = await ApiClient().patch('/api/chat/conversations/$conversationId', body: body);
+      if (res.success && res.data is Map && res.data['conversation'] is Map) {
+        return ConversationItem.fromJson(Map<String, dynamic>.from(res.data['conversation']));
+      }
+    } catch (e) {
+      debugPrint('[ChatService] updateGroupConversation error: $e');
+    }
+    return null;
+  }
+
+  Future<ConversationItem?> updateConversationAlias(String conversationId, String? alias) async {
+    try {
+      final res = await ApiClient().patch(
+        '/api/chat/conversations/$conversationId/alias',
+        body: {'alias': alias?.trim().isNotEmpty == true ? alias!.trim() : null},
+      );
+      if (res.success && res.data is Map && res.data['conversation'] is Map) {
+        return ConversationItem.fromJson(Map<String, dynamic>.from(res.data['conversation']));
+      }
+    } catch (e) {
+      debugPrint('[ChatService] updateConversationAlias error: $e');
+    }
+    return null;
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    try {
+      await ApiClient().post('/api/chat/conversations/$conversationId/read');
+    } catch (_) {}
   }
 
   Future<bool> addGroupMembers(String conversationId, List<String> memberIds) async {
@@ -135,13 +182,21 @@ class ChatService {
     }
   }
 
-  Future<List<ChatMessageModel>> fetchMessages(String conversationId) async {
+  Future<List<ChatMessageModel>> fetchMessages(String conversationId, {int limit = 80, int? beforeId}) async {
     try {
-      final res = await ApiClient().get('/api/chat/conversations/$conversationId/messages');
+      final res = await ApiClient().get(
+        '/api/chat/conversations/$conversationId/messages',
+        queryParams: {
+          'limit': '$limit',
+          if (beforeId != null) 'beforeId': '$beforeId',
+        },
+      );
       if (res.success && res.data != null && res.data['messages'] is List) {
         final currentUserId = AuthService().currentUser?.id;
         final list = res.data['messages'] as List;
-        return list.map((m) => ChatMessageModel.fromJson(Map<String, dynamic>.from(m), currentUserId: currentUserId)).toList();
+        return list
+            .map((m) => ChatMessageModel.fromJson(Map<String, dynamic>.from(m), currentUserId: currentUserId))
+            .toList();
       }
     } catch (e) {
       debugPrint('[ChatService] fetchMessages error: $e');
@@ -149,13 +204,72 @@ class ChatService {
     return [];
   }
 
-  Future<ChatAttachment?> uploadAttachment(List<int> bytes, String filename) async {
+  Future<ChatMessageModel?> toggleReaction(int messageId, String emoji) async {
+    try {
+      final res = await ApiClient().post('/api/chat/messages/$messageId/reactions', body: {'emoji': emoji});
+      if (res.success && res.data is Map && res.data['message'] is Map) {
+        return ChatMessageModel.fromJson(
+          Map<String, dynamic>.from(res.data['message']),
+          currentUserId: AuthService().currentUser?.id,
+        );
+      }
+    } catch (e) {
+      debugPrint('[ChatService] toggleReaction error: $e');
+    }
+    return null;
+  }
+
+  Future<ChatMessageModel?> setMessagePinned(int messageId, bool pinned) async {
+    try {
+      final res = await ApiClient().patch('/api/chat/messages/$messageId/pin', body: {'pinned': pinned});
+      if (res.success && res.data is Map && res.data['message'] is Map) {
+        return ChatMessageModel.fromJson(
+          Map<String, dynamic>.from(res.data['message']),
+          currentUserId: AuthService().currentUser?.id,
+        );
+      }
+    } catch (e) {
+      debugPrint('[ChatService] setMessagePinned error: $e');
+    }
+    return null;
+  }
+
+  Future<ChatMessageModel?> recallMessage(int messageId) async {
+    try {
+      final res = await ApiClient().post('/api/chat/messages/$messageId/recall');
+      if (res.success && res.data is Map && res.data['message'] is Map) {
+        return ChatMessageModel.fromJson(
+          Map<String, dynamic>.from(res.data['message']),
+          currentUserId: AuthService().currentUser?.id,
+        );
+      }
+    } catch (e) {
+      debugPrint('[ChatService] recallMessage error: $e');
+    }
+    return null;
+  }
+
+  Future<bool> forwardMessage(int messageId, List<String> targetConversationIds) async {
+    if (targetConversationIds.isEmpty) return false;
+    try {
+      final res = await ApiClient().post(
+        '/api/chat/messages/$messageId/forward',
+        body: {'targetConversationIds': targetConversationIds},
+      );
+      return res.success;
+    } catch (e) {
+      debugPrint('[ChatService] forwardMessage error: $e');
+      return false;
+    }
+  }
+
+  Future<ChatAttachment?> uploadAttachment(List<int> bytes, String filename, {String folder = 'chat-media'}) async {
     try {
       final res = await ApiClient().uploadMultipart(
         '/api/upload/file',
         fileBytes: bytes,
         filename: filename,
-        fields: {'folder': 'chat-media'},
+        fields: {'folder': folder},
       );
       if (res.success && res.data is Map) {
         return ChatAttachment.fromJson(Map<String, dynamic>.from(res.data));
@@ -166,17 +280,35 @@ class ChatService {
     return null;
   }
 
+  Future<String?> uploadGroupAvatar(List<int> bytes, String filename) async {
+    try {
+      final res = await ApiClient().uploadMultipart(
+        '/api/upload/image',
+        fileBytes: bytes,
+        filename: filename,
+        fields: {'folder': 'chat-avatars'},
+      );
+      if (res.success && res.data is Map && res.data['url'] != null) {
+        return res.data['url'].toString();
+      }
+    } catch (e) {
+      debugPrint('[ChatService] uploadGroupAvatar error: $e');
+    }
+    return null;
+  }
+
   // ==========================================
-  // WEBSOCKET ROOM LIFECYCLE (CONNECT ON DEMAND)
+  // WEBSOCKET ROOM LIFECYCLE
   // ==========================================
 
   void connectToConversation(
     String conversationId, {
     required Function(ChatMessageModel message) onMessageReceived,
     required Function(ChatMessageModel ack) onMessageAck,
+    Function(ChatMessageModel updated)? onMessageUpdated,
+    Function(ConversationItem updated)? onConversationUpdated,
     Function(bool isConnected)? onStatusChanged,
   }) {
-    // Ngắt kết nối phòng cũ nếu có
     disconnect();
 
     _manualDisconnect = false;
@@ -184,6 +316,8 @@ class ChatService {
     _activeConversationId = conversationId;
     _onMessageReceived = onMessageReceived;
     _onMessageAck = onMessageAck;
+    _onMessageUpdated = onMessageUpdated;
+    _onConversationUpdated = onConversationUpdated;
     _onConnectionChanged = onStatusChanged;
 
     _openWebSocket(conversationId);
@@ -220,9 +354,8 @@ class ChatService {
       _wsChannel = WebSocketChannel.connect(wsUri);
 
       final userId = user.id;
-      final userName = user.fullName.isNotEmpty ? user.fullName : 'Khách Hàng Austec';
+      final userName = user.fullName.isNotEmpty ? user.fullName : 'Khách hàng';
 
-      // 1. Gửi thông tin JOIN kèm JWT xác thực
       _wsChannel?.sink.add(jsonEncode({
         'type': 'JOIN',
         'token': token,
@@ -233,7 +366,6 @@ class ChatService {
         'customerPhone': user.phoneNumber,
       }));
 
-      // 2. Vào phòng hội thoại cụ thể
       _wsChannel?.sink.add(jsonEncode({
         'type': 'JOIN_CONVERSATION',
         'conversationId': conversationId,
@@ -248,7 +380,9 @@ class ChatService {
         (message) {
           try {
             final data = jsonDecode(message.toString());
-            _handleWebSocketEvent(data);
+            if (data is Map) {
+              _handleWebSocketEvent(Map<String, dynamic>.from(data));
+            }
           } catch (e) {
             debugPrint('[ChatService] Decode error: $e');
           }
@@ -276,15 +410,29 @@ class ChatService {
     final type = data['type'];
     final currentUserId = AuthService().currentUser?.id;
 
-    // ACK từ server khi gửi tin nhắn thành công
-    if (type == 'MESSAGE_ACK' && data['message'] != null) {
+    if (type == 'MESSAGE_ACK' && data['message'] is Map) {
       final msg = ChatMessageModel.fromJson(Map<String, dynamic>.from(data['message']), currentUserId: currentUserId);
       _onMessageAck?.call(msg);
       return;
     }
 
-    // Tin nhắn mới từ cuộc trò chuyện nhóm / 1-1
-    if (type == 'NEW_CONVERSATION_MESSAGE' && data['message'] != null) {
+    if (type == 'MESSAGE_UPDATED' && data['message'] is Map) {
+      final msg = ChatMessageModel.fromJson(Map<String, dynamic>.from(data['message']), currentUserId: currentUserId);
+      if (_activeConversationId == null || _activeConversationId == msg.conversationId) {
+        _onMessageUpdated?.call(msg);
+      }
+      return;
+    }
+
+    if (type == 'CONVERSATION_UPDATED' && data['conversation'] is Map) {
+      final conv = ConversationItem.fromJson(Map<String, dynamic>.from(data['conversation']));
+      if (_activeConversationId == null || _activeConversationId == conv.id) {
+        _onConversationUpdated?.call(conv);
+      }
+      return;
+    }
+
+    if (type == 'NEW_CONVERSATION_MESSAGE' && data['message'] is Map) {
       final msg = ChatMessageModel.fromJson(Map<String, dynamic>.from(data['message']), currentUserId: currentUserId);
       if (_activeConversationId == null || _activeConversationId == msg.conversationId) {
         _onMessageReceived?.call(msg);
@@ -292,8 +440,7 @@ class ChatService {
       return;
     }
 
-    // Tin nhắn mới từ CSKH ticket
-    if (type == 'NEW_MESSAGE' && data['message'] != null) {
+    if (type == 'NEW_MESSAGE' && data['message'] is Map) {
       final msg = ChatMessageModel.fromJson(Map<String, dynamic>.from(data['message']), currentUserId: currentUserId);
       _onMessageReceived?.call(msg);
       return;
@@ -307,6 +454,8 @@ class ChatService {
     String messageType = 'TEXT',
     List<ChatAttachment> attachments = const [],
     Map<String, dynamic> metadata = const {},
+    int? replyToId,
+    Map<String, dynamic>? forwardedFrom,
   }) async {
     final user = AuthService().currentUser;
     if (user == null || user.id.isEmpty) return;
@@ -319,24 +468,28 @@ class ChatService {
       'senderId': userId,
       'senderName': userName,
       'senderRole': user.role,
+      if (user.avatarUrl != null && user.avatarUrl!.isNotEmpty) 'senderAvatar': user.avatarUrl,
       'content': content,
       'text': content,
       'messageType': messageType,
       'attachments': attachments.map((a) => a.toJson()).toList(),
       'clientTempId': clientTempId,
       'metadata': metadata,
+      if (replyToId != null) 'replyToId': replyToId,
+      if (forwardedFrom != null) 'forwardedFrom': forwardedFrom,
     };
 
     if (_isConnected && _wsChannel != null) {
       _wsChannel?.sink.add(jsonEncode(payload));
     } else {
-      // Fallback qua REST endpoint & gửi ACK lại để tắt vòng xoay đang gửi
       final res = await ApiClient().post('/api/chat/conversations/$conversationId/messages', body: {
         'content': content,
         'messageType': messageType,
         'attachments': attachments.map((a) => a.toJson()).toList(),
         'clientTempId': clientTempId,
         'metadata': metadata,
+        if (replyToId != null) 'replyToId': replyToId,
+        if (forwardedFrom != null) 'forwardedFrom': forwardedFrom,
       });
       if (res.success && res.data != null && res.data['message'] is Map) {
         final msg = ChatMessageModel.fromJson(

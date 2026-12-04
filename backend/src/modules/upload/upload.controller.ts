@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import path from 'path';
 import multer from 'multer';
 import { Controller, Post } from '../../core/decorators/index.js';
 import { authenticate, AuthenticatedRequest } from '../../core/middlewares/auth.middleware.js';
@@ -7,13 +8,14 @@ import { storageService } from '../../core/storage/cloudflare-r2.service.js';
 
 const uploadLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 120,
   keyPrefix: 'upload',
-  message: 'Bạn tải tệp quá nhanh. Vui lòng chờ một lát.',
+  message: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau giây lát.',
 });
 
 const ALLOWED_IMAGE_MIMES = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
   'image/gif',
@@ -40,7 +42,80 @@ const ALLOWED_ATTACHMENT_MIMES = new Set([
   'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/zip',
+  'application/x-zip-compressed',
+  'text/plain',
+  'text/csv',
 ]);
+
+// Safe extension -> MIME map when mobile/native pickers send application/octet-stream
+const SAFE_EXT_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.3gp': 'video/3gpp',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.zip': 'application/zip',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+};
+
+const BLOCKED_EXTENSIONS = new Set([
+  '.html', '.htm', '.svg', '.js', '.mjs', '.cjs', '.php', '.sh', '.bat', '.cmd', '.exe', '.dll', '.xml',
+]);
+
+function resolveSafeMime(rawMime: string | undefined, originalName: string): string | null {
+  const ext = path.extname(originalName || '').toLowerCase();
+  if (ext && BLOCKED_EXTENSIONS.has(ext)) {
+    return null;
+  }
+
+  const mime = (rawMime || '').trim().toLowerCase();
+  if (mime === 'image/jpg') return 'image/jpeg';
+  if (ALLOWED_ATTACHMENT_MIMES.has(mime)) {
+    return mime;
+  }
+
+  // Fallback for mobile MultipartFile default 'application/octet-stream' or empty MIME
+  if (!mime || mime === 'application/octet-stream' || mime === 'binary/octet-stream') {
+    if (ext && SAFE_EXT_TO_MIME[ext]) {
+      return SAFE_EXT_TO_MIME[ext];
+    }
+  }
+
+  return null;
+}
+
+function sniffImageMimeFromBuffer(buf: Buffer): string | null {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
 
 function sanitizeFolder(raw: unknown, fallback: string): string {
   const clean = String(raw || fallback)
@@ -57,12 +132,12 @@ export const uploadMulter = multer({
     fileSize: 20 * 1024 * 1024, // Tối đa 20MB chống Memory DoS
   },
   fileFilter: (_req, file, cb) => {
-    const mime = (file.mimetype || '').toLowerCase();
-    // Chặn tuyệt đối HTML, SVG, JS, octet-stream (chống Stored XSS)
-    if (ALLOWED_ATTACHMENT_MIMES.has(mime)) {
+    const resolved = resolveSafeMime(file.mimetype, file.originalname);
+    if (resolved) {
+      file.mimetype = resolved;
       cb(null, true);
     } else {
-      cb(new Error(`Định dạng tệp không được hỗ trợ (${file.mimetype}). Chỉ chấp nhận ảnh (JPG/PNG/WEBP), video, âm thanh, PDF và tài liệu Office.`));
+      cb(new Error('Định dạng tệp chưa được hỗ trợ. Vui lòng chọn ảnh, video, PDF hoặc tài liệu văn phòng.'));
     }
   },
 });
@@ -71,7 +146,7 @@ function detectMediaType(mimeType: string, filename: string): 'image' | 'video' 
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
   const ext = filename.split('.').pop()?.toLowerCase();
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext || '')) return 'image';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif'].includes(ext || '')) return 'image';
   if (['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp'].includes(ext || '')) return 'video';
   return 'file';
 }
@@ -83,11 +158,14 @@ export class UploadController {
     try {
       const file = req.file;
       if (!file) {
-        res.status(400).json({ success: false, error: 'Vui lòng đính kèm file ảnh hợp lệ!' });
+        res.status(400).json({ success: false, error: 'Vui lòng chọn ảnh hợp lệ.' });
         return;
       }
-      if (!ALLOWED_IMAGE_MIMES.has((file.mimetype || '').toLowerCase())) {
-        res.status(400).json({ success: false, error: 'Chỉ chấp nhận định dạng ảnh JPG, PNG, WEBP, GIF.' });
+
+      const sniffed = sniffImageMimeFromBuffer(file.buffer);
+      const effectiveMime = sniffed || resolveSafeMime(file.mimetype, file.originalname) || file.mimetype;
+      if (!ALLOWED_IMAGE_MIMES.has((effectiveMime || '').toLowerCase())) {
+        res.status(400).json({ success: false, error: 'Chỉ hỗ trợ ảnh JPG, PNG, WEBP, GIF, HEIC.' });
         return;
       }
 
@@ -95,13 +173,13 @@ export class UploadController {
       const result = await storageService.uploadFile(
         file.buffer,
         file.originalname,
-        file.mimetype,
+        effectiveMime,
         folder
       );
 
       res.json({
         success: true,
-        message: 'Tải ảnh lên lưu trữ thành công!',
+        message: 'Tải ảnh thành công!',
         url: result.url,
         key: result.key,
         filename: file.originalname,
@@ -113,7 +191,7 @@ export class UploadController {
       console.error('[UploadController] Lỗi tải file ảnh:', err);
       res.status(500).json({
         success: false,
-        error: err.message || 'Lỗi xử lý khi tải ảnh lên máy chủ lưu trữ!',
+        error: err.message || 'Không thể tải ảnh lên. Vui lòng thử lại.',
       });
     }
   }
@@ -124,23 +202,25 @@ export class UploadController {
     try {
       const file = req.file;
       if (!file) {
-        res.status(400).json({ success: false, error: 'Vui lòng chọn tệp tin hoặc hình ảnh/video hợp lệ!' });
+        res.status(400).json({ success: false, error: 'Vui lòng chọn tệp hoặc hình ảnh hợp lệ.' });
         return;
       }
 
+      const sniffed = sniffImageMimeFromBuffer(file.buffer);
+      const effectiveMime = sniffed || resolveSafeMime(file.mimetype, file.originalname) || file.mimetype;
       const folder = sanitizeFolder(req.body?.folder, 'chat-attachments');
       const result = await storageService.uploadFile(
         file.buffer,
         file.originalname,
-        file.mimetype,
+        effectiveMime,
         folder
       );
 
-      const mediaType = detectMediaType(file.mimetype, file.originalname);
+      const mediaType = detectMediaType(effectiveMime, file.originalname);
 
       res.json({
         success: true,
-        message: 'Tải tệp đính kèm thành công!',
+        message: 'Tải tệp thành công!',
         url: result.url,
         key: result.key,
         filename: file.originalname,
@@ -152,7 +232,7 @@ export class UploadController {
       console.error('[UploadController] Lỗi tải tệp đính kèm:', err);
       res.status(500).json({
         success: false,
-        error: err.message || 'Lỗi xử lý khi tải tệp lên máy chủ lưu trữ!',
+        error: err.message || 'Không thể tải tệp lên. Vui lòng thử lại.',
       });
     }
   }

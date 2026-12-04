@@ -1625,10 +1625,11 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
               ),
             ),
 
-            // 2. Các Khối Danh Mục Xung Quanh CỐ ĐỊNH (Thon gọn, điểm nhấn xanh)
+            // 2. Các Khối Danh Mục Xung Quanh CỐ ĐỊNH (Thon gọn, tự co giãn nhẹ trên màn hình nhỏ)
             ...categories.map((cat) {
               final catDevices = _gateway.getDevicesByCategory(cat.category);
-              final posX = center.dx + cat.offsetX - 41;
+              final double scaleX = (w / 375.0).clamp(0.84, 1.0);
+              final posX = center.dx + (cat.offsetX * scaleX) - 41;
               final posY = center.dy + cat.offsetY - 36;
 
               return Positioned(
@@ -1692,21 +1693,34 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
                   ),
                 ),
                 const SizedBox(height: 3),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    cat.localizedTitle(multiline: true),
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    softWrap: false,
-                    style: TextStyle(
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      height: 1.12,
-                    ),
-                  ),
+                Builder(
+                  builder: (_) {
+                    final label = cat.localizedTitle(multiline: true);
+                    final lineCount = label.contains('\n') ? 2 : 1;
+                    return SizedBox(
+                      width: double.infinity,
+                      height: 22,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.center,
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          maxLines: lineCount,
+                          softWrap: false,
+                          overflow: TextOverflow.visible,
+                          textScaler: TextScaler.noScaling,
+                          style: TextStyle(
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.1,
+                            height: 1.12,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),

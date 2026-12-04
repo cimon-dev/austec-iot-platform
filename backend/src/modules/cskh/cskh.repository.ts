@@ -14,7 +14,7 @@ export class CskhRepository {
     try {
       // 1. Lấy từ support_tickets
       const res = await this.client.query(`
-        SELECT st.*, u.full_name as cust_name, u.phone_number as cust_phone, u.email as cust_email
+        SELECT st.*, u.full_name as cust_name, u.phone_number as cust_phone, u.email as cust_email, u.avatar_url as cust_avatar
         FROM support_tickets st
         LEFT JOIN users u ON u.id = st.customer_id
         ORDER BY st.created_at DESC
@@ -33,6 +33,7 @@ export class CskhRepository {
             customerName: r.cust_name || 'Khách Hàng Austec',
             customerPhone: r.cust_phone || '---',
             customerEmail: r.cust_email || '',
+            customerAvatar: r.cust_avatar || null,
             hardwareId: r.hardware_id,
             subject: r.subject,
             status: r.status,
@@ -44,7 +45,7 @@ export class CskhRepository {
             messages,
             lastMessage: lastMsg ? {
               text: lastMsg.text,
-              sender: lastMsg.senderRole,
+              sender: (lastMsg.senderRole === 'CSKH' || lastMsg.senderRole === 'ADMIN') ? 'CSKH' : 'CUSTOMER',
               time: lastMsg.time,
             } : undefined,
           });
@@ -53,7 +54,7 @@ export class CskhRepository {
 
       // 2. Lấy từ chat_conversations hệ thống (type = 'CSKH' hoặc id bắt đầu bằng 'cskh-')
       const cskhConvRes = await this.client.query(`
-        SELECT c.*, u.full_name as cust_name, u.phone_number as cust_phone, u.email as cust_email
+        SELECT c.*, u.full_name as cust_name, u.phone_number as cust_phone, u.email as cust_email, u.avatar_url as cust_avatar
         FROM chat_conversations c
         LEFT JOIN users u ON u.id = c.creator_id
         WHERE c.type = 'CSKH' OR c.id LIKE 'cskh-%'
@@ -64,32 +65,14 @@ export class CskhRepository {
         if (tickets.some(t => t.id === row.id)) continue;
 
         const msgRes = await this.client.query(
-          'SELECT * FROM chat_messages WHERE conversation_id = $1 ORDER BY id ASC',
+          `SELECT m.*, COALESCE(NULLIF(m.sender_avatar, ''), u.avatar_url) as resolved_avatar
+           FROM chat_messages m
+           LEFT JOIN users u ON u.id = m.sender_id
+           WHERE m.conversation_id = $1
+           ORDER BY m.id ASC`,
           [row.id]
         );
-        const messages: ChatMessageEntity[] = msgRes.rows.map(m => {
-          const d = new Date(m.created_at || Date.now());
-          const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-          let atts: string[] = [];
-          if (Array.isArray(m.attachments)) {
-            atts = m.attachments.map((a: any) => typeof a === 'string' ? a : (a.url || ''));
-          }
-          const isCSKH = m.sender_role === 'CSKH' || m.sender_role === 'ADMIN';
-          const meta = typeof m.metadata === 'string' ? JSON.parse(m.metadata) : (m.metadata || {});
-          return {
-            id: m.id,
-            ticketId: row.id,
-            sender: isCSKH ? 'CSKH' : 'user',
-            senderRole: m.sender_role,
-            text: m.content || '',
-            message: m.content || '',
-            time: timeStr,
-            createdAt: m.created_at,
-            attachmentUrls: atts,
-            images: atts,
-            selectedDevice: meta.selectedDevice,
-          };
-        });
+        const messages: ChatMessageEntity[] = msgRes.rows.map(m => this.mapRichChatMessageRow(m, row.id));
 
         const lastMsg = messages.length > 0 ? messages[messages.length - 1] : undefined;
         const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
@@ -100,8 +83,9 @@ export class CskhRepository {
           customerName: row.cust_name || 'Khách Hàng Austec',
           customerPhone: row.cust_phone || '---',
           customerEmail: row.cust_email || '',
-          hardwareId: meta.selectedDevice?.hardwareId || 'AT-DOOR-88239A01',
-          deviceName: meta.selectedDevice?.deviceName || 'Cửa cuốn Austec Titadoor A900 Super',
+          customerAvatar: row.cust_avatar || null,
+          hardwareId: meta.selectedDevice?.hardwareId || '',
+          deviceName: meta.selectedDevice?.deviceName || 'Hỗ trợ chung',
           subject: row.title || 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC',
           status: meta.status || (messages.length > 0 ? 'PROCESSING' : 'OPEN'),
           priority: 'NORMAL',
@@ -110,8 +94,12 @@ export class CskhRepository {
           updatedAt: row.updated_at || row.last_message_at || row.created_at,
           messages,
           lastMessage: lastMsg ? {
-            text: lastMsg.text,
-            sender: lastMsg.senderRole,
+            text: lastMsg.isRecalled
+              ? 'Tin nhắn đã được thu hồi'
+              : lastMsg.messageType === 'STICKER'
+                ? '[Sticker]'
+                : lastMsg.text || (lastMsg.attachments?.length ? '[Đính kèm]' : ''),
+            sender: (lastMsg.senderRole === 'CSKH' || lastMsg.senderRole === 'ADMIN') ? 'CSKH' : 'CUSTOMER',
             time: lastMsg.time,
           } : undefined,
         });
@@ -134,32 +122,14 @@ export class CskhRepository {
       if (convRes.rows.length > 0) {
         const c = convRes.rows[0];
         const msgRes = await this.client.query(
-          'SELECT * FROM chat_messages WHERE conversation_id = $1 ORDER BY id ASC',
+          `SELECT m.*, COALESCE(NULLIF(m.sender_avatar, ''), u.avatar_url) as resolved_avatar
+           FROM chat_messages m
+           LEFT JOIN users u ON u.id = m.sender_id
+           WHERE m.conversation_id = $1
+           ORDER BY m.id ASC`,
           [c.id]
         );
-        const messages: ChatMessageEntity[] = msgRes.rows.map(m => {
-          const d = new Date(m.created_at || Date.now());
-          const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-          let atts: string[] = [];
-          if (Array.isArray(m.attachments)) {
-            atts = m.attachments.map((a: any) => typeof a === 'string' ? a : (a.url || ''));
-          }
-          const isCSKH = m.sender_role === 'CSKH' || m.sender_role === 'ADMIN';
-          const meta = typeof m.metadata === 'string' ? JSON.parse(m.metadata) : (m.metadata || {});
-          return {
-            id: m.id,
-            ticketId: c.id,
-            sender: isCSKH ? 'CSKH' : 'user',
-            senderRole: m.sender_role,
-            text: m.content || '',
-            message: m.content || '',
-            time: timeStr,
-            createdAt: m.created_at,
-            attachmentUrls: atts,
-            images: atts,
-            selectedDevice: meta.selectedDevice,
-          };
-        });
+        const messages: ChatMessageEntity[] = msgRes.rows.map(m => this.mapRichChatMessageRow(m, c.id));
         return {
           ticket: {
             id: c.id,
@@ -285,6 +255,53 @@ export class CskhRepository {
     } catch (e: any) {
       console.warn('[CskhRepository] updateTicketStatus error:', e.message);
     }
+  }
+
+  private mapRichChatMessageRow(m: any, convId: string): ChatMessageEntity {
+    const d = new Date(m.created_at || Date.now());
+    const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const isRecalled = Boolean(m.is_recalled);
+    const rawAttachments = isRecalled
+      ? []
+      : (typeof m.attachments === 'string' ? JSON.parse(m.attachments) : (Array.isArray(m.attachments) ? m.attachments : []));
+    const attUrls = rawAttachments.map((a: any) => (typeof a === 'string' ? a : (a?.url || ''))).filter(Boolean);
+    const isCSKH = m.sender_role === 'CSKH' || m.sender_role === 'ADMIN';
+    const meta = typeof m.metadata === 'string' ? JSON.parse(m.metadata) : (m.metadata || {});
+    const replySnapshot = typeof m.reply_snapshot === 'string' ? JSON.parse(m.reply_snapshot) : (m.reply_snapshot || null);
+    const reactions = isRecalled
+      ? {}
+      : (typeof m.reactions === 'string' ? JSON.parse(m.reactions) : (m.reactions || {}));
+    const forwardedFrom = typeof m.forwarded_from === 'string' ? JSON.parse(m.forwarded_from) : (m.forwarded_from || null);
+
+    return {
+      id: m.id,
+      ticketId: convId,
+      conversationId: convId,
+      senderId: m.sender_id,
+      senderName: m.sender_name || (isCSKH ? 'Kỹ thuật viên Austec' : 'Khách hàng'),
+      senderAvatar: m.resolved_avatar || m.sender_avatar || null,
+      sender: isCSKH ? 'CSKH' : 'user',
+      senderRole: m.sender_role,
+      messageType: m.message_type || 'TEXT',
+      text: isRecalled ? '' : (m.content || ''),
+      message: isRecalled ? '' : (m.content || ''),
+      content: isRecalled ? '' : (m.content || ''),
+      time: timeStr,
+      createdAt: m.created_at,
+      attachmentUrls: attUrls,
+      images: attUrls,
+      attachments: rawAttachments,
+      metadata: meta,
+      replyToId: m.reply_to_id ? Number(m.reply_to_id) : null,
+      replySnapshot,
+      reactions,
+      isPinned: isRecalled ? false : Boolean(m.is_pinned),
+      pinnedBy: m.pinned_by || null,
+      pinnedByName: m.pinned_by_name || null,
+      isRecalled,
+      forwardedFrom,
+      selectedDevice: meta.selectedDevice,
+    };
   }
 
   private mapMessageRow(m: any): ChatMessageEntity {

@@ -3,9 +3,10 @@
 import React, { useState, useEffect, useMemo, useRef, Suspense, useCallback } from "react";
 import { toast } from "sonner";
 import { useSearchParams } from "next/navigation";
+import { X, Forward, Check } from "lucide-react";
 import { usePermissions } from "@/context/PermissionContext";
 import { AccessDenied } from "@/components/AccessDenied";
-import { Ticket, SupportRequestTicket } from "./types";
+import { Ticket, TicketMessage, SupportRequestTicket } from "./types";
 import { cskhService } from "./cskh-service";
 import { storeService } from "../store/store-service";
 import {
@@ -16,7 +17,8 @@ import {
   SupportTicketsTab,
 } from "./components";
 import { getWsChatUrl } from "@/context/apiConfig";
-import { ImageZoomModal } from "@/components/ImageZoomModal";
+import { ChatAttachment, ChatStickerItem } from "@/components/chat/chat-types";
+import { ChatUserAvatar } from "@/components/chat/ChatAvatar";
 
 function CSKHContent() {
   const { canView } = usePermissions();
@@ -24,10 +26,22 @@ function CSKHContent() {
   const tabParam = searchParams.get("tab");
   const [activeTab, setActiveTab] = useState<"chat" | "tickets">(tabParam === "tickets" ? "tickets" : "chat");
 
+  const currentStaff = useMemo(() => {
+    if (typeof window === "undefined") return { id: "admin-001", fullName: "Kỹ thuật viên Austec" };
+    try {
+      const raw = localStorage.getItem("austec_auth_user");
+      if (raw) {
+        const u = JSON.parse(raw);
+        return { id: String(u.id || "admin-001"), fullName: u.fullName || "Kỹ thuật viên Austec" };
+      }
+    } catch {}
+    return { id: "admin-001", fullName: "Kỹ thuật viên Austec" };
+  }, []);
+
   const switchTab = (tab: "chat" | "tickets") => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/cskh?tab=${tab}`);
+      window.history.replaceState(null, "", `/admin/cskh?tab=${tab}`);
     }
   };
 
@@ -35,7 +49,6 @@ function CSKHContent() {
     if (tabParam === "tickets") setActiveTab("tickets");
     else if (tabParam === "chat") setActiveTab("chat");
   }, [tabParam]);
-
 
   // Chat State
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -46,36 +59,83 @@ function CSKHContent() {
   const [wsStatus, setWsStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const [selectedProductInfo, setSelectedProductInfo] = useState<any>(null);
   const [storeProducts, setStoreProducts] = useState<any[]>([]);
-  const [zoomImage, setZoomImage] = useState<{ isOpen: boolean; url: string; title: string }>({
-    isOpen: false,
-    url: "",
-    title: "",
-  });
+
+  // Forward modal for CSKH
+  const [forwardingMsg, setForwardingMsg] = useState<TicketMessage | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<string[]>([]);
+  const [forwarding, setForwarding] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
 
-  const deduplicateTicketMessages = (msgs: any[]): any[] => {
-    if (!Array.isArray(msgs)) return [];
-    const deduped: any[] = [];
-    for (const m of msgs) {
-      const isDupe = deduped.some((x) => {
-        if (m.id && x.id && String(m.id) === String(x.id)) return true;
-        if (m.clientTempId && x.clientTempId && m.clientTempId === x.clientTempId) return true;
-        const text = (m.text || m.message || "").toString().trim();
-        const xText = (x.text || x.message || "").toString().trim();
-        const sender = m.sender || m.senderRole;
-        const xSender = x.sender || x.senderRole;
-        if (sender === xSender && text === xText) {
-          const t1 = new Date(m.createdAt || 0).getTime();
-          const t2 = new Date(x.createdAt || 0).getTime();
-          if (Math.abs(t1 - t2) < 4000) return true;
-        }
-        return false;
-      });
-      if (!isDupe) deduped.push(m);
+  const normalizeIncomingMessage = useCallback((msg: any): TicketMessage => {
+    const isCskhSender =
+      msg.senderRole === "CSKH" || msg.senderRole === "ADMIN" || msg.sender === "CSKH";
+    const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments : [];
+    const attUrls =
+      msg.attachmentUrls ||
+      msg.images ||
+      rawAttachments.map((a: any) => (typeof a === "string" ? a : a?.url || "")).filter(Boolean);
+    const createdAt = msg.createdAt || new Date().toISOString();
+    const d = new Date(createdAt);
+    const timeStr =
+      msg.time ||
+      (!Number.isNaN(d.getTime())
+        ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+        : "Vừa xong");
+
+    return {
+      id: msg.id,
+      clientTempId: msg.clientTempId,
+      conversationId: msg.conversationId || msg.ticketId,
+      senderId: msg.senderId,
+      senderName: msg.senderName,
+      senderAvatar: msg.senderAvatar,
+      sender: isCskhSender ? "CSKH" : "user",
+      senderRole: msg.senderRole || (isCskhSender ? "CSKH" : "CUSTOMER"),
+      messageType: msg.messageType || "TEXT",
+      text: msg.isRecalled ? "" : (msg.text ?? msg.content ?? msg.message ?? ""),
+      message: msg.isRecalled ? "" : (msg.message ?? msg.content ?? msg.text ?? ""),
+      content: msg.isRecalled ? "" : (msg.content ?? msg.text ?? msg.message ?? ""),
+      time: timeStr,
+      createdAt,
+      attachmentUrls: msg.isRecalled ? [] : attUrls,
+      images: msg.isRecalled ? [] : attUrls,
+      attachments: msg.isRecalled ? [] : rawAttachments,
+      metadata: msg.metadata || {},
+      replyToId: msg.replyToId ?? null,
+      replySnapshot: msg.replySnapshot ?? null,
+      reactions: msg.isRecalled ? {} : (msg.reactions || {}),
+      isPinned: Boolean(!msg.isRecalled && msg.isPinned),
+      pinnedBy: msg.pinnedBy ?? null,
+      pinnedByName: msg.pinnedByName ?? null,
+      isRecalled: Boolean(msg.isRecalled),
+      forwardedFrom: msg.forwardedFrom ?? null,
+      selectedDevice: msg.selectedDevice || msg.metadata?.selectedDevice,
+    };
+  }, []);
+
+  const mergeTicketMessages = useCallback((existing: TicketMessage[], incoming: TicketMessage): TicketMessage[] => {
+    const idx = existing.findIndex((x) => {
+      if (incoming.id && x.id && String(incoming.id) === String(x.id)) return true;
+      if (incoming.clientTempId && x.clientTempId && incoming.clientTempId === x.clientTempId) return true;
+      return false;
+    });
+    if (idx >= 0) {
+      const next = [...existing];
+      next[idx] = { ...next[idx], ...incoming };
+      return next;
     }
-    return deduped;
-  };
+    return [...existing, incoming];
+  }, []);
+
+  const deduplicateTicketMessages = useCallback((msgs: any[]): TicketMessage[] => {
+    if (!Array.isArray(msgs)) return [];
+    let acc: TicketMessage[] = [];
+    for (const raw of msgs) {
+      acc = mergeTicketMessages(acc, normalizeIncomingMessage(raw));
+    }
+    return acc;
+  }, [mergeTicketMessages, normalizeIncomingMessage]);
 
   const fetchLiveTickets = useCallback(() => {
     cskhService.getTickets().then((raw) => {
@@ -92,14 +152,18 @@ function CSKHContent() {
         });
       }
     });
-  }, []);
+  }, [deduplicateTicketMessages]);
 
   // WebSocket lifecycle
   useEffect(() => {
     fetchLiveTickets();
 
     let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+
     const connectWebSocket = () => {
+      if (closed) return;
       try {
         const adminToken =
           typeof window !== "undefined" ? localStorage.getItem("austec_auth_token") || "" : "";
@@ -143,61 +207,69 @@ function CSKHContent() {
               };
               setTickets((prev) => [cleanedTicket, ...prev.filter((t) => t.id !== data.ticket.id)]);
               setSelectedTicketId(data.ticket.id);
-              toast.info(`Khách hàng ${data.ticket.customerName} vừa bắt đầu phiên hỗ trợ mới!`);
+              toast.info(`Khách hàng ${data.ticket.customerName} vừa gửi yêu cầu mới`);
             } else if (
-              (data.type === "NEW_MESSAGE" || data.type === "MESSAGE_ACK" || data.type === "NEW_CONVERSATION_MESSAGE") &&
+              (data.type === "NEW_MESSAGE" ||
+                data.type === "MESSAGE_ACK" ||
+                data.type === "NEW_CONVERSATION_MESSAGE" ||
+                data.type === "MESSAGE_UPDATED") &&
               (data.message || data.ticket)
             ) {
-              const msg = data.message;
               const targetTicketId = data.ticketId || data.conversationId;
               if (!targetTicketId) return;
-
-              const isCskhSender = msg && (msg.senderRole === "CSKH" || msg.senderRole === "ADMIN" || msg.sender === "CSKH");
-              const normalizedMsg = msg ? {
-                id: msg.id,
-                clientTempId: msg.clientTempId,
-                sender: isCskhSender ? ("CSKH" as const) : ("user" as const),
-                senderRole: msg.senderRole || (isCskhSender ? "CSKH" : "CUSTOMER"),
-                text: msg.text || msg.message || msg.content || "",
-                message: msg.text || msg.message || msg.content || "",
-                time: msg.time || (msg.createdAt ? `${String(new Date(msg.createdAt).getHours()).padStart(2, "0")}:${String(new Date(msg.createdAt).getMinutes()).padStart(2, "0")}` : "Vừa xong"),
-                createdAt: msg.createdAt || new Date().toISOString(),
-                attachmentUrls: msg.attachmentUrls || msg.images || (Array.isArray(msg.attachments) ? msg.attachments.map((a: any) => typeof a === "string" ? a : a.url || "") : []),
-                selectedDevice: msg.selectedDevice || msg.metadata?.selectedDevice,
-              } : null;
+              const normalizedMsg = data.message ? normalizeIncomingMessage(data.message) : null;
+              const isCskhSender =
+                normalizedMsg &&
+                (normalizedMsg.senderRole === "CSKH" ||
+                  normalizedMsg.senderRole === "ADMIN" ||
+                  normalizedMsg.sender === "CSKH");
 
               setTickets((prev) => {
                 const existingIndex = prev.findIndex((t) => t.id === targetTicketId);
                 if (existingIndex === -1) {
-                  const newT: Ticket = data.ticket ? {
-                    ...data.ticket,
-                    messages: deduplicateTicketMessages(data.ticket.messages || (normalizedMsg ? [normalizedMsg] : [])),
-                  } : {
-                    id: targetTicketId,
-                    customerId: data.customerId || "customer",
-                    customerName: msg?.senderName || "Khách Hàng Austec",
-                    customerPhone: "---",
-                    customerEmail: "",
-                    hardwareId: normalizedMsg?.selectedDevice?.hardwareId || "",
-                    deviceName: normalizedMsg?.selectedDevice?.deviceName || "Thiết bị Austec",
-                    subject: "HỖ TRỢ KỸ THUẬT & CSKH AUSTEC",
-                    status: "PROCESSING",
-                    priority: "NORMAL",
-                    createdAt: new Date().toISOString(),
-                    messages: normalizedMsg ? [normalizedMsg] : [],
-                    selectedDevice: normalizedMsg?.selectedDevice,
-                  };
+                  const newT: Ticket = data.ticket
+                    ? {
+                        ...data.ticket,
+                        messages: deduplicateTicketMessages(
+                          data.ticket.messages || (normalizedMsg ? [normalizedMsg] : [])
+                        ),
+                      }
+                    : {
+                        id: targetTicketId,
+                        customerId: data.customerId || "customer",
+                        customerName: data.message?.senderName || "Khách Hàng Austec",
+                        customerPhone: "---",
+                        customerEmail: "",
+                        customerAvatar: data.message?.senderAvatar || null,
+                        hardwareId: normalizedMsg?.selectedDevice?.hardwareId || "",
+                        deviceName: normalizedMsg?.selectedDevice?.deviceName || "Thiết bị Austec",
+                        subject: "HỖ TRỢ KỸ THUẬT & CSKH AUSTEC",
+                        status: "PROCESSING",
+                        priority: "NORMAL",
+                        createdAt: new Date().toISOString(),
+                        messages: normalizedMsg ? [normalizedMsg] : [],
+                        selectedDevice: normalizedMsg?.selectedDevice,
+                      };
 
                   setSelectedTicketId((curr) => curr || targetTicketId);
-                  if (!isCskhSender) {
-                    toast.info(`Tin nhắn mới từ ${newT.customerName}: ${normalizedMsg?.text || "Đính kèm tệp"}`);
+                  if (!isCskhSender && data.type !== "MESSAGE_UPDATED") {
+                    toast.info(
+                      `Tin nhắn mới từ ${newT.customerName}: ${normalizedMsg?.text || "[Đính kèm]"}`
+                    );
                   }
                   return [newT, ...prev];
                 }
 
                 const currentT = prev[existingIndex];
+                const alreadyExists = normalizedMsg
+                  ? currentT.messages.some(
+                      (x) =>
+                        (normalizedMsg.id && x.id && String(normalizedMsg.id) === String(x.id)) ||
+                        (normalizedMsg.clientTempId && x.clientTempId && normalizedMsg.clientTempId === x.clientTempId)
+                    )
+                  : true;
                 const updatedMsgs = normalizedMsg
-                  ? deduplicateTicketMessages([...currentT.messages, normalizedMsg])
+                  ? mergeTicketMessages(currentT.messages, normalizedMsg)
                   : currentT.messages;
 
                 const updatedTicket: Ticket = {
@@ -207,13 +279,15 @@ function CSKHContent() {
                   selectedDevice: normalizedMsg?.selectedDevice || currentT.selectedDevice,
                 };
 
-                if (!isCskhSender) {
-                  toast.info(`Tin nhắn mới từ ${currentT.customerName}: ${normalizedMsg?.text || "Đính kèm tệp"}`);
+                if (!isCskhSender && !alreadyExists && data.type !== "MESSAGE_UPDATED") {
+                  toast.info(
+                    `Tin nhắn mới từ ${currentT.customerName}: ${normalizedMsg?.text || "[Đính kèm]"}`
+                  );
                 }
 
-                const newTickets = [...prev];
-                newTickets[existingIndex] = updatedTicket;
-                return newTickets;
+                const next = [...prev];
+                next[existingIndex] = updatedTicket;
+                return next;
               });
             }
           } catch {}
@@ -221,12 +295,10 @@ function CSKHContent() {
 
         ws.onclose = () => {
           setWsStatus("disconnected");
-          setTimeout(connectWebSocket, 3000);
+          if (!closed) reconnectTimer = setTimeout(connectWebSocket, 3000);
         };
 
-        ws.onerror = () => {
-          setWsStatus("disconnected");
-        };
+        ws.onerror = () => setWsStatus("disconnected");
       } catch {
         setWsStatus("disconnected");
       }
@@ -234,48 +306,72 @@ function CSKHContent() {
 
     connectWebSocket();
     return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [fetchLiveTickets]);
+  }, [fetchLiveTickets, deduplicateTicketMessages, mergeTicketMessages, normalizeIncomingMessage]);
 
   const currentTicket = useMemo(() => {
     return tickets.find((t) => t.id === selectedTicketId) || (tickets.length > 0 ? tickets[0] : null);
   }, [tickets, selectedTicketId]);
 
   useEffect(() => {
-    if (currentTicket?.selectedDevice) {
-      setSelectedProductInfo(currentTicket.selectedDevice);
-    } else {
-      setSelectedProductInfo(null);
-    }
+    setSelectedProductInfo(currentTicket?.selectedDevice || null);
   }, [currentTicket]);
 
   const filteredTickets = useMemo(() => {
     const q = ticketSearch.toLowerCase();
-    return tickets.filter((t) => {
-      return (
+    return tickets.filter(
+      (t) =>
         !q ||
         t.id?.toLowerCase().includes(q) ||
         t.customerName?.toLowerCase().includes(q) ||
         t.customerPhone?.includes(q) ||
         t.subject?.toLowerCase().includes(q)
-      );
-    });
+    );
   }, [tickets, ticketSearch]);
 
-  const handleSendReply = () => {
-    if (!replyText.trim() || !currentTicket) return;
+  const handleSendReply = async ({
+    text,
+    attachments,
+    replyToId,
+    replySnapshot,
+  }: {
+    text: string;
+    attachments: ChatAttachment[];
+    replyToId?: number | null;
+    replySnapshot?: any;
+  }) => {
+    if ((!text.trim() && attachments.length === 0) || !currentTicket) return;
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const tempId = `temp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const messageType =
+      attachments.length > 0
+        ? attachments[0].mediaType === "video"
+          ? "VIDEO"
+          : attachments[0].mediaType === "file"
+            ? "FILE"
+            : "IMAGE"
+        : "TEXT";
 
-    const newMsg = {
+    const newMsg: TicketMessage = {
       id: tempId,
       clientTempId: tempId,
-      sender: "CSKH" as const,
+      senderId: currentStaff.id,
+      senderName: currentStaff.fullName,
+      sender: "CSKH",
       senderRole: "CSKH",
-      text: replyText.trim(),
-      message: replyText.trim(),
+      messageType,
+      text: text.trim(),
+      message: text.trim(),
+      content: text.trim(),
+      attachments,
+      attachmentUrls: attachments.map((a) => a.url),
+      replyToId: replyToId ?? null,
+      replySnapshot: replySnapshot ?? null,
+      reactions: {},
       time: timeStr,
       createdAt: now.toISOString(),
     };
@@ -286,11 +382,14 @@ function CSKHContent() {
           JSON.stringify({
             type: "SEND_CONVERSATION_MESSAGE",
             conversationId: currentTicket.id,
-            senderId: "cskh-admin",
+            senderId: currentStaff.id,
             senderRole: "CSKH",
-            senderName: "Kỹ thuật viên Austec",
-            content: replyText.trim(),
-            text: replyText.trim(),
+            senderName: currentStaff.fullName,
+            content: text.trim(),
+            text: text.trim(),
+            messageType,
+            attachments,
+            replyToId,
             clientTempId: tempId,
           })
         );
@@ -300,7 +399,8 @@ function CSKHContent() {
             type: "SEND_MESSAGE",
             ticketId: currentTicket.id,
             sender: "CSKH",
-            text: replyText.trim(),
+            text: text.trim(),
+            attachmentUrls: attachments.map((a) => a.url),
             clientTempId: tempId,
           })
         );
@@ -309,24 +409,155 @@ function CSKHContent() {
 
     setTickets((prev) =>
       prev.map((t) =>
-        t.id === currentTicket.id
-          ? { ...t, messages: deduplicateTicketMessages([...t.messages, newMsg]) }
-          : t
+        t.id === currentTicket.id ? { ...t, messages: mergeTicketMessages(t.messages, newMsg) } : t
       )
     );
     setReplyText("");
+
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      // REST fallback đảm bảo lưu thực tế vào DB ngay cả khi socket đang tự kết nối lại
+      const res = await cskhService.sendConversationMessage(currentTicket.id, {
+        content: text.trim(),
+        messageType,
+        attachments,
+        replyToId,
+        clientTempId: tempId,
+      });
+      if (res.success && res.message) applyUpdatedMessageToCurrentTicket(res.message);
+    }
+  };
+
+  const handleSendSticker = async (sticker: ChatStickerItem, replyToId?: number | null) => {
+    if (!currentTicket) return;
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const tempId = `temp_stk_${Date.now()}`;
+    const metadata = {
+      stickerId: sticker.id,
+      stickerPack: sticker.packId,
+      stickerLabel: sticker.label,
+    };
+
+    const newMsg: TicketMessage = {
+      id: tempId,
+      clientTempId: tempId,
+      senderId: currentStaff.id,
+      senderName: currentStaff.fullName,
+      sender: "CSKH",
+      senderRole: "CSKH",
+      messageType: "STICKER",
+      text: "[Sticker]",
+      content: "[Sticker]",
+      message: "[Sticker]",
+      metadata,
+      replyToId: replyToId ?? null,
+      reactions: {},
+      time: timeStr,
+      createdAt: now.toISOString(),
+    };
+
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id === currentTicket.id ? { ...t, messages: mergeTicketMessages(t.messages, newMsg) } : t
+      )
+    );
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: "SEND_CONVERSATION_MESSAGE",
+          conversationId: currentTicket.id,
+          senderId: currentStaff.id,
+          senderRole: "CSKH",
+          senderName: currentStaff.fullName,
+          content: "[Sticker]",
+          messageType: "STICKER",
+          metadata,
+          replyToId,
+          clientTempId: tempId,
+        })
+      );
+    } else {
+      const res = await cskhService.sendConversationMessage(currentTicket.id, {
+        content: "[Sticker]",
+        messageType: "STICKER",
+        metadata,
+        replyToId,
+        clientTempId: tempId,
+      });
+      if (res.success && res.message) applyUpdatedMessageToCurrentTicket(res.message);
+    }
+  };
+
+  const applyUpdatedMessageToCurrentTicket = (rawMsg: any) => {
+    if (!currentTicket || !rawMsg) return;
+    const norm = normalizeIncomingMessage(rawMsg);
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id === currentTicket.id ? { ...t, messages: mergeTicketMessages(t.messages, norm) } : t
+      )
+    );
+  };
+
+  const handleReactMessage = async (msg: TicketMessage, emoji: string) => {
+    const id = Number(msg.id);
+    if (!Number.isFinite(id) || id <= 0) return;
+    const res = await cskhService.toggleReaction(id, emoji);
+    if (res.success && res.message) applyUpdatedMessageToCurrentTicket(res.message);
+  };
+
+  const handleTogglePinMessage = async (msg: TicketMessage) => {
+    const id = Number(msg.id);
+    if (!Number.isFinite(id) || id <= 0) return;
+    const nextPinned = !msg.isPinned;
+    const res = await cskhService.setMessagePinned(id, nextPinned);
+    if (res.success && res.message) {
+      applyUpdatedMessageToCurrentTicket(res.message);
+      toast.success(nextPinned ? "Đã ghim tin nhắn" : "Đã bỏ ghim tin nhắn");
+    }
+  };
+
+  const handleRecallMessage = async (msg: TicketMessage) => {
+    const id = Number(msg.id);
+    if (!Number.isFinite(id) || id <= 0) return;
+    const res = await cskhService.recallMessage(id);
+    if (res.success && res.message) {
+      applyUpdatedMessageToCurrentTicket(res.message);
+      toast.success("Đã thu hồi tin nhắn");
+    } else {
+      toast.error(res.error || "Không thể thu hồi tin nhắn");
+    }
+  };
+
+  const handleSubmitForward = async () => {
+    if (!forwardingMsg || forwardTargets.length === 0) return;
+    const id = Number(forwardingMsg.id);
+    if (!Number.isFinite(id) || id <= 0) return;
+    setForwarding(true);
+    try {
+      const res = await cskhService.forwardMessage(id, forwardTargets);
+      if (res.success) {
+        toast.success("Đã chuyển tiếp tin nhắn");
+        setForwardingMsg(null);
+        setForwardTargets([]);
+      } else {
+        toast.error(res.error || "Không thể chuyển tiếp");
+      }
+    } finally {
+      setForwarding(false);
+    }
   };
 
   const handleSoftReboot = async () => {
     if (!currentTicket) return;
     const hwId = currentTicket.hardwareId || "AT-DOOR-01";
     setIsRebooting(true);
-    toast.info(`Đang phát lệnh Reboot tới ${hwId}...`);
+    toast.info(`Đang khởi động lại thiết bị ${hwId}...`);
     try {
       await cskhService.rebootDevice(hwId);
       toast.success(`Thiết bị ${hwId} đã khởi động lại thành công!`);
     } catch {
-      toast.info("Lệnh reboot đã gửi tới Gateway qua MQTT.");
+      toast.info("Đã gửi lệnh khởi động lại thiết bị.");
     } finally {
       setIsRebooting(false);
     }
@@ -344,9 +575,12 @@ function CSKHContent() {
     cskhService.getSupportRequests().then((res) => {
       if (res && res.length > 0) setSupportRequests(res);
     });
-    storeService.getProducts().then((prods) => {
-      if (prods && prods.length > 0) setStoreProducts(prods);
-    }).catch(() => {});
+    storeService
+      .getProducts()
+      .then((prods) => {
+        if (prods && prods.length > 0) setStoreProducts(prods);
+      })
+      .catch(() => {});
   }, []);
 
   const filteredSupportRequests = useMemo(() => {
@@ -369,7 +603,7 @@ function CSKHContent() {
       prev.map((r) => (r.id === requestId ? { ...r, status: newStatus } : r))
     );
     cskhService.respondToRequest(requestId, "", newStatus).catch(() => {});
-    toast.success(`Đã chuyển trạng thái phiếu ${requestId} thành "${newStatus}"`);
+    toast.success(`Đã cập nhật trạng thái phiếu ${requestId}`);
   };
 
   const handleSendAdminResponse = (e: React.FormEvent) => {
@@ -385,18 +619,15 @@ function CSKHContent() {
     );
     cskhService.respondToRequest(selectedRequestId, adminReplyInput.trim(), "RESOLVED").catch(() => {});
     setAdminReplyInput("");
-    toast.success("Đã gửi phản hồi giải quyết phiếu thành công!");
+    toast.success("Đã gửi phản hồi giải quyết phiếu!");
   };
 
   if (!canView("mod_cskh")) {
-    return <AccessDenied moduleId="mod_cskh" moduleName="Vận Hành & CSKH Hub (Customer Support Ops)" />;
+    return <AccessDenied moduleId="mod_cskh" moduleName="Vận Hành & CSKH Hub" />;
   }
 
   return (
     <div className="flex flex-col h-[calc(100vh-65px)] overflow-hidden bg-slate-100 dark:bg-slate-950 p-2.5 space-y-2.5">
-
-
-      {/* Header */}
       <CskhHeader
         activeTab={activeTab}
         onTabChange={switchTab}
@@ -405,7 +636,6 @@ function CSKHContent() {
         wsStatus={wsStatus}
       />
 
-      {/* Content */}
       {activeTab === "chat" ? (
         <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2.5 overflow-hidden">
           <TicketListPanel
@@ -421,11 +651,20 @@ function CSKHContent() {
 
           <ChatConversationArea
             currentTicket={currentTicket}
+            currentStaffId={currentStaff.id}
             onSelectProductInfo={setSelectedProductInfo}
             replyText={replyText}
             onReplyTextChange={setReplyText}
             onSendReply={handleSendReply}
-            onImageClick={(url) => setZoomImage({ isOpen: true, url, title: "Ảnh hiện trường từ khách hàng" })}
+            onSendSticker={handleSendSticker}
+            onUploadFile={(file) => cskhService.uploadChatAttachment(file)}
+            onReactMessage={handleReactMessage}
+            onTogglePinMessage={handleTogglePinMessage}
+            onRecallMessage={handleRecallMessage}
+            onForwardMessage={(msg) => {
+              setForwardingMsg(msg);
+              setForwardTargets([]);
+            }}
           />
 
           <CustomerDevicePanel
@@ -455,26 +694,33 @@ function CSKHContent() {
                   selectedProductInfo.deviceName || selectedProductInfo.modelName
                 }`;
 
-                const newMsg = {
+                const newMsg: TicketMessage = {
                   id: tempId,
                   clientTempId: tempId,
-                  sender: "CSKH" as const,
+                  senderId: currentStaff.id,
+                  senderName: currentStaff.fullName,
+                  sender: "CSKH",
                   senderRole: "CSKH",
                   text: msgText,
                   message: msgText,
+                  content: msgText,
                   time: timeStr,
                   createdAt: now.toISOString(),
                   selectedDevice: selectedProductInfo,
+                  metadata: { selectedDevice: selectedProductInfo },
                 };
 
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
                   wsRef.current.send(
                     JSON.stringify({
-                      type: "SEND_MESSAGE",
-                      ticketId: currentTicket.id,
-                      sender: "CSKH",
-                      text: msgText,
-                      selectedDevice: selectedProductInfo,
+                      type: "SEND_CONVERSATION_MESSAGE",
+                      conversationId: currentTicket.id,
+                      senderId: currentStaff.id,
+                      senderRole: "CSKH",
+                      senderName: currentStaff.fullName,
+                      content: msgText,
+                      messageType: "DEVICE_SNAPSHOT",
+                      metadata: { selectedDevice: selectedProductInfo },
                       clientTempId: tempId,
                     })
                   );
@@ -483,11 +729,11 @@ function CSKHContent() {
                 setTickets((prev) =>
                   prev.map((t) =>
                     t.id === currentTicket.id
-                      ? { ...t, messages: deduplicateTicketMessages([...t.messages, newMsg]) }
+                      ? { ...t, messages: mergeTicketMessages(t.messages, newMsg) }
                       : t
                   )
                 );
-                toast.success(`Đã gửi thẻ thông tin sản phẩm "${selectedProductInfo.deviceName || selectedProductInfo.modelName}" vào chat!`);
+                toast.success(`Đã gửi thẻ sản phẩm "${selectedProductInfo.deviceName || selectedProductInfo.modelName}"`);
               }
             }}
           />
@@ -507,18 +753,77 @@ function CSKHContent() {
           adminReplyInput={adminReplyInput}
           onAdminReplyInputChange={setAdminReplyInput}
           onSendAdminResponse={handleSendAdminResponse}
-          onOpenCreateModal={() => toast.info("Phiếu yêu cầu mới được gửi trực tiếp từ ứng dụng Mobile của khách hàng.")}
+          onOpenCreateModal={() => toast.info("Phiếu yêu cầu mới được gửi trực tiếp từ ứng dụng của khách hàng.")}
         />
       )}
 
-      {zoomImage.isOpen && (
-        <ImageZoomModal
-          isOpen={zoomImage.isOpen}
-          imageUrl={zoomImage.url}
-          altText={zoomImage.title}
-          title={zoomImage.title}
-          onClose={() => setZoomImage({ isOpen: false, url: "", title: "" })}
-        />
+      {/* Forward Message Modal */}
+      {forwardingMsg && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setForwardingMsg(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <Forward className="w-4 h-4 text-[#0068FF]" />
+                Chuyển tiếp tin nhắn
+              </h3>
+              <button type="button" onClick={() => setForwardingMsg(null)} className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-64 overflow-y-auto space-y-1.5">
+              {tickets
+                .filter((t) => t.id.startsWith("cskh-"))
+                .map((t) => {
+                  const selected = forwardTargets.includes(t.id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() =>
+                        setForwardTargets((prev) =>
+                          selected ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      className={`w-full p-2 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        selected
+                          ? "border-[#0068FF] bg-[#0068FF]/10"
+                          : "border-slate-200 dark:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ChatUserAvatar name={t.customerName} avatarUrl={t.customerAvatar} size={34} />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{t.customerName}</div>
+                          <div className="text-[10.5px] text-slate-400">{t.customerPhone}</div>
+                        </div>
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-full flex items-center justify-center border ${
+                          selected ? "bg-[#0068FF] border-[#0068FF] text-white" : "border-slate-300"
+                        }`}
+                      >
+                        {selected && <Check className="w-3 h-3" />}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+            <button
+              type="button"
+              disabled={forwardTargets.length === 0 || forwarding}
+              onClick={handleSubmitForward}
+              className="w-full py-2 rounded-xl bg-[#0068FF] hover:bg-[#0055D4] disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+            >
+              {forwarding ? "Đang chuyển tiếp..." : `Chuyển tiếp (${forwardTargets.length})`}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -526,7 +831,7 @@ function CSKHContent() {
 
 export default function CSKHPage() {
   return (
-    <Suspense fallback={<div className="p-4 text-xs text-slate-500 font-mono">Đang tải trung tâm CSKH...</div>}>
+    <Suspense fallback={<div className="p-4 text-xs text-slate-500">Đang tải trung tâm CSKH...</div>}>
       <CSKHContent />
     </Suspense>
   );

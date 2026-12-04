@@ -105,8 +105,8 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
         setState(() {
           _isSubmitting = false;
           _errorMsg = AppTheme.tr(
-            "Lỗi kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.",
-            "Server connection error. Please check your network and retry.",
+            "Không có kết nối mạng. Vui lòng kiểm tra và thử lại.",
+            "Connection error. Please check your network and retry.",
           );
         });
       }

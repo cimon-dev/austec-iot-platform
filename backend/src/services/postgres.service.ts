@@ -559,7 +559,7 @@ export class PostgresService {
         tls_enabled BOOLEAN DEFAULT TRUE,
         keep_alive_seconds INT DEFAULT 60,
         company_name VARCHAR(255) DEFAULT 'CÔNG TY CỔ PHẦN CÔNG NGHỆ AUSTEC',
-        hotline VARCHAR(50) DEFAULT '1900 6868',
+        hotline VARCHAR(50) DEFAULT '0944333000',
         support_email VARCHAR(255) DEFAULT 'support@austec.vn',
         timezone VARCHAR(100) DEFAULT 'Asia/Ho_Chi_Minh (GMT+7)',
         updated_at VARCHAR(50),
@@ -677,6 +677,29 @@ export class PostgresService {
     `;
 
     await this.pool.query(ddl);
+
+    // Chat v2 rich-messaging columns (PgBouncer-safe single-statement ALTERs)
+    const chatMigrations = [
+      `ALTER TABLE chat_participants ADD COLUMN IF NOT EXISTS conversation_alias VARCHAR(120)`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_id INT`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_snapshot JSONB`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reactions JSONB DEFAULT '{}'::jsonb`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT FALSE`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS pinned_by VARCHAR(100)`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS pinned_by_name VARCHAR(255)`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS pinned_at VARCHAR(50)`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_recalled BOOLEAN DEFAULT FALSE`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS recalled_at VARCHAR(50)`,
+      `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS forwarded_from JSONB`,
+      `CREATE INDEX IF NOT EXISTS idx_chat_msg_pinned ON chat_messages(conversation_id, is_pinned) WHERE is_pinned = TRUE`,
+    ];
+    for (const stmt of chatMigrations) {
+      try {
+        await this.pool.query(stmt);
+      } catch (migErr: any) {
+        console.warn('[PostgresService] Chat migration skipped:', migErr.message);
+      }
+    }
 
     // Nâng cấp tự động 1 lần cho mọi mật khẩu plaintext cũ còn sót trong DB sang bcrypt
     try {

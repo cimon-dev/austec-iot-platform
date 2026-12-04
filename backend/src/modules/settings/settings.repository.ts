@@ -21,7 +21,7 @@ export class SettingsRepository {
         tls_enabled BOOLEAN DEFAULT TRUE,
         keep_alive_seconds INT DEFAULT 60,
         company_name VARCHAR(255) DEFAULT 'CÔNG TY CỔ PHẦN CÔNG NGHỆ AUSTEC',
-        hotline VARCHAR(50) DEFAULT '1900 6868',
+        hotline VARCHAR(50) DEFAULT '0944333000',
         support_email VARCHAR(255) DEFAULT 'support@austec.vn',
         timezone VARCHAR(100) DEFAULT 'Asia/Ho_Chi_Minh (GMT+7)',
         updated_at VARCHAR(50),
@@ -77,7 +77,7 @@ export class SettingsRepository {
         tlsEnabled: true,
         keepAliveSeconds: 60,
         companyName: 'CÔNG TY CỔ PHẦN CÔNG NGHỆ AUSTEC',
-        hotline: '1900 6868',
+        hotline: '0944333000',
         supportEmail: 'support@austec.vn',
         timezone: 'Asia/Ho_Chi_Minh (GMT+7)',
       };

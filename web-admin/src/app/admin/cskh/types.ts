@@ -1,8 +1,13 @@
 export interface TicketMessage {
   id?: any;
   clientTempId?: string;
+  conversationId?: string;
+  senderId?: string;
+  senderName?: string;
+  senderAvatar?: string | null;
   sender: "CUSTOMER" | "CSKH" | string;
   senderRole?: string;
+  messageType?: string;
   text: string;
   message?: string;
   content?: string;
@@ -11,6 +16,16 @@ export interface TicketMessage {
   hasSnapshot?: boolean;
   attachmentUrls?: string[];
   images?: string[];
+  attachments?: any[];
+  metadata?: Record<string, any>;
+  replyToId?: number | null;
+  replySnapshot?: Record<string, any> | null;
+  reactions?: Record<string, string[]>;
+  isPinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedByName?: string | null;
+  isRecalled?: boolean;
+  forwardedFrom?: { senderName?: string; conversationTitle?: string } | null;
   selectedDevice?: {
     isOwned: boolean;
     hardwareId?: string;
@@ -38,8 +53,11 @@ export interface TechnicalSnapshot {
 
 export interface Ticket {
   id: string;
+  customerId?: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
+  customerAvatar?: string | null;
   hardwareId: string;
   deviceName: string;
   subject: string;
@@ -61,7 +79,7 @@ export interface Ticket {
     activationDate?: string;
   };
   messages: TicketMessage[];
-  technicalSnapshot: TechnicalSnapshot;
+  technicalSnapshot?: TechnicalSnapshot;
 }
 
 export interface SupportRequestTicket {

@@ -238,7 +238,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                           ),
                           const SizedBox(height: 2),
                           const Text(
-                            "Đang tải lên hệ thống lưu trữ an toàn...",
+                            "Đang xử lý tệp đính kèm...",
                             style: TextStyle(color: AppTheme.textMuted, fontSize: 10.5),
                           ),
                         ],
@@ -304,7 +304,7 @@ class _AttachmentSelectionSheetState extends State<AttachmentSelectionSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              "Đính kèm thông số kỹ thuật thiết bị (Snapshot)",
+                              "Đính kèm thông tin thiết bị",
                               style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold),
                             ),
                             Text(

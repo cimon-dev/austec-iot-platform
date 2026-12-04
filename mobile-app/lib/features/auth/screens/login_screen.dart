@@ -5,8 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/services/auth_service.dart';
-import '../../../core/services/biometric_auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
+import '../../../core/widgets/brand_auth_logos.dart';
 import '../../devices/screens/orbital_hub_screen.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
@@ -24,10 +24,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _rememberMe = true;
-  String? _loadingAction; // 'password' | 'google' | 'apple' | 'biometric'
+  String? _loadingAction; // 'password' | 'google' | 'apple'
   String? _loadingStage;
-  bool _biometricAvailable = false;
-  bool _biometricEnabled = false;
   String? _errorMessage;
 
   bool get _isLoading => _loadingAction != null;
@@ -37,7 +35,6 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _loadLastIdentifier();
-    _loadBiometricStatus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(milliseconds: 1500), () {
         if (mounted) {
@@ -45,17 +42,6 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       });
     });
-  }
-
-  Future<void> _loadBiometricStatus() async {
-    final hw = await BiometricAuthService().isHardwareAvailable();
-    final enabled = await BiometricAuthService().isEnabled();
-    if (mounted) {
-      setState(() {
-        _biometricAvailable = hw;
-        _biometricEnabled = enabled;
-      });
-    }
   }
 
   Future<void> _loadLastIdentifier() async {
@@ -201,39 +187,6 @@ class _LoginScreenState extends State<LoginScreen> {
         _loadingStage = null;
         _errorMessage = res.error ??
             AppTheme.tr('Đăng nhập bằng Apple thất bại', 'Apple sign-in failed');
-      });
-    }
-  }
-
-  Future<void> _handleBiometricLogin() async {
-    if (_isLoading) return;
-    setState(() {
-      _loadingAction = 'biometric';
-      _loadingStage = AppTheme.tr('Đang xác thực sinh trắc học...', 'Authenticating...');
-      _errorMessage = null;
-    });
-
-    final res = await AuthService().biometricLogin();
-
-    if (!mounted) return;
-    if (res.success) {
-      await _finishSuccessfulAuth(
-        res,
-        fallbackSuccessMsg: AppTheme.tr(
-          'Xác thực sinh trắc học thành công!',
-          'Biometric sign-in successful!',
-        ),
-        toastColor: AppTheme.cyanAccent,
-      );
-    } else {
-      setState(() {
-        _loadingAction = null;
-        _loadingStage = null;
-        _errorMessage = res.error ??
-            AppTheme.tr(
-              'Xác thực sinh trắc học không thành công',
-              'Biometric authentication failed',
-            );
       });
     }
   }
@@ -585,11 +538,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           color: accent,
                                         ),
                                       )
-                                    : const Icon(
-                                        Icons.g_mobiledata_rounded,
-                                        color: Color(0xFF4285F4),
-                                        size: 26,
-                                      ),
+                                    : const GoogleBrandLogo(size: 20),
                                 label: Text(
                                   _loadingAction == 'google'
                                       ? (_loadingStage ??
@@ -630,10 +579,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                             color: isDark ? Colors.black : Colors.white,
                                           ),
                                         )
-                                      : Icon(
-                                          Icons.apple_rounded,
+                                      : AppleBrandLogo(
                                           color: isDark ? Colors.black : Colors.white,
-                                          size: 22,
+                                          size: 20,
                                         ),
                                   label: Text(
                                     _loadingAction == 'apple'
@@ -647,58 +595,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                       color: isDark ? Colors.black : Colors.white,
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-
-                            if (_biometricAvailable) ...[
-                              const SizedBox(height: AppSpacing.md),
-                              SizedBox(
-                                height: 44,
-                                child: OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: textPrimary,
-                                    side: BorderSide(
-                                      color: _biometricEnabled ? accent : hairline,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(AppRadius.control),
-                                    ),
-                                  ),
-                                  onPressed: _isLoading ? null : _handleBiometricLogin,
-                                  icon: _loadingAction == 'biometric'
-                                      ? SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: accent,
-                                          ),
-                                        )
-                                      : Icon(
-                                          Icons.fingerprint_rounded,
-                                          color: _biometricEnabled ? accent : textSecondary,
-                                          size: 20,
-                                        ),
-                                  label: Text(
-                                    _loadingAction == 'biometric'
-                                        ? (_loadingStage ??
-                                            AppTheme.tr('Đang xác thực...', 'Authenticating...'))
-                                        : (_biometricEnabled
-                                            ? AppTheme.tr(
-                                                'Đăng nhập nhanh bằng Vân tay / FaceID',
-                                                'Quick sign in with Biometrics / FaceID',
-                                              )
-                                            : AppTheme.tr(
-                                                'Đăng nhập bằng sinh trắc học',
-                                                'Sign in with Biometrics',
-                                              )),
-                                    style: TextStyle(
-                                      color: textPrimary,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ),

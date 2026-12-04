@@ -45,8 +45,9 @@ class ApiClient {
       ? path
       : `${baseUrl}${path.startsWith("/") ? "" : "/"}${path}`;
 
+    const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...getAuthHeaderRecord(extra?.stepUpToken),
       ...(options.headers as Record<string, string>),
       ...(extra?.headers || {}),
@@ -72,11 +73,11 @@ class ApiClient {
 
       const json = await response.json().catch(() => ({
         success: response.ok,
-        error: `Lỗi kết nối máy chủ (HTTP ${response.status})`,
+        error: "Không thể xử lý yêu cầu. Vui lòng thử lại.",
       }));
 
       if (!response.ok && !json.error) {
-        json.error = `HTTP error ${response.status}`;
+        json.error = "Không thể xử lý yêu cầu. Vui lòng thử lại.";
       }
 
       return json;
@@ -84,7 +85,7 @@ class ApiClient {
       console.error(`[ApiClient Error] ${path}:`, error.message);
       return {
         success: false,
-        error: error.message || "Không thể kết nối đến máy chủ",
+        error: "Không có kết nối mạng. Vui lòng thử lại.",
       };
     }
   }
@@ -140,11 +141,40 @@ class ApiClient {
     );
   }
 
+  public async patch<T = any>(
+    path: string,
+    body?: any,
+    extra?: ApiRequestOptions
+  ): Promise<ApiResponse<T>> {
+    return this.request<T>(
+      path,
+      {
+        method: "PATCH",
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      extra
+    );
+  }
+
   public async delete<T = any>(
     path: string,
     extra?: ApiRequestOptions
   ): Promise<ApiResponse<T>> {
     return this.request<T>(path, { method: "DELETE" }, extra);
+  }
+
+  public async uploadFile(
+    file: File,
+    endpoint: string = "/api/upload/file",
+    folder?: string
+  ): Promise<ApiResponse<{ url: string; filename?: string; size?: number; mimeType?: string; mediaType?: string }>> {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (folder) formData.append("folder", folder);
+    return this.request(endpoint, {
+      method: "POST",
+      body: formData,
+    });
   }
 }
 

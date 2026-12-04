@@ -49,6 +49,20 @@ export class SettingsController {
       .trim()
       .replace(/\/+$/, '');
 
+    let dynamicHotline = (process.env.SUPPORT_HOTLINE || '').trim();
+    if (!dynamicHotline) {
+      try {
+        const dbSettings = await this.settingsService.getSettings();
+        const dbHotline = (dbSettings?.hotline || '').trim();
+        if (dbHotline && dbHotline !== '1900 6868') {
+          dynamicHotline = dbHotline;
+        }
+      } catch (_) {}
+    }
+    if (!dynamicHotline) {
+      dynamicHotline = '0944333000';
+    }
+
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
       success: true,
@@ -65,7 +79,7 @@ export class SettingsController {
         rtspPort,
       },
       support: {
-        hotline: (process.env.SUPPORT_HOTLINE || '0984806086').trim(),
+        hotline: dynamicHotline,
         email: (process.env.SUPPORT_EMAIL || 'austecgreentechnology@gmail.com').trim(),
         privacyUrl: (process.env.PRIVACY_POLICY_URL || `${webBaseUrl}/privacy`).trim(),
         termsUrl: (process.env.TERMS_OF_SERVICE_URL || `${webBaseUrl}/terms`).trim(),
@@ -76,7 +90,7 @@ export class SettingsController {
         androidUrl: (process.env.PLAY_STORE_URL || 'https://play.google.com/store/apps/details?id=vn.austec.smarthome.app').trim(),
         iosUrl: (process.env.APP_STORE_URL || '').trim(),
         minSupportedVersion: (process.env.APP_MIN_VERSION || '2.0.0').trim(),
-        latestVersion: (process.env.APP_LATEST_VERSION || '2.18.0').trim(),
+        latestVersion: (process.env.APP_LATEST_VERSION || '2.19.0').trim(),
       },
     });
   }

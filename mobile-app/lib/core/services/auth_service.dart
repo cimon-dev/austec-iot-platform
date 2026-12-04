@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../models/user_model.dart';
 import '../constants/api_config.dart';
-import 'biometric_auth_service.dart';
+import '../network/api_client.dart';
 import 'iot_gateway_client.dart';
 
 class AuthResult {
@@ -199,7 +199,7 @@ class AuthService {
       ).timeout(const Duration(seconds: 30));
 
       if (res.body.isEmpty) {
-        return AuthResult(success: false, error: 'Máy chủ phản hồi rỗng (HTTP ${res.statusCode})');
+        return AuthResult(success: false, error: 'Không nhận được phản hồi. Vui lòng thử lại.');
       }
 
       final data = jsonDecode(res.body);
@@ -211,11 +211,6 @@ class AuthService {
         );
         IoTGatewayClient().clearAllDevices();
         await _saveSession(tokenStr, userObj);
-        await BiometricAuthService().syncTokenIfEnabled(
-          token: tokenStr,
-          identifier: userObj.email.isNotEmpty ? userObj.email : userObj.phoneNumber,
-          displayName: userObj.fullName,
-        );
         return AuthResult(
           success: true,
           message: data['message']?.toString() ?? 'Đăng nhập thành công!',
@@ -232,12 +227,12 @@ class AuthService {
       if (errStr.contains('TimeoutException')) {
         return AuthResult(
           success: false,
-          error: 'Kết nối máy chủ bị quá hạn (Cloud đang khởi động). Vui lòng thử lại sau vài giây.',
+          error: 'Kết nối chậm. Vui lòng thử lại sau giây lát.',
         );
       }
       return AuthResult(
         success: false,
-        error: 'Không thể kết nối tới máy chủ ($_baseUrl). Vui lòng kiểm tra mạng.',
+        error: 'Không có kết nối mạng. Vui lòng kiểm tra Wi-Fi/4G và thử lại.',
       );
     }
   }
@@ -284,7 +279,7 @@ class AuthService {
         return AuthResult(
           success: false,
           error:
-              'Máy chủ chưa bật đăng nhập Google (GOOGLE_WEB_CLIENT_ID). Vui lòng thử lại sau hoặc dùng mật khẩu.',
+              'Đăng nhập Google tạm thời chưa khả dụng. Vui lòng thử lại sau hoặc dùng mật khẩu.',
         );
       }
 
@@ -292,7 +287,7 @@ class AuthService {
       if (webClientId.isEmpty) {
         return AuthResult(
           success: false,
-          error: 'Ứng dụng chưa có mã định danh Google OAuth (GOOGLE_WEB_CLIENT_ID).',
+          error: 'Đăng nhập Google tạm thời chưa khả dụng.',
         );
       }
 
@@ -309,8 +304,7 @@ class AuthService {
       if (idToken == null || idToken.isEmpty) {
         return AuthResult(
           success: false,
-          error:
-              'Không lấy được Google ID Token. Kiểm tra lại Android OAuth Client (Package Name: vn.austec.smarthome.app + SHA-1) trên Google Cloud Console.',
+          error: 'Không thể xác thực tài khoản Google. Vui lòng thử lại.',
         );
       }
 
@@ -333,11 +327,6 @@ class AuthService {
         );
         IoTGatewayClient().clearAllDevices();
         await _saveSession(tokenStr, userObj);
-        await BiometricAuthService().syncTokenIfEnabled(
-          token: tokenStr,
-          identifier: userObj.email,
-          displayName: userObj.fullName,
-        );
         return AuthResult(
           success: true,
           message: data['isNewUser'] == true
@@ -351,7 +340,8 @@ class AuthService {
         error: data['error']?.toString() ?? 'Xác thực Google thất bại.',
       );
     } catch (e) {
-      return AuthResult(success: false, error: 'Lỗi đăng nhập Google: $e');
+      debugPrint('[AuthService] Google login error: $e');
+      return AuthResult(success: false, error: 'Không thể đăng nhập bằng Google. Vui lòng thử lại.');
     }
   }
 
@@ -387,7 +377,7 @@ class AuthService {
       if (identityToken == null || identityToken.isEmpty) {
         return AuthResult(
           success: false,
-          error: 'Không lấy được mã xác thực từ Apple (identityToken).',
+          error: 'Không thể xác thực tài khoản Apple. Vui lòng thử lại.',
         );
       }
 
@@ -418,11 +408,6 @@ class AuthService {
         );
         IoTGatewayClient().clearAllDevices();
         await _saveSession(tokenStr, userObj);
-        await BiometricAuthService().syncTokenIfEnabled(
-          token: tokenStr,
-          identifier: userObj.email,
-          displayName: userObj.fullName,
-        );
         return AuthResult(
           success: true,
           message: data['isNewUser'] == true
@@ -439,9 +424,10 @@ class AuthService {
       if (e.code == AuthorizationErrorCode.canceled) {
         return AuthResult(success: false, error: 'Bạn đã hủy đăng nhập bằng Apple.');
       }
-      return AuthResult(success: false, error: 'Lỗi xác thực Apple: ${e.message}');
+      return AuthResult(success: false, error: 'Không thể đăng nhập bằng Apple. Vui lòng thử lại.');
     } catch (e) {
-      return AuthResult(success: false, error: 'Lỗi đăng nhập Apple: $e');
+      debugPrint('[AuthService] Apple login error: $e');
+      return AuthResult(success: false, error: 'Không thể đăng nhập bằng Apple. Vui lòng thử lại.');
     }
   }
 
@@ -465,11 +451,12 @@ class AuthService {
         }),
       ).timeout(const Duration(seconds: 20));
       if (res.body.isEmpty) {
-        return {'success': false, 'error': 'Máy chủ phản hồi rỗng (HTTP ${res.statusCode})'};
+        return {'success': false, 'error': 'Không nhận được phản hồi. Vui lòng thử lại.'};
       }
       return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi gửi mã OTP đăng ký: $e'};
+      debugPrint('[AuthService] requestRegisterOtp error: $e');
+      return {'success': false, 'error': 'Không thể gửi mã OTP. Vui lòng thử lại.'};
     }
   }
 
@@ -508,7 +495,7 @@ class AuthService {
       ).timeout(const Duration(seconds: 30));
 
       if (res.body.isEmpty) {
-        return AuthResult(success: false, error: 'Máy chủ phản hồi rỗng (HTTP ${res.statusCode})');
+        return AuthResult(success: false, error: 'Không nhận được phản hồi. Vui lòng thử lại.');
       }
 
       final data = jsonDecode(res.body);
@@ -531,15 +518,16 @@ class AuthService {
         );
       }
     } catch (e) {
+      debugPrint('[AuthService] register error: $e');
       if (e.toString().contains('TimeoutException')) {
         return AuthResult(
           success: false,
-          error: 'Máy chủ phản hồi quá thời gian chờ. Vui lòng thử lại sau vài giây.',
+          error: 'Kết nối chậm. Vui lòng thử lại sau giây lát.',
         );
       }
       return AuthResult(
         success: false,
-        error: 'Lỗi kết nối máy chủ khi đăng ký tài khoản: $e',
+        error: 'Không có kết nối mạng. Vui lòng thử lại.',
       );
     }
   }
@@ -551,56 +539,6 @@ class AuthService {
       return prefs.getString('austec_last_identifier');
     } catch (_) {
       return null;
-    }
-  }
-
-  /// Đăng nhập nhanh bằng Sinh trắc học thực tế (Vân tay / FaceID + Secure Storage + kiểm tra live /api/auth/me)
-  Future<AuthResult> biometricLogin() async {
-    final bioRes = await BiometricAuthService().authenticateAndReadToken();
-    if (!bioRes.success || bioRes.token == null) {
-      return AuthResult(
-        success: false,
-        error: bioRes.error ?? 'Xác thực sinh trắc học không thành công.',
-      );
-    }
-
-    try {
-      final res = await http.get(
-        Uri.parse('$_baseUrl/api/auth/me'),
-        headers: {'Authorization': 'Bearer ${bioRes.token}'},
-      ).timeout(const Duration(seconds: 15));
-
-      if (res.statusCode == 401) {
-        await BiometricAuthService().disable();
-        return AuthResult(
-          success: false,
-          error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại bằng Mật khẩu hoặc Google.',
-        );
-      }
-
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data['success'] == true && data['user'] is Map) {
-          final userObj = UserModel.fromJson(
-            Map<String, dynamic>.from(data['user'] as Map),
-            token: bioRes.token,
-          );
-          IoTGatewayClient().clearAllDevices();
-          await _saveSession(bioRes.token!, userObj);
-          return AuthResult(
-            success: true,
-            message: 'Đăng nhập bằng sinh trắc học thành công!',
-            user: userObj,
-          );
-        }
-      }
-
-      return AuthResult(
-        success: false,
-        error: 'Không thể xác minh phiên đăng nhập với máy chủ.',
-      );
-    } catch (e) {
-      return AuthResult(success: false, error: 'Lỗi kết nối máy chủ: $e');
     }
   }
 
@@ -683,7 +621,8 @@ class AuthService {
       ).timeout(const Duration(seconds: 15));
       return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] forgotPasswordOptions error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 
@@ -766,7 +705,8 @@ class AuthService {
       }
       return {'success': false, 'error': data['error'] ?? 'Đổi mật khẩu thất bại!'};
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] changePassword error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 
@@ -807,7 +747,8 @@ class AuthService {
         return {'success': false, 'error': data['error'] ?? 'Cập nhật thất bại!'};
       }
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] updateProfile error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 
@@ -841,7 +782,8 @@ class AuthService {
       }
       return {'success': false, 'error': data['error'] ?? 'Không thể cập nhật liên hệ.'};
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] updateContact error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 
@@ -853,7 +795,7 @@ class AuthService {
       if (cfg.loadedFromServer && !cfg.googleAuthEnabled) {
         return {
           'success': false,
-          'error': 'Hệ thống chưa bật liên kết Google OAuth.',
+          'error': 'Liên kết Google tạm thời chưa khả dụng.',
         };
       }
       final googleSignIn = _buildGoogleSignIn(cfg);
@@ -864,7 +806,7 @@ class AuthService {
       }
       final auth = await account.authentication;
       if (auth.idToken == null || auth.idToken!.isEmpty) {
-        return {'success': false, 'error': 'Không lấy được Google ID Token.'};
+        return {'success': false, 'error': 'Không thể xác thực tài khoản Google.'};
       }
 
       final res = await http.post(
@@ -914,32 +856,23 @@ class AuthService {
       }
       return {'success': false, 'error': data['error'] ?? 'Không thể hủy liên kết Google.'};
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] unlinkGoogle error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 
   Future<String?> uploadAvatar(List<int> fileBytes, String filename) async {
     try {
-      final request = http.MultipartRequest(
-        'POST',
-        Uri.parse('$_baseUrl/api/upload/image'),
-      );
-      request.headers['Authorization'] = 'Bearer ${_token ?? ""}';
-      request.files.add(http.MultipartFile.fromBytes(
-        'file',
-        fileBytes,
+      final res = await ApiClient().uploadMultipart(
+        '/api/upload/image',
+        fileBytes: fileBytes,
         filename: filename,
-      ));
-
-      final streamedRes = await request.send().timeout(const Duration(seconds: 25));
-      final res = await http.Response.fromStream(streamedRes);
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data['success'] == true && data['url'] != null) {
-          final newAvatarUrl = data['url'].toString();
-          await updateProfile(avatarUrl: newAvatarUrl);
-          return newAvatarUrl;
-        }
+        fields: {'folder': 'avatars'},
+      );
+      if (res.success && res.data is Map && res.data['url'] != null) {
+        final newAvatarUrl = res.data['url'].toString();
+        await updateProfile(avatarUrl: newAvatarUrl);
+        return newAvatarUrl;
       }
     } catch (e) {
       debugPrint('[AuthService] Lỗi upload avatar: $e');
@@ -966,12 +899,11 @@ class AuthService {
       ).timeout(const Duration(seconds: 20));
 
       if (res.body.isEmpty) {
-        return {'success': false, 'error': 'Máy chủ phản hồi rỗng (HTTP ${res.statusCode})'};
+        return {'success': false, 'error': 'Không nhận được phản hồi. Vui lòng thử lại.'};
       }
 
       final data = jsonDecode(res.body);
       if (res.statusCode == 200 && data['success'] == true) {
-        await BiometricAuthService().disable();
         await logout();
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -988,7 +920,8 @@ class AuthService {
         };
       }
     } catch (e) {
-      return {'success': false, 'error': 'Lỗi kết nối máy chủ: $e'};
+      debugPrint('[AuthService] deleteAccount error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
     }
   }
 

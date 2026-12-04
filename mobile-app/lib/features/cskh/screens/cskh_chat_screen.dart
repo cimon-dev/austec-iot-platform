@@ -22,7 +22,7 @@ class CskhChatScreen extends StatelessWidget {
     final cskhConv = ConversationItem(
       id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
       type: 'CSKH',
-      title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
+      title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC',
       avatarUrl: '',
       lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
     );

@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/widgets/brand_auth_logos.dart';
 import '../../auth/auth.dart';
 
 class UserProfileScreen extends StatefulWidget {
@@ -76,7 +77,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         if (newUrl != null) {
           _showSnack("Đã cập nhật ảnh đại diện thành công!");
         } else {
-          _showSnack("Không thể tải ảnh đại diện lên máy chủ.", isError: true);
+          _showSnack(AppTheme.tr("Không thể cập nhật ảnh đại diện.", "Unable to update profile photo."), isError: true);
         }
       }
     } catch (e) {
@@ -538,11 +539,11 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF4285F4).withValues(alpha: 0.14),
+                      color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white,
                       borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: cardBorder),
                     ),
-                    child: const Icon(Icons.g_mobiledata_rounded,
-                        color: Color(0xFF4285F4), size: 28),
+                    child: const Center(child: GoogleBrandLogo(size: 22)),
                   ),
                   const SizedBox(width: 12),
                   Expanded(

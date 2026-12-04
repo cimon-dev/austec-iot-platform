@@ -129,8 +129,8 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
         setState(() {
           _isLoading = false;
           _errorMsg = AppTheme.tr(
-            'Không thể tải danh sách phiếu hỗ trợ (HTTP ${res.statusCode}).',
-            'Unable to load support tickets (HTTP ${res.statusCode}).',
+            'Không thể tải danh sách phiếu hỗ trợ.',
+            'Unable to load support tickets.',
           );
         });
       }
@@ -139,8 +139,8 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
         setState(() {
           _isLoading = false;
           _errorMsg = AppTheme.tr(
-            'Lỗi kết nối máy chủ. Vui lòng thử lại.',
-            'Server connection error. Please try again.',
+            'Không có kết nối mạng. Vui lòng thử lại.',
+            'Connection error. Please try again.',
           );
         });
       }

@@ -3,11 +3,11 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  emoji_picker_flutter
   file_selector_windows
   flutter_blue_plus_winrt
   flutter_secure_storage_windows
   geolocator_windows
-  local_auth_windows
   url_launcher_windows
 )
 

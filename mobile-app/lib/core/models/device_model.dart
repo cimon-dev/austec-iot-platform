@@ -40,11 +40,11 @@ class CategoryMeta {
   String localizedTitle({bool multiline = false}) {
     switch (category) {
       case DeviceCategory.rollerDoor:
-        return AppTheme.tr(multiline ? 'CỬA\nCUỐN' : 'Cửa cuốn', multiline ? 'ROLLER\nDOOR' : 'Roller Door');
+        return AppTheme.tr(multiline ? 'CỬA\nCUỐN' : 'Cửa cuốn', multiline ? 'DOORS' : 'Doors');
       case DeviceCategory.energyManage:
         return AppTheme.tr(multiline ? 'NĂNG\nLƯỢNG' : 'Năng lượng', multiline ? 'ENERGY\nMANAGE' : 'Energy Manage');
       case DeviceCategory.environment:
-        return AppTheme.tr(multiline ? 'MÔI\nTRƯỜNG' : 'Môi trường', multiline ? 'ENVIRON-\nMENT' : 'Environment');
+        return AppTheme.tr(multiline ? 'MÔI\nTRƯỜNG' : 'Môi trường', multiline ? 'ENVIRONMENT' : 'Environment');
       case DeviceCategory.othersControl:
         return AppTheme.tr(multiline ? 'THIẾT BỊ\nKHÁC' : 'Thiết bị khác', multiline ? 'OTHERS\nCONTROL' : 'Others Control');
       case DeviceCategory.dataAnalytics:
@@ -343,34 +343,34 @@ class DeviceItem {
   String get categoryDisplayName {
     switch (category) {
       case DeviceCategory.rollerDoor:
-        return "Cửa Cuốn Austec";
+        return AppTheme.tr("Cửa Cuốn Austec", "Austec Doors");
       case DeviceCategory.energyManage:
-        return "Lưu Điện & Năng Lượng";
+        return AppTheme.tr("Lưu Điện & Năng Lượng", "Energy & UPS");
       case DeviceCategory.environment:
-        return "Cảm Biến Môi Trường";
+        return AppTheme.tr("Cảm Biến Môi Trường", "Environment Sensors");
       case DeviceCategory.othersControl:
-        return "Thiết Bị Khác";
+        return AppTheme.tr("Thiết Bị Khác", "Other Controls");
       case DeviceCategory.dataAnalytics:
-        return "Phân Tích Dữ Liệu";
+        return AppTheme.tr("Phân Tích Dữ Liệu", "Data Analytics");
       case DeviceCategory.lightSwitch:
-        return "Chiếu Sáng & Rơ-le";
+        return AppTheme.tr("Chiếu Sáng & Rơ-le", "Light & Switch");
       case DeviceCategory.camera:
-        return "Camera An Ninh AI";
+        return AppTheme.tr("Camera An Ninh AI", "AI Security Camera");
     }
   }
 
   String get stateSummary {
-    if (!isOnline) return "Ngoại tuyến";
+    if (!isOnline) return AppTheme.tr("Ngoại tuyến", "Offline");
     switch (category) {
       case DeviceCategory.rollerDoor:
         if (isMoving) {
           return movingDirection == 'up'
-              ? "Đang mở ($positionPercent%)..."
-              : "Đang đóng ($positionPercent%)...";
+              ? AppTheme.tr("Đang mở ($positionPercent%)...", "Opening ($positionPercent%)...")
+              : AppTheme.tr("Đang đóng ($positionPercent%)...", "Closing ($positionPercent%)...");
         }
-        if (positionPercent <= 0) return "Đang đóng kín (0%)";
-        if (positionPercent >= 100) return "Mở hoàn toàn (100%)";
-        return "Mở hé $positionPercent%";
+        if (positionPercent <= 0) return AppTheme.tr("Đang đóng kín (0%)", "Closed (0%)");
+        if (positionPercent >= 100) return AppTheme.tr("Mở hoàn toàn (100%)", "Open (100%)");
+        return AppTheme.tr("Mở hé $positionPercent%", "Open $positionPercent%");
 
       case DeviceCategory.energyManage:
         return "${currentPowerKw.toStringAsFixed(2)} kW";
@@ -386,10 +386,12 @@ class DeviceItem {
 
       case DeviceCategory.lightSwitch:
         final activeRelays = subChannels.where((c) => c).length;
-        return isRelayOn ? "$activeRelays RƠ-LE BẬT" : "TẤT CẢ TẮT";
+        return isRelayOn
+            ? AppTheme.tr("$activeRelays RƠ-LE BẬT", "$activeRelays RELAYS ON")
+            : AppTheme.tr("TẤT CẢ TẮT", "ALL OFF");
 
       case DeviceCategory.camera:
-        return isAlarmActive ? "CẢNH BÁO!" : "REC LIVE 4K";
+        return isAlarmActive ? AppTheme.tr("CẢNH BÁO!", "ALERT!") : "REC LIVE 4K";
     }
   }
 

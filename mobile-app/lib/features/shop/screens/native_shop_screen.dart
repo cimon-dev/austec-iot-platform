@@ -173,8 +173,8 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
           _backendProducts = [];
           _isLoading = false;
           _errorMessage = AppTheme.tr(
-            "Không thể tải danh sách sản phẩm từ máy chủ",
-            "Unable to load products from server",
+            "Không thể tải danh sách sản phẩm",
+            "Unable to load products",
           );
         });
       }
@@ -184,8 +184,8 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
           _backendProducts = [];
           _isLoading = false;
           _errorMessage = AppTheme.tr(
-            "Lỗi kết nối máy chủ. Vui lòng thử lại.",
-            "Server connection error. Please try again.",
+            "Không có kết nối mạng. Vui lòng thử lại.",
+            "Connection error. Please try again.",
           );
         });
       }
@@ -230,7 +230,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
       final cskhConv = ConversationItem(
         id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
         type: 'CSKH',
-        title: AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7', 'AUSTEC 24/7 TECHNICAL SUPPORT'),
+        title: AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC', 'AUSTEC TECHNICAL SUPPORT & CSKH'),
         avatarUrl: '',
         lastMessage: AppTheme.tr(
           'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
@@ -593,8 +593,8 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
 
                                     final errMsg = (data is Map ? data['error']?.toString() : null) ??
                                         AppTheme.tr(
-                                          'Không thể đặt hàng (HTTP ${res.statusCode}). Vui lòng thử lại.',
-                                          'Could not place order (HTTP ${res.statusCode}). Please try again.',
+                                          'Không thể đặt hàng. Vui lòng thử lại.',
+                                          'Could not place order. Please try again.',
                                         );
                                     if (modalCtx.mounted) {
                                       setModalState(() {
@@ -607,7 +607,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                                       setModalState(() {
                                         isSubmitting = false;
                                         formError = AppTheme.tr(
-                                          'Mất kết nối máy chủ khi gửi đơn hàng. Vui lòng kiểm tra mạng và thử lại.',
+                                          'Mất kết nối mạng khi gửi đơn hàng. Vui lòng kiểm tra và thử lại.',
                                           'Connection lost while placing order. Please check your network and retry.',
                                         );
                                       });
@@ -1915,7 +1915,7 @@ class _MyOrdersBottomSheetState extends State<_MyOrdersBottomSheet> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _error = AppTheme.tr('Lỗi kết nối máy chủ.', 'Server connection error.');
+          _error = AppTheme.tr('Không có kết nối mạng.', 'Connection error.');
         });
       }
     }
