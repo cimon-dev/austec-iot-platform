@@ -27,6 +27,10 @@ export class GoogleAuthService {
     return (process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
   }
 
+  public static getIosClientId(): string {
+    return (process.env.GOOGLE_IOS_CLIENT_ID || '').trim();
+  }
+
   public static async verifyIdToken(idToken: string): Promise<VerifiedGoogleProfile> {
     const audiences = this.getAllowedClientIds();
     if (audiences.length === 0) {

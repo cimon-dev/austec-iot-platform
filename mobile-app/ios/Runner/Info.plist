@@ -80,10 +80,27 @@
 	<string>Ứng dụng cần quyền Camera để chụp ảnh/video hiện trường và quét mã QR thiết bị Austec.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ứng dụng cần quyền truy cập Thư viện ảnh để chọn ảnh và video đính kèm khi nhắn tin và gửi yêu cầu kỹ thuật.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Ứng dụng cần quyền lưu ảnh chụp màn hình Camera vào Thư viện ảnh của bạn.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ứng dụng cần quyền Microphone để quay video hiện trường kèm âm thanh khi gửi hỗ trợ kỹ thuật.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Ứng dụng sử dụng FaceID / TouchID để đăng nhập nhanh và bảo vệ tài khoản Austec Green Technology.</string>
+	<key>GIDClientID</key>
+	<string>387788814857-psep0h4dd6e65j4tf3kq8b44rporr35n.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>387788814857-dkrc07feq7btlpr5974460tchbc4imqp.apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.387788814857-psep0h4dd6e65j4tf3kq8b44rporr35n</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

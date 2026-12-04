@@ -48,6 +48,7 @@ export class UsersController {
     res.json({
       success: true,
       googleWebClientId: GoogleAuthService.getWebClientId(),
+      googleIosClientId: GoogleAuthService.getIosClientId(),
       googleAuthEnabled: GoogleAuthService.isConfigured(),
       emailOtpEnabled: true,
       emailSmtpConfigured: EmailOtpService.isConfigured(),

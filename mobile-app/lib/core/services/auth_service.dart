@@ -21,6 +21,7 @@ class AuthResult {
 
 class PublicAuthConfig {
   final String googleWebClientId;
+  final String googleIosClientId;
   final bool googleAuthEnabled;
   final bool emailOtpEnabled;
   final bool zaloOtpEnabled;
@@ -28,6 +29,7 @@ class PublicAuthConfig {
 
   const PublicAuthConfig({
     this.googleWebClientId = '',
+    this.googleIosClientId = '',
     this.googleAuthEnabled = false,
     this.emailOtpEnabled = true,
     this.zaloOtpEnabled = false,
@@ -37,6 +39,7 @@ class PublicAuthConfig {
   factory PublicAuthConfig.fromJson(Map<String, dynamic> json) {
     return PublicAuthConfig(
       googleWebClientId: json['googleWebClientId']?.toString() ?? '',
+      googleIosClientId: json['googleIosClientId']?.toString() ?? '',
       googleAuthEnabled: json['googleAuthEnabled'] == true,
       emailOtpEnabled: json['emailOtpEnabled'] != false,
       zaloOtpEnabled: json['zaloOtpEnabled'] == true,
@@ -210,6 +213,23 @@ class AuthService {
     }
   }
 
+  static const String _defaultGoogleIosClientId = String.fromEnvironment(
+    'GOOGLE_IOS_CLIENT_ID',
+    defaultValue: '387788814857-psep0h4dd6e65j4tf3kq8b44rporr35n.apps.googleusercontent.com',
+  );
+
+  GoogleSignIn _buildGoogleSignIn(PublicAuthConfig cfg) {
+    final bool isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final String? iosClientId = isIos
+        ? (cfg.googleIosClientId.isNotEmpty ? cfg.googleIosClientId : _defaultGoogleIosClientId)
+        : null;
+    return GoogleSignIn(
+      scopes: const ['email', 'profile'],
+      clientId: iosClientId,
+      serverClientId: cfg.googleWebClientId,
+    );
+  }
+
   /// Đăng nhập / Đăng ký nhanh bằng Google (Gmail OAuth)
   Future<AuthResult> signInWithGoogle() async {
     try {
@@ -222,10 +242,7 @@ class AuthService {
         );
       }
 
-      final googleSignIn = GoogleSignIn(
-        scopes: const ['email', 'profile'],
-        serverClientId: cfg.googleWebClientId,
-      );
+      final googleSignIn = _buildGoogleSignIn(cfg);
 
       await googleSignIn.signOut();
       final account = await googleSignIn.signIn();
@@ -693,10 +710,7 @@ class AuthService {
           'error': 'Hệ thống chưa cấu hình GOOGLE_WEB_CLIENT_ID trong backend/.env.',
         };
       }
-      final googleSignIn = GoogleSignIn(
-        scopes: const ['email', 'profile'],
-        serverClientId: cfg.googleWebClientId,
-      );
+      final googleSignIn = _buildGoogleSignIn(cfg);
       await googleSignIn.signOut();
       final account = await googleSignIn.signIn();
       if (account == null) {
