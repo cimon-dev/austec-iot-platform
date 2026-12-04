@@ -109,7 +109,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     const Icon(Icons.precision_manufacturing_rounded, color: AppTheme.cyanAccent, size: 22),
                     const SizedBox(width: 8),
                     Text(
-                      "Chọn thiết bị cần tư vấn / hỗ trợ",
+                      AppTheme.tr("Chọn thiết bị cần tư vấn / hỗ trợ", "Select device for support"),
                       style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                   ],
@@ -122,7 +122,25 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
             ),
             const SizedBox(height: 10),
             Expanded(
-              child: ListView.separated(
+              child: _systemDevices.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.devices_other_rounded, size: 42, color: subCol.withValues(alpha: 0.5)),
+                          const SizedBox(height: 10),
+                          Text(
+                            AppTheme.tr(
+                              'Bạn chưa có thiết bị nào được ghép nối',
+                              'No paired devices found on your account',
+                            ),
+                            style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.w600),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
                 itemCount: _systemDevices.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
                 itemBuilder: (c, i) {
@@ -258,7 +276,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
           ),
           const SizedBox(height: 16),
           Text(
-            "TÙY CHỌN ĐÍNH KÈM",
+            AppTheme.tr("TÙY CHỌN ĐÍNH KÈM", "ATTACHMENT OPTIONS"),
             style: TextStyle(color: subCol, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
           ),
           const SizedBox(height: 14),
@@ -278,7 +296,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
                   ),
                   const SizedBox(width: 12),
-                  Text(_uploadStatus ?? "Đang tải lên...", style: TextStyle(color: textCol, fontSize: 12)),
+                  Text(_uploadStatus ?? AppTheme.tr("Đang tải lên...", "Uploading..."), style: TextStyle(color: textCol, fontSize: 12)),
                 ],
               ),
             ),
@@ -312,7 +330,7 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Tài liệu / Tệp tin", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
+                        Text(AppTheme.tr("Tài liệu / Tệp tin", "Documents & Files"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 2),
                         const Text("PDF, Word, Excel, ZIP...", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                       ],
@@ -352,9 +370,9 @@ class _FileAndDeviceSheetState extends State<FileAndDeviceSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Thông tin thiết bị tư vấn", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
+                        Text(AppTheme.tr("Thông tin thiết bị tư vấn", "Share Device Info"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 2),
-                        const Text("Chia sẻ thông số kỹ thuật thiết bị", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                        Text(AppTheme.tr("Chia sẻ thông số kỹ thuật thiết bị", "Send device technical specs"), style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                       ],
                     ),
                   ),

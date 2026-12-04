@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_theme.dart';
+import '../../../core/services/gallery_saver_service.dart';
 import '../models/chat_message_model.dart';
 import '../models/chat_attachment.dart';
 
@@ -144,64 +147,132 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
+  Future<void> _openAttachmentExternal(BuildContext context, String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return;
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppTheme.tr('Không thể mở tệp đính kèm.', 'Could not open attachment.')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
   void _openImageViewer(BuildContext context, String imageUrl, String imageName) {
+    bool isSaving = false;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black.withValues(alpha: 0.8),
-            elevation: 0,
-            leading: IconButton(
-              icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            title: Text(
-              imageName,
-              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.download_rounded, color: AppTheme.cyanAccent),
-                tooltip: "Mở liên kết gốc",
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text("Liên kết ảnh: $imageUrl"),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
+        builder: (_) => StatefulBuilder(
+          builder: (viewerCtx, setViewerState) => Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(
+              backgroundColor: Colors.black.withValues(alpha: 0.8),
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
+                onPressed: () => Navigator.of(viewerCtx).pop(),
               ),
-            ],
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              panEnabled: true,
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(
-                imageUrl,
-                fit: BoxFit.contain,
-                loadingBuilder: (ctx, child, progress) {
-                  if (progress == null) return child;
-                  return Center(
-                    child: CircularProgressIndicator(
-                      value: progress.expectedTotalBytes != null
-                          ? progress.cumulativeBytesLoaded / progress.expectedTotalBytes!
-                          : null,
-                      color: AppTheme.cyanAccent,
-                    ),
-                  );
-                },
-                errorBuilder: (_, __, ___) => const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.broken_image, color: Colors.white54, size: 48),
-                    SizedBox(height: 8),
-                    Text("Không thể tải hình ảnh", style: TextStyle(color: Colors.white54, fontSize: 12)),
-                  ],
+              title: Text(
+                imageName,
+                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                overflow: TextOverflow.ellipsis,
+              ),
+              actions: [
+                IconButton(
+                  icon: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
+                        )
+                      : const Icon(Icons.download_rounded, color: AppTheme.cyanAccent),
+                  tooltip: AppTheme.tr('Lưu ảnh về máy', 'Save image to gallery'),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          setViewerState(() => isSaving = true);
+                          try {
+                            final res = await http.get(Uri.parse(imageUrl)).timeout(const Duration(seconds: 20));
+                            if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+                              final safeName = imageName.endsWith('.jpg') || imageName.endsWith('.png')
+                                  ? imageName
+                                  : 'austec_chat_${DateTime.now().millisecondsSinceEpoch}.jpg';
+                              final saveRes = await GallerySaverService.saveJpeg(
+                                res.bodyBytes,
+                                fileName: safeName,
+                              );
+                              if (viewerCtx.mounted) {
+                                ScaffoldMessenger.of(viewerCtx).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: saveRes.success ? AppTheme.emeraldSuccess : AppTheme.roseDanger,
+                                    content: Text(
+                                      saveRes.success
+                                          ? AppTheme.tr('Đã lưu ảnh vào Thư viện ảnh!', 'Image saved to Gallery!')
+                                          : (saveRes.error ?? AppTheme.tr('Không thể lưu ảnh.', 'Failed to save image.')),
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            } else if (viewerCtx.mounted) {
+                              ScaffoldMessenger.of(viewerCtx).showSnackBar(
+                                SnackBar(
+                                  content: Text(AppTheme.tr('Không thể tải ảnh từ máy chủ.', 'Failed to download image.')),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          } catch (_) {
+                            if (viewerCtx.mounted) {
+                              ScaffoldMessenger.of(viewerCtx).showSnackBar(
+                                SnackBar(
+                                  content: Text(AppTheme.tr('Lỗi khi tải ảnh.', 'Error downloading image.')),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          } finally {
+                            if (viewerCtx.mounted) setViewerState(() => isSaving = false);
+                          }
+                        },
+                ),
+              ],
+            ),
+            body: Center(
+              child: InteractiveViewer(
+                panEnabled: true,
+                minScale: 0.8,
+                maxScale: 4.0,
+                child: Image.network(
+                  imageUrl,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (ctx, child, progress) {
+                    if (progress == null) return child;
+                    return Center(
+                      child: CircularProgressIndicator(
+                        value: progress.expectedTotalBytes != null
+                            ? progress.cumulativeBytesLoaded / progress.expectedTotalBytes!
+                            : null,
+                        color: AppTheme.cyanAccent,
+                      ),
+                    );
+                  },
+                  errorBuilder: (_, __, ___) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.broken_image, color: Colors.white54, size: 48),
+                      const SizedBox(height: 8),
+                      Text(
+                        AppTheme.tr('Không thể tải hình ảnh', 'Unable to load image'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -297,11 +368,11 @@ class ChatBubble extends StatelessWidget {
                       color: Colors.black.withValues(alpha: 0.6),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Icon(Icons.zoom_in_rounded, size: 12, color: Colors.white70),
-                        SizedBox(width: 3),
-                        Text("Chạm xem to", style: TextStyle(color: Colors.white70, fontSize: 8.5)),
+                        const Icon(Icons.zoom_in_rounded, size: 12, color: Colors.white70),
+                        const SizedBox(width: 3),
+                        Text(AppTheme.tr("Chạm xem to", "Tap to zoom"), style: const TextStyle(color: Colors.white70, fontSize: 8.5)),
                       ],
                     ),
                   ),
@@ -314,7 +385,59 @@ class ChatBubble extends StatelessWidget {
     }
 
     if (att.mediaType == 'video') {
-      return Container(
+      return InkWell(
+        onTap: () => _openAttachmentExternal(context, att.url),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          margin: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppTheme.purpleAccent.withValues(alpha: 0.3),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.play_arrow_rounded, color: AppTheme.purpleAccent, size: 24),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      att.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      "Video • ${att.formattedSize}",
+                      style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.open_in_new_rounded, color: Colors.white70, size: 16),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Default: File document
+    return InkWell(
+      onTap: () => _openAttachmentExternal(context, att.url),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
         margin: const EdgeInsets.only(top: 4),
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -326,13 +449,12 @@ class ChatBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 38,
-              height: 38,
+              padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
-                color: AppTheme.purpleAccent.withValues(alpha: 0.3),
-                shape: BoxShape.circle,
+                color: AppTheme.cyanAccent.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.play_arrow_rounded, color: AppTheme.purpleAccent, size: 24),
+              child: const Icon(Icons.insert_drive_file_rounded, color: AppTheme.cyanAccent, size: 20),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -346,57 +468,15 @@ class ChatBubble extends StatelessWidget {
                     style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    "Video • ${att.formattedSize}",
+                    "${AppTheme.tr('Tài liệu', 'Document')} • ${att.formattedSize}",
                     style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
                   ),
                 ],
               ),
             ),
+            const Icon(Icons.open_in_new_rounded, color: Colors.white70, size: 18),
           ],
         ),
-      );
-    }
-
-    // Default: File document
-    return Container(
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: AppTheme.cyanAccent.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(Icons.insert_drive_file_rounded, color: AppTheme.cyanAccent, size: 20),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  att.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  "Tài liệu • ${att.formattedSize}",
-                  style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Icons.download_rounded, color: Colors.white70, size: 18),
-        ],
       ),
     );
   }
@@ -404,9 +484,12 @@ class ChatBubble extends StatelessWidget {
   Widget _buildTelemetrySnapshot() {
     final isDark = AppTheme.isDarkMode;
     final meta = message.metadata;
-    final hwId = meta['hardwareId'] ?? 'AT-DOOR-88239A01';
-    final model = meta['model'] ?? 'Cửa cuốn Austec Titadoor';
-    final status = meta['isOnline'] == true || meta['status'] == 'ONLINE' ? 'Trực tuyến' : 'Ngoại tuyến';
+    final hwId = meta['hardwareId'] ?? '';
+    final model = meta['model'] ?? 'Austec Device';
+    final status = meta['isOnline'] == true || meta['status'] == 'ONLINE'
+        ? AppTheme.tr('Trực tuyến', 'Online')
+        : AppTheme.tr('Ngoại tuyến', 'Offline');
+    final rssi = meta['rssi'];
     final cardBorder = isDark ? AppTheme.cardBorder : AppTheme.lightBorder;
 
     return Container(
@@ -424,7 +507,7 @@ class ChatBubble extends StatelessWidget {
               Icon(Icons.sensors_rounded, color: isDark ? Colors.white : Colors.black87, size: 14),
               const SizedBox(width: 4),
               Text(
-                "THÔNG SỐ VIỄN THÁM THIẾT BỊ (SNAPSHOT)",
+                AppTheme.tr("THÔNG SỐ THIẾT BỊ (SNAPSHOT)", "DEVICE TELEMETRY SNAPSHOT"),
                 style: TextStyle(
                   color: isDark ? Colors.white : Colors.black87,
                   fontSize: 9.5,
@@ -436,11 +519,13 @@ class ChatBubble extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            "$model ($hwId)",
+            hwId.toString().isNotEmpty ? "$model ($hwId)" : "$model",
             style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 11, fontWeight: FontWeight.bold),
           ),
           Text(
-            "Trạng thái: $status • Tín hiệu sóng: -65 dBm",
+            rssi != null
+                ? "${AppTheme.tr('Trạng thái', 'Status')}: $status • RSSI: $rssi dBm"
+                : "${AppTheme.tr('Trạng thái', 'Status')}: $status",
             style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10),
           ),
         ],

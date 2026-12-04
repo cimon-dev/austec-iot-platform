@@ -37,6 +37,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   final List<ChatAttachment> _pendingAttachments = [];
 
   bool _isLoading = true;
+  bool _isUploadingPhotos = false;
   bool _isWsConnected = false;
   ChatDeviceItem? _selectedDevice;
 
@@ -209,6 +210,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   }
 
   Future<void> _pickFromPhotoGallery() async {
+    if (_isUploadingPhotos) return;
     try {
       final picker = ImagePicker();
       final List<XFile> images = await picker.pickMultiImage(
@@ -217,14 +219,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         maxHeight: 2048,
       );
       if (images.isNotEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text("Đang tải ${images.length} hình ảnh lên..."),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
+        if (mounted) setState(() => _isUploadingPhotos = true);
+        int failed = 0;
         for (final img in images) {
           final bytes = await img.readAsBytes();
           final att = await _chatService.uploadAttachment(bytes, img.name);
@@ -232,11 +228,28 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
             setState(() {
               _pendingAttachments.add(att);
             });
+          } else {
+            failed++;
+          }
+        }
+        if (mounted) {
+          setState(() => _isUploadingPhotos = false);
+          if (failed > 0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: AppTheme.amberWarning,
+                content: Text(AppTheme.tr(
+                  'Không thể tải lên $failed hình ảnh. Vui lòng thử lại.',
+                  'Failed to upload $failed image(s). Please retry.',
+                )),
+              ),
+            );
           }
         }
       }
     } catch (e) {
       debugPrint('[ChatRoomScreen] _pickFromPhotoGallery error: $e');
+      if (mounted) setState(() => _isUploadingPhotos = false);
     }
   }
 
@@ -370,7 +383,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _conversation.isCskh ? "Hỗ trợ kỹ thuật & CSKH Austec" : _conversation.title,
+                      _conversation.isCskh
+                          ? AppTheme.tr("Hỗ trợ kỹ thuật & CSKH Austec", "Austec Technical Support")
+                          : _conversation.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.w700),
@@ -387,7 +402,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          _isWsConnected ? (_conversation.isGroup ? "${_conversation.memberCount} thành viên" : "Đang hoạt động") : "Đang kết nối...",
+                          _isWsConnected
+                              ? (_conversation.isGroup
+                                  ? AppTheme.tr(
+                                      "${_conversation.memberCount} thành viên",
+                                      "${_conversation.memberCount} members",
+                                    )
+                                  : AppTheme.tr("Đang hoạt động", "Active now"))
+                              : AppTheme.tr("Đang kết nối...", "Connecting..."),
                           style: TextStyle(
                             color: _isWsConnected ? AppTheme.emeraldSuccess : Colors.orange,
                             fontSize: 10.5,
@@ -429,6 +451,26 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                           },
                         ),
             ),
+
+            if (_isUploadingPhotos)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                color: cardBg,
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.brandBlue),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      AppTheme.tr('Đang tải ảnh lên máy chủ...', 'Uploading photos...'),
+                      style: TextStyle(color: subTextCol, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
 
             // Pending Attachments Preview
             if (_pendingAttachments.isNotEmpty) _buildPendingAttachmentsBar(isDark, cardBg, cardBorder, textCol),
@@ -501,8 +543,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           const SizedBox(height: 12),
           Text(
             _conversation.isCskh
-                ? "Kết nối trực tiếp Kỹ thuật viên & CSKH Austec"
-                : "Bắt đầu cuộc trò chuyện ngay bây giờ",
+                ? AppTheme.tr(
+                    "Kết nối trực tiếp Kỹ thuật viên & CSKH Austec",
+                    "Connected directly with Austec Technical Support",
+                  )
+                : AppTheme.tr(
+                    "Bắt đầu cuộc trò chuyện ngay bây giờ",
+                    "Start your conversation now",
+                  ),
             style: TextStyle(color: subTextCol, fontSize: 12),
           ),
         ],
@@ -574,15 +622,21 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       child: Row(
         children: [
           IconButton(
-            icon: Icon(Icons.image_rounded, color: accent, size: 22),
-            tooltip: "Gửi ảnh",
+            icon: _isUploadingPhotos
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                  )
+                : Icon(Icons.image_rounded, color: accent, size: 22),
+            tooltip: AppTheme.tr("Gửi ảnh", "Send photos"),
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             padding: EdgeInsets.zero,
-            onPressed: _pickFromPhotoGallery,
+            onPressed: _isUploadingPhotos ? null : _pickFromPhotoGallery,
           ),
           IconButton(
             icon: Icon(Icons.attach_file_rounded, color: accent, size: 21),
-            tooltip: "Gửi tệp / thiết bị",
+            tooltip: AppTheme.tr("Gửi tệp / thiết bị", "Attach file / device"),
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             padding: EdgeInsets.zero,
             onPressed: _openFileAndDeviceSheet,
@@ -601,7 +655,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 maxLines: null,
                 style: TextStyle(color: textCol, fontSize: 13.5),
                 decoration: InputDecoration(
-                  hintText: "Nhập tin nhắn...",
+                  hintText: AppTheme.tr("Nhập tin nhắn...", "Type a message..."),
                   hintStyle: TextStyle(color: subTextCol, fontSize: 13),
                   border: InputBorder.none,
                   isDense: true,

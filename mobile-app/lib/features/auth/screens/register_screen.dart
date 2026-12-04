@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/constants/api_config.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/iot_gateway_client.dart';
@@ -25,13 +29,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _agreeTerms = true;
-  bool _isLoading = false;
+  String? _loadingAction; // 'register' | 'google' | 'apple'
   bool _isSendingOtp = false;
   bool _stepOtp = false;
   String _otpChannel = 'EMAIL';
   String? _otpChallengeId;
   String? _otpInfoMsg;
   String? _errorMessage;
+
+  bool get _isLoading => _loadingAction != null;
+  bool get _showAppleSignIn => !kIsWeb && Platform.isIOS;
 
   final Map<String, int> _cooldowns = {'EMAIL': 0, 'ZALO': 0};
   Timer? _cooldownTimer;
@@ -98,22 +105,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final confirmPassword = _confirmPasswordController.text;
 
     if (fullName.isEmpty || phone.isEmpty || email.isEmpty) {
-      return "Vui lòng nhập đầy đủ Họ tên, Số điện thoại và Email";
+      return AppTheme.tr(
+        'Vui lòng nhập đầy đủ Họ tên, Số điện thoại và Email',
+        'Please fill in Full Name, Phone Number and Email',
+      );
     }
     if (!email.contains('@')) {
-      return "Địa chỉ Email không đúng định dạng";
+      return AppTheme.tr('Địa chỉ Email không đúng định dạng', 'Invalid email address format');
     }
     if (phone.replaceAll(RegExp(r'\D'), '').length < 9) {
-      return "Số điện thoại không hợp lệ";
+      return AppTheme.tr('Số điện thoại không hợp lệ', 'Invalid phone number');
     }
     if (password.length < 8) {
-      return "Mật khẩu phải có độ dài tối thiểu 8 ký tự";
+      return AppTheme.tr(
+        'Mật khẩu phải có độ dài tối thiểu 8 ký tự',
+        'Password must be at least 8 characters long',
+      );
     }
     if (password != confirmPassword) {
-      return "Mật khẩu xác nhận không trùng khớp";
+      return AppTheme.tr('Mật khẩu xác nhận không trùng khớp', 'Passwords do not match');
     }
     if (!_agreeTerms) {
-      return "Vui lòng chấp thuận Điều khoản dịch vụ Austec Green Technology";
+      return AppTheme.tr(
+        'Vui lòng chấp thuận Điều khoản dịch vụ Austec Green Technology',
+        'Please accept Austec Green Technology Terms & Privacy Policy',
+      );
     }
     return null;
   }
@@ -139,17 +155,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _otpChannel = channel;
         _otpChallengeId = res['challengeId']?.toString();
         _otpInfoMsg = res['message']?.toString() ??
-            'Đã gửi mã OTP qua ${channel == 'EMAIL' ? 'Gmail' : 'Zalo'}!';
+            AppTheme.tr(
+              'Đã gửi mã OTP qua ${channel == 'EMAIL' ? 'Gmail' : 'Zalo'}!',
+              'OTP code sent via ${channel == 'EMAIL' ? 'Gmail' : 'Zalo'}!',
+            );
       });
       _startChannelCooldown(channel, (res['cooldownSeconds'] as num?)?.toInt() ?? 45);
       return true;
     } else {
-      setState(() => _errorMessage = res['error']?.toString() ?? 'Không thể gửi mã OTP đăng ký.');
+      setState(() => _errorMessage = res['error']?.toString() ??
+          AppTheme.tr('Không thể gửi mã OTP đăng ký.', 'Could not send registration OTP.'));
       return false;
     }
   }
 
   Future<void> _handleProceedToOtp() async {
+    if (_isSendingOtp || _isLoading) return;
     final err = _validateForm();
     if (err != null) {
       setState(() => _errorMessage = err);
@@ -163,14 +184,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _handleConfirmRegister() async {
+    if (_isLoading) return;
     final code = _otpController.text.trim();
     if (code.length != 6) {
-      setState(() => _errorMessage = "Vui lòng nhập đủ mã OTP gồm 6 chữ số");
+      setState(() => _errorMessage = AppTheme.tr(
+            'Vui lòng nhập đủ mã OTP gồm 6 chữ số',
+            'Please enter the 6-digit OTP code',
+          ));
       return;
     }
 
     setState(() {
-      _isLoading = true;
+      _loadingAction = 'register';
       _errorMessage = null;
     });
 
@@ -187,12 +212,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
 
     if (!mounted) return;
-    setState(() => _isLoading = false);
-
     if (res.success) {
+      IoTGatewayClient().clearAllDevices();
+      await IoTGatewayClient().reloadAllDevicesForCurrentUser(token: res.user?.token, forceProbe: true);
+      if (!mounted) return;
+      setState(() => _loadingAction = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.message ?? "Đăng ký tài khoản thành công"),
+          content: Text(res.message ??
+              AppTheme.tr('Đăng ký tài khoản thành công', 'Account created successfully')),
           backgroundColor: AppTheme.emeraldSuccess,
           behavior: SnackBarBehavior.floating,
         ),
@@ -202,27 +230,39 @@ class _RegisterScreenState extends State<RegisterScreen> {
         (route) => false,
       );
     } else {
-      setState(() => _errorMessage = res.error ?? "Đăng ký thất bại");
+      setState(() {
+        _loadingAction = null;
+        _errorMessage = res.error ?? AppTheme.tr('Đăng ký thất bại', 'Registration failed');
+      });
     }
   }
 
-  Future<void> _handleGoogleRegister() async {
+  Future<void> _handleSocialRegister(String provider) async {
+    if (_isLoading || _isSendingOtp) return;
     setState(() {
-      _isLoading = true;
+      _loadingAction = provider;
       _errorMessage = null;
     });
 
-    final res = await AuthService().signInWithGoogle();
+    final res = provider == 'apple'
+        ? await AuthService().signInWithApple()
+        : await AuthService().signInWithGoogle();
     if (!mounted) return;
-    setState(() => _isLoading = false);
 
     if (res.success) {
       IoTGatewayClient().clearAllDevices();
-      await IoTGatewayClient().fetchDevicesFromBackend(token: res.user?.token);
+      await IoTGatewayClient().reloadAllDevicesForCurrentUser(token: res.user?.token, forceProbe: true);
       if (!mounted) return;
+      setState(() => _loadingAction = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.message ?? "Đăng ký bằng Google thành công!"),
+          content: Text(
+            res.message ??
+                AppTheme.tr(
+                  'Đăng ký thành công!',
+                  'Signed up successfully!',
+                ),
+          ),
           backgroundColor: AppTheme.emeraldSuccess,
           behavior: SnackBarBehavior.floating,
         ),
@@ -232,12 +272,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
         (route) => false,
       );
     } else {
-      setState(() => _errorMessage = res.error ?? "Đăng ký bằng Google thất bại");
+      setState(() {
+        _loadingAction = null;
+        _errorMessage = res.error ??
+            AppTheme.tr('Đăng ký nhanh thất bại', 'Quick sign-up failed');
+      });
     }
+  }
+
+  Future<void> _openExternalUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDarkMode;
     final bg = AppTheme.dynamicBackground;
     final surface = AppTheme.dynamicSurface;
     final raised = AppTheme.dynamicSurfaceRaised;
@@ -268,7 +321,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
           },
         ),
         title: Text(
-          _stepOtp ? "Xác thực OTP đăng ký" : "Đăng ký tài khoản",
+          _stepOtp
+              ? AppTheme.tr('Xác thực OTP đăng ký', 'Verify Registration OTP')
+              : AppTheme.tr('Đăng ký tài khoản', 'Create Account'),
           style: TextStyle(color: textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
         ),
         centerTitle: true,
@@ -283,7 +338,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    _stepOtp ? "Nhập mã xác thực 6 chữ số" : "Tạo tài khoản khách hàng",
+                    _stepOtp
+                        ? AppTheme.tr('Nhập mã xác thực 6 chữ số', 'Enter 6-digit verification code')
+                        : AppTheme.tr('Tạo tài khoản khách hàng', 'Create your smart home account'),
                     style: TextStyle(
                       color: textPrimary,
                       fontSize: 18,
@@ -293,8 +350,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const SizedBox(height: AppSpacing.xs),
                   Text(
                     _stepOtp
-                        ? "Xác nhận mã OTP gửi qua Gmail hoặc Zalo để kích hoạt tài khoản ngay"
-                        : "Kích hoạt tài khoản để kết nối và điều khiển thiết bị từ xa",
+                        ? AppTheme.tr(
+                            'Xác nhận mã OTP gửi qua Gmail hoặc Zalo để kích hoạt tài khoản ngay',
+                            'Verify the OTP sent via Gmail or Zalo to activate your account immediately',
+                          )
+                        : AppTheme.tr(
+                            'Kích hoạt tài khoản để kết nối và điều khiển thiết bị từ xa',
+                            'Activate your account to connect and remotely control your devices',
+                          ),
                     style: TextStyle(color: textSecondary, fontSize: 13),
                   ),
                   const SizedBox(height: AppSpacing.xl),
@@ -331,23 +394,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             children: [
                               _buildInputField(
                                 controller: _fullNameController,
-                                label: "Họ và tên chủ hộ *",
-                                hint: "Nguyễn Văn An",
+                                label: AppTheme.tr('Họ và tên chủ hộ *', 'Full Name *'),
+                                hint: AppTheme.tr('Nguyễn Văn An', 'John Doe'),
                                 icon: Icons.person_outline_rounded,
                               ),
                               const SizedBox(height: AppSpacing.md),
                               _buildInputField(
                                 controller: _phoneController,
-                                label: "Số điện thoại *",
-                                hint: "0912 345 678",
+                                label: AppTheme.tr('Số điện thoại *', 'Phone Number *'),
+                                hint: '0984 806 086',
                                 icon: Icons.phone_android_rounded,
                                 keyboardType: TextInputType.phone,
                               ),
                               const SizedBox(height: AppSpacing.md),
                               _buildInputField(
                                 controller: _emailController,
-                                label: "Email nhận mã OTP *",
-                                hint: "nguyenvana@gmail.com",
+                                label: AppTheme.tr('Email nhận mã OTP *', 'Email for OTP *'),
+                                hint: 'example@gmail.com',
                                 icon: Icons.mail_outline_rounded,
                                 keyboardType: TextInputType.emailAddress,
                               ),
@@ -356,7 +419,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    "Tỉnh / Thành phố lắp đặt",
+                                    AppTheme.tr('Tỉnh / Thành phố lắp đặt', 'Province / City'),
                                     style: TextStyle(color: textMuted, fontSize: 12),
                                   ),
                                   const SizedBox(height: AppSpacing.xs),
@@ -387,8 +450,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               const SizedBox(height: AppSpacing.md),
                               _buildInputField(
                                 controller: _addressController,
-                                label: "Địa chỉ lắp đặt",
-                                hint: "Số 45 Lê Duẩn, P. Bến Nghé",
+                                label: AppTheme.tr('Địa chỉ lắp đặt', 'Installation Address'),
+                                hint: AppTheme.tr('Số nhà, đường, phường/xã', 'Street, district, city'),
                                 icon: Icons.location_on_outlined,
                               ),
                               const SizedBox(height: AppSpacing.md),
@@ -397,7 +460,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 obscureText: _obscurePassword,
                                 style: TextStyle(color: textPrimary, fontSize: 14),
                                 decoration: InputDecoration(
-                                  labelText: "Mật khẩu (tối thiểu 8 ký tự) *",
+                                  labelText: AppTheme.tr(
+                                    'Mật khẩu (tối thiểu 8 ký tự) *',
+                                    'Password (min 8 characters) *',
+                                  ),
                                   labelStyle: TextStyle(color: textMuted, fontSize: 13),
                                   prefixIcon: Icon(Icons.lock_outline_rounded, color: textMuted, size: 18),
                                   suffixIcon: IconButton(
@@ -431,7 +497,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 obscureText: _obscureConfirmPassword,
                                 style: TextStyle(color: textPrimary, fontSize: 14),
                                 decoration: InputDecoration(
-                                  labelText: "Xác nhận mật khẩu *",
+                                  labelText: AppTheme.tr('Xác nhận mật khẩu *', 'Confirm Password *'),
                                   labelStyle: TextStyle(color: textMuted, fontSize: 13),
                                   prefixIcon: Icon(Icons.lock_reset_rounded, color: textMuted, size: 18),
                                   suffixIcon: IconButton(
@@ -478,9 +544,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   ),
                                   const SizedBox(width: AppSpacing.sm),
                                   Expanded(
-                                    child: Text(
-                                      "Tôi đồng ý với Điều khoản sử dụng và Chính sách bảo mật dữ liệu Austec",
-                                      style: TextStyle(color: textSecondary, fontSize: 12, height: 1.35),
+                                    child: Wrap(
+                                      children: [
+                                        Text(
+                                          AppTheme.tr('Tôi đồng ý với ', 'I agree to the '),
+                                          style: TextStyle(color: textSecondary, fontSize: 12, height: 1.4),
+                                        ),
+                                        GestureDetector(
+                                          onTap: () => _openExternalUrl(ApiConfig.runtimeTermsUrl),
+                                          child: Text(
+                                            AppTheme.tr('Điều khoản sử dụng', 'Terms of Service'),
+                                            style: TextStyle(
+                                              color: accent,
+                                              fontSize: 12,
+                                              height: 1.4,
+                                              fontWeight: FontWeight.w600,
+                                              decoration: TextDecoration.underline,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          AppTheme.tr(' và ', ' and '),
+                                          style: TextStyle(color: textSecondary, fontSize: 12, height: 1.4),
+                                        ),
+                                        GestureDetector(
+                                          onTap: () => _openExternalUrl(ApiConfig.runtimePrivacyUrl),
+                                          child: Text(
+                                            AppTheme.tr('Chính sách bảo mật', 'Privacy Policy'),
+                                            style: TextStyle(
+                                              color: accent,
+                                              fontSize: 12,
+                                              height: 1.4,
+                                              fontWeight: FontWeight.w600,
+                                              decoration: TextDecoration.underline,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
@@ -496,16 +596,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                     elevation: 0,
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                                   ),
-                                  onPressed: _isSendingOtp ? null : _handleProceedToOtp,
+                                  onPressed: (_isSendingOtp || _isLoading) ? null : _handleProceedToOtp,
                                   child: _isSendingOtp
-                                      ? const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      ? Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Text(
+                                              AppTheme.tr('Đang gửi mã OTP...', 'Sending OTP...'),
+                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
                                         )
-                                      : const Text(
-                                          "Gửi mã OTP & Tiếp tục",
-                                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                      : Text(
+                                          AppTheme.tr('Gửi mã OTP & Tiếp tục', 'Send OTP & Continue'),
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                                         ),
                                 ),
                               ),
@@ -519,10 +629,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                     side: BorderSide(color: hairline),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                                   ),
-                                  onPressed: (_isLoading || _isSendingOtp) ? null : _handleGoogleRegister,
-                                  icon: const Icon(Icons.g_mobiledata_rounded, color: Color(0xFF4285F4), size: 26),
+                                  onPressed: (_isLoading || _isSendingOtp)
+                                      ? null
+                                      : () => _handleSocialRegister('google'),
+                                  icon: _loadingAction == 'google'
+                                      ? SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                                        )
+                                      : const Icon(Icons.g_mobiledata_rounded, color: Color(0xFF4285F4), size: 26),
                                   label: Text(
-                                    "Đăng ký nhanh bằng Google (Gmail)",
+                                    _loadingAction == 'google'
+                                        ? AppTheme.tr('Đang xử lý Google...', 'Signing up with Google...')
+                                        : AppTheme.tr(
+                                            'Đăng ký nhanh bằng Google (Gmail)',
+                                            'Continue with Google',
+                                          ),
                                     style: TextStyle(
                                       color: textPrimary,
                                       fontSize: 13,
@@ -531,6 +654,50 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   ),
                                 ),
                               ),
+                              if (_showAppleSignIn) ...[
+                                const SizedBox(height: AppSpacing.md),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 44,
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: isDark ? Colors.white : Colors.black,
+                                      foregroundColor: isDark ? Colors.black : Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(AppRadius.control),
+                                      ),
+                                    ),
+                                    onPressed: (_isLoading || _isSendingOtp)
+                                        ? null
+                                        : () => _handleSocialRegister('apple'),
+                                    icon: _loadingAction == 'apple'
+                                        ? SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: isDark ? Colors.black : Colors.white,
+                                            ),
+                                          )
+                                        : Icon(
+                                            Icons.apple_rounded,
+                                            color: isDark ? Colors.black : Colors.white,
+                                            size: 22,
+                                          ),
+                                    label: Text(
+                                      _loadingAction == 'apple'
+                                          ? AppTheme.tr('Đang xác thực Apple...', 'Signing up with Apple...')
+                                          : AppTheme.tr('Tiếp tục với Apple', 'Sign in with Apple'),
+                                      style: TextStyle(
+                                        color: isDark ? Colors.black : Colors.white,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           )
                         : Column(
@@ -594,8 +761,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                     : const Icon(Icons.refresh_rounded, size: 16),
                                 label: Text(
                                   activeCooldown > 0
-                                      ? 'Gửi lại qua ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} sau ${activeCooldown}s'
-                                      : 'Gửi lại mã OTP qua ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                      ? AppTheme.tr(
+                                          'Gửi lại qua ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} sau ${activeCooldown}s',
+                                          'Resend via ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} in ${activeCooldown}s',
+                                        )
+                                      : AppTheme.tr(
+                                          'Gửi lại mã OTP qua ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                          'Resend OTP via ${_otpChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                        ),
                                 ),
                               ),
                               const SizedBox(height: AppSpacing.lg),
@@ -613,14 +786,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                       ? null
                                       : _handleConfirmRegister,
                                   child: _isLoading
-                                      ? const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      ? Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Text(
+                                              AppTheme.tr('Đang tạo tài khoản...', 'Creating account...'),
+                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
                                         )
-                                      : const Text(
-                                          "Xác nhận & Hoàn tất đăng ký",
-                                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                      : Text(
+                                          AppTheme.tr('Xác nhận & Hoàn tất đăng ký', 'Verify & Complete Sign Up'),
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                                         ),
                                 ),
                               ),
@@ -632,11 +815,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text("Đã có tài khoản? ", style: TextStyle(color: textSecondary, fontSize: 13)),
+                      Text(
+                        AppTheme.tr('Đã có tài khoản? ', 'Already have an account? '),
+                        style: TextStyle(color: textSecondary, fontSize: 13),
+                      ),
                       GestureDetector(
                         onTap: () => Navigator.of(context).pop(),
                         child: Text(
-                          "Đăng nhập",
+                          AppTheme.tr('Đăng nhập', 'Sign In'),
                           style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -663,7 +849,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          "Kênh nhận mã OTP xác thực:",
+          AppTheme.tr('Kênh nhận mã OTP xác thực:', 'OTP delivery channel:'),
           style: TextStyle(color: textMuted, fontSize: 12),
         ),
         const SizedBox(height: AppSpacing.xs),
@@ -691,7 +877,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       Icon(Icons.mail_outline_rounded, size: 16, color: accent),
                       const SizedBox(width: 6),
                       Text(
-                        "Gmail OTP",
+                        'Gmail OTP',
                         style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -730,7 +916,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         const Icon(Icons.chat_bubble_outline_rounded, size: 16, color: AppTheme.brandBlue),
                         const SizedBox(width: 6),
                         Text(
-                          zaloEnabled ? "Zalo OTP" : "Zalo (chưa bật)",
+                          zaloEnabled
+                              ? 'Zalo OTP'
+                              : AppTheme.tr('Zalo (chưa bật)', 'Zalo (off)'),
                           style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
                       ],

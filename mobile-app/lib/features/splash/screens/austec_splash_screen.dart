@@ -289,7 +289,7 @@ class _AustecSplashScreenState extends State<AustecSplashScreen>
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'ĐANG KHỞI ĐỘNG HỆ THỐNG...',
+                        AppTheme.tr('ĐANG KHỞI ĐỘNG HỆ THỐNG...', 'STARTING SYSTEM...'),
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,

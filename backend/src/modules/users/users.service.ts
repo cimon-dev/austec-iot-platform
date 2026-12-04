@@ -4,6 +4,7 @@ import { UsersRepository } from './users.repository.js';
 import { LoginDto, RegisterDto, CreateStaffDto, CreateCustomerDto } from './dto/user.dto.js';
 import { AuthService, TokenAudience } from '../../services/auth.service.js';
 import { GoogleAuthService } from '../../services/google-auth.service.js';
+import { AppleAuthService } from '../../services/apple-auth.service.js';
 import { OtpChannel, VerificationService } from '../../services/verification.service.js';
 import { AdminPortalStatus, UserEntity } from './entities/user.entity.js';
 import { UnifiedUser } from '../../app.js';
@@ -57,6 +58,7 @@ export class UsersService {
       department: userRecord.department,
       empID: userRecord.empID,
       googleLinked: Boolean(userRecord.googleId),
+      appleLinked: Boolean(userRecord.appleId),
       hasPassword: userRecord.hasPassword !== false && Boolean(userRecord.password),
       emailVerified: Boolean(userRecord.emailVerified),
       phoneVerified: Boolean(userRecord.phoneVerified),
@@ -99,7 +101,7 @@ export class UsersService {
     }
 
     if (!userRecord.password || userRecord.hasPassword === false) {
-      throw new Error('Tài khoản hoặc mật khẩu không chính xác. Nếu bạn đăng ký bằng Google, vui lòng đăng nhập bằng Google.');
+      throw new Error('Tài khoản hoặc mật khẩu không chính xác. Nếu bạn đăng ký bằng Google hoặc Apple, vui lòng dùng nút đăng nhập tương ứng.');
     }
 
     const isMatched = await this.verifyPasswordStrict(userRecord, dto.password);
@@ -438,6 +440,86 @@ export class UsersService {
       approvalStatus: 'APPROVED',
       adminPortalStatus: 'NONE',
       avatarUrl: profile.avatarUrl,
+      isActive: true,
+      registeredAt: new Date().toISOString().split('T')[0],
+      devices: [],
+    };
+
+    await this.repo.add(newCustomer);
+    const payload = this.buildUserPayload(newCustomer);
+    const token = AuthService.signToken(payload as any, {
+      audience: 'customer',
+      tokenVersion: 0,
+    });
+    return { token, user: payload, isNewUser: true, require2FA: false };
+  }
+
+  public async appleAuth(params: {
+    identityToken: string;
+    rawNonce?: string;
+    fullName?: string;
+    email?: string;
+    phoneNumber?: string;
+  }) {
+    const profile = await AppleAuthService.verifyIdentityToken({
+      identityToken: params.identityToken,
+      rawNonce: params.rawNonce,
+      fallbackFullName: params.fullName,
+      fallbackEmail: params.email,
+    });
+    const cleanPhone = (params.phoneNumber || '').trim().replace(/[\s.-]/g, '');
+
+    let userRecord =
+      (await this.repo.findByAppleIdAsync(profile.appleId)) ||
+      (profile.email && !profile.email.startsWith(profile.appleId)
+        ? await this.repo.findByEmailOrPhoneAsync(profile.email, '')
+        : null);
+
+    if (userRecord) {
+      if (userRecord.approvalStatus === 'PENDING') {
+        throw new Error('Tài khoản đang chờ phê duyệt.');
+      }
+      if (userRecord.approvalStatus === 'REJECTED') {
+        throw new Error('Yêu cầu đăng ký tài khoản của bạn đã bị từ chối.');
+      }
+      if (!userRecord.isActive) {
+        throw new Error('Tài khoản này đang bị tạm khóa. Vui lòng liên hệ tổng đài hỗ trợ.');
+      }
+      if (!userRecord.appleId) {
+        if (!userRecord.emailVerified && userRecord.hasPassword !== false && userRecord.password) {
+          throw new Error(
+            'Email này đã đăng ký bằng mật khẩu nhưng chưa xác minh Email. Vui lòng đăng nhập bằng mật khẩu trước.'
+          );
+        }
+        userRecord =
+          (await this.repo.linkAppleAccount(userRecord.id, profile.appleId)) || userRecord;
+      }
+      const payload = this.buildUserPayload(userRecord);
+      const token = AuthService.signToken(payload as any, {
+        audience: 'customer',
+        tokenVersion: userRecord.tokenVersion || 0,
+      });
+      return { token, user: payload, isNewUser: false, require2FA: false };
+    }
+
+    const newId = `USR-${crypto.randomUUID()}`;
+    const newCustomer: UnifiedUser = {
+      id: newId,
+      fullName: profile.fullName,
+      email: profile.email,
+      phoneNumber: cleanPhone || undefined,
+      address: '',
+      province: 'Hà Nội',
+      role: 'CUSTOMER',
+      roleTitle: 'Khách hàng',
+      password: undefined,
+      appleId: profile.appleId,
+      authProvider: 'apple',
+      hasPassword: false,
+      emailVerified: profile.emailVerified,
+      phoneVerified: false,
+      approvalStatus: 'APPROVED',
+      adminPortalStatus: 'NONE',
       isActive: true,
       registeredAt: new Date().toISOString().split('T')[0],
       devices: [],

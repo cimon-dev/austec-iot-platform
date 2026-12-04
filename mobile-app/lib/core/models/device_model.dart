@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../constants/app_theme.dart';
 
 enum DeviceCategory {
   rollerDoor,
@@ -35,6 +36,44 @@ class CategoryMeta {
     required this.offsetX,
     required this.offsetY,
   });
+
+  String localizedTitle({bool multiline = false}) {
+    switch (category) {
+      case DeviceCategory.rollerDoor:
+        return AppTheme.tr(multiline ? 'CỬA\nCUỐN' : 'Cửa cuốn', multiline ? 'ROLLER\nDOOR' : 'Roller Door');
+      case DeviceCategory.energyManage:
+        return AppTheme.tr(multiline ? 'NĂNG\nLƯỢNG' : 'Năng lượng', multiline ? 'ENERGY\nMANAGE' : 'Energy Manage');
+      case DeviceCategory.environment:
+        return AppTheme.tr(multiline ? 'MÔI\nTRƯỜNG' : 'Môi trường', multiline ? 'ENVIRON-\nMENT' : 'Environment');
+      case DeviceCategory.othersControl:
+        return AppTheme.tr(multiline ? 'THIẾT BỊ\nKHÁC' : 'Thiết bị khác', multiline ? 'OTHERS\nCONTROL' : 'Others Control');
+      case DeviceCategory.dataAnalytics:
+        return AppTheme.tr(multiline ? 'PHÂN\nTÍCH' : 'Phân tích', multiline ? 'DATA\nANALYTICS' : 'Data Analytics');
+      case DeviceCategory.lightSwitch:
+        return AppTheme.tr(multiline ? 'Ổ CẮM\n& ĐÈN' : 'Ổ cắm & đèn', multiline ? 'LIGHT &\nSWITCH' : 'Light & Switch');
+      case DeviceCategory.camera:
+        return AppTheme.tr('CAMERA', 'CAMERA');
+    }
+  }
+
+  String get localizedSubtitle {
+    switch (category) {
+      case DeviceCategory.rollerDoor:
+        return AppTheme.tr('Cửa cuốn & âm tường Austec', 'Austec Roller & Wall Doors');
+      case DeviceCategory.energyManage:
+        return AppTheme.tr('Công tơ điện tử & Pin BMS', 'Smart Meter & BMS Battery');
+      case DeviceCategory.environment:
+        return AppTheme.tr('Cảm biến không khí & nhiệt độ', 'Air & Temperature Sensors');
+      case DeviceCategory.othersControl:
+        return AppTheme.tr('Khóa & thiết bị điều khiển', 'Locks & Smart Controls');
+      case DeviceCategory.dataAnalytics:
+        return AppTheme.tr('Thống kê & phân tích vận hành', 'Operation Data Analytics');
+      case DeviceCategory.lightSwitch:
+        return AppTheme.tr('Chiếu sáng & ổ cắm thông minh', 'Lighting & Smart Sockets');
+      case DeviceCategory.camera:
+        return AppTheme.tr('Giám sát an ninh AI', 'AI Security Cameras');
+    }
+  }
 }
 
 class AuditLog {
@@ -115,14 +154,20 @@ class DeviceItem {
   String get scheduleBlockedReason {
     if (isOwner) return '';
     if (!canControl && !canViewHistory) {
-      return 'Tài khoản của bạn đã bị chủ nhà tạm khóa quyền truy cập';
+      return AppTheme.tr(
+        'Tài khoản của bạn đã bị chủ nhà tạm khóa quyền truy cập',
+        'Your access has been temporarily suspended by the owner',
+      );
     }
     if (!isAccessLimitActive) return '';
 
     final now = DateTime.now();
     final dayIdx = (now.weekday - 1) % 7;
     if (accessDays.length > dayIdx && !accessDays[dayIdx]) {
-      return 'Hôm nay không nằm trong lịch xem được chủ nhà phân quyền';
+      return AppTheme.tr(
+        'Hôm nay không nằm trong lịch xem được chủ nhà phân quyền',
+        'Today is outside your permitted access schedule',
+      );
     }
 
     try {
@@ -132,10 +177,16 @@ class DeviceItem {
       final endMin = int.parse(endParts[0]) * 60 + int.parse(endParts[1]);
       final curMin = now.hour * 60 + now.minute;
       if (curMin < startMin || curMin > endMin) {
-        return 'Ngoài khung giờ được phép xem ($accessStartTime - $accessEndTime)';
+        return AppTheme.tr(
+          'Ngoài khung giờ được phép xem ($accessStartTime - $accessEndTime)',
+          'Outside permitted hours ($accessStartTime - $accessEndTime)',
+        );
       }
     } catch (_) {}
-    return 'Ngoài khung giờ cho phép theo phân quyền của chủ nhà';
+    return AppTheme.tr(
+      'Ngoài khung giờ cho phép theo phân quyền của chủ nhà',
+      'Outside permitted hours set by the owner',
+    );
   }
 
   // Thuộc tính động từ Mẫu thương phẩm (Dynamic Schema)

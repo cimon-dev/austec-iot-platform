@@ -112,7 +112,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!widget.device.canViewHistory) {
-        AppToast.showError("Bạn không có quyền xem lịch sử thiết bị này");
+        AppToast.showError(AppTheme.tr(
+          "Bạn không có quyền xem lịch sử thiết bị này",
+          "You do not have permission to view this device's history",
+        ));
         if (mounted) Navigator.of(context).pop();
         return;
       }
@@ -360,7 +363,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
         _isPlaybackLoading = false;
         _playbackError = res.message.isNotEmpty
             ? res.message
-            : "Camera chưa phản hồi yêu cầu xem lại lịch sử.";
+            : AppTheme.tr(
+                "Camera chưa phản hồi yêu cầu xem lại lịch sử.",
+                "Camera did not respond to playback request.",
+              );
       });
       if (!silent) AppToast.showError(_playbackError!);
       return;
@@ -469,7 +475,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       final bytes = await _playbackPlayerKey.currentState?.captureFrameJpeg();
       if (!mounted) return;
       if (bytes == null || bytes.isEmpty) {
-        AppToast.showWarning("Video chưa lên khung hình, vui lòng chờ rồi chụp lại.");
+        AppToast.showWarning(AppTheme.tr(
+          "Video chưa lên khung hình, vui lòng chờ rồi chụp lại.",
+          "Video frame not ready yet, please wait and try again.",
+        ));
         return;
       }
       setState(() => _showShutterFlash = true);
@@ -485,7 +494,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       final saveRes = await GallerySaverService.saveJpeg(bytes, fileName: fileName, album: 'Austec');
       if (!mounted) return;
       if (saveRes.success) {
-        AppToast.showSuccess("Đã lưu ảnh chụp vào kho ảnh (${saveRes.savedPath ?? 'Pictures/Austec'})");
+        AppToast.showSuccess(AppTheme.tr(
+          "Đã lưu ảnh chụp vào kho ảnh (${saveRes.savedPath ?? 'Pictures/Austec'})",
+          "Snapshot saved to photo library (${saveRes.savedPath ?? 'Austec'})",
+        ));
         unawaited(
           _gateway.sendCommand(
             hardwareId: widget.device.hardwareId,
@@ -494,7 +506,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
           ),
         );
       } else {
-        AppToast.showError("Không thể lưu ảnh: ${saveRes.error ?? 'Lỗi hệ thống'}");
+        AppToast.showError(AppTheme.tr(
+          "Không thể lưu ảnh: ${saveRes.error ?? 'Lỗi hệ thống'}",
+          "Failed to save image: ${saveRes.error ?? 'System error'}",
+        ));
       }
     } finally {
       if (mounted) setState(() => _isCapturing = false);
@@ -530,7 +545,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       final res = await http.get(
         uri,
         headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 6));
+      ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -547,41 +562,41 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                 : <String, dynamic>{};
 
             String normType = 'OTHER';
-            String title = 'Thao tác Camera';
+            String title = AppTheme.tr('Thao tác Camera', 'Camera Action');
             String? detail;
 
             if (rawAct.contains('PLAYBACK_START') || rawAct.contains('SD_PLAYBACK') || rawAct == 'CMD_15' || rawAct == '15') {
               normType = 'PLAYBACK_START';
-              title = 'Xem lại video lịch sử';
+              title = AppTheme.tr('Xem lại video lịch sử', 'Viewed SD Playback');
               final pDate = payloadParams['date']?.toString();
               final pAnchor = payloadParams['anchor']?.toString();
               if (pDate != null && pDate.isNotEmpty) {
-                detail = 'Mốc xem lại: $pDate ${pAnchor ?? ''}'.trim();
+                detail = '${AppTheme.tr('Mốc xem lại', 'Timestamp')}: $pDate ${pAnchor ?? ''}'.trim();
               }
             } else if (rawAct.contains('PLAYBACK_STOP') || rawAct == 'CMD_16' || rawAct == '16') {
               normType = 'PLAYBACK_STOP';
-              title = 'Đóng phiên xem lại';
+              title = AppTheme.tr('Đóng phiên xem lại', 'Stopped Playback');
             } else if (rawAct.contains('SNAPSHOT') || rawAct.contains('CAPTURE')) {
               normType = 'TAKE_SNAPSHOT';
-              title = 'Chụp ảnh màn hình';
+              title = AppTheme.tr('Chụp ảnh màn hình', 'Captured Snapshot');
               final fName = payload['fileName']?.toString() ?? payloadParams['fileName']?.toString();
               if (fName != null && fName.isNotEmpty) {
                 detail = fName;
               }
             } else if (rawAct.contains('STREAM_STOP') || rawAct.contains('STOP_STREAM') || rawAct == 'CMD_14' || rawAct == '14') {
               normType = 'STREAM_STOP';
-              title = 'Kết thúc xem trực tiếp';
+              title = AppTheme.tr('Kết thúc xem trực tiếp', 'Stopped Live View');
             } else if (rawAct.contains('STREAM_START') || rawAct.contains('START_STREAM') || rawAct == 'CMD_13' || rawAct == '13') {
               normType = 'STREAM_START';
-              title = 'Xem trực tiếp Camera';
+              title = AppTheme.tr('Xem trực tiếp Camera', 'Started Live View');
               final actionCodeStr = payload['actionCode']?.toString() ?? '';
               if (actionCodeStr.contains('"flash_led":1')) {
-                detail = 'Đèn Flash: Bật';
+                detail = AppTheme.tr('Đèn Flash: Bật', 'Flash LED: On');
               } else if (actionCodeStr.contains('"flash_led":0')) {
-                detail = 'Đèn Flash: Tắt';
+                detail = AppTheme.tr('Đèn Flash: Tắt', 'Flash LED: Off');
               }
             } else {
-              title = 'Tương tác Camera ($rawAct)';
+              title = AppTheme.tr('Tương tác Camera ($rawAct)', 'Camera Event ($rawAct)');
             }
 
             final rawTime = (item['timestamp'] ?? item['createdAt'] ?? DateTime.now().toIso8601String()).toString().trim();
@@ -634,8 +649,8 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
       firstDate: DateTime(2025),
       lastDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 1)),
       initialDateRange: initial,
-      helpText: 'Chọn khoảng thời gian xem lịch sử',
-      saveText: 'Áp dụng',
+      helpText: AppTheme.tr('Chọn khoảng thời gian xem lịch sử', 'Select date range'),
+      saveText: AppTheme.tr('Áp dụng', 'Apply'),
     );
     if (picked != null && mounted) {
       setState(() {
@@ -704,7 +719,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                 children: [
                   IconButton(
                     icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 17),
-                    tooltip: 'Quay lại',
+                    tooltip: AppTheme.tr('Quay lại', 'Back'),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   Flexible(
@@ -730,14 +745,14 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _buildTopTabPill(
-                          label: 'Xem theo thời gian',
+                          label: AppTheme.tr('Xem theo thời gian', 'Timeline'),
                           icon: Icons.play_circle_outline_rounded,
                           selected: true,
                           onTap: () => _switchTab(0),
                         ),
                         const SizedBox(width: 3),
                         _buildTopTabPill(
-                          label: 'Lịch sử thành viên',
+                          label: AppTheme.tr('Lịch sử thành viên', 'Member Logs'),
                           icon: Icons.people_outline_rounded,
                           selected: false,
                           onTap: () => _switchTab(1),
@@ -796,9 +811,9 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                                 )
                               : const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 14),
                           const SizedBox(width: 5),
-                          const Text(
-                            'Chụp ảnh',
-                            style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                          Text(
+                            AppTheme.tr('Chụp ảnh', 'Snapshot'),
+                            style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
                           ),
                         ],
                       ),
@@ -806,7 +821,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                   ),
 
                   IconButton(
-                    tooltip: 'Tải lại mốc giờ hiện tại',
+                    tooltip: AppTheme.tr('Tải lại mốc giờ hiện tại', 'Reload current timestamp'),
                     icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 18),
                     onPressed: _isPlaybackLoading ? null : () => _requestPlaybackWindowAt(_cursorSecOfDay),
                   ),
@@ -841,14 +856,14 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                     else
                       Center(
                         child: _isPlaybackLoading
-                            ? const Column(
+                            ? Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  CircularProgressIndicator(color: AppTheme.brandBlue),
-                                  SizedBox(height: 10),
+                                  const CircularProgressIndicator(color: AppTheme.brandBlue),
+                                  const SizedBox(height: 10),
                                   Text(
-                                    'Đang tải video lịch sử...',
-                                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                                    AppTheme.tr('Đang tải video lịch sử...', 'Loading recorded video...'),
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
                                   ),
                                 ],
                               )
@@ -860,7 +875,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                                     const Icon(Icons.videocam_off_outlined, color: Colors.white38, size: 36),
                                     const SizedBox(height: 8),
                                     Text(
-                                      _playbackError ?? 'Vuốt thanh thời gian bên dưới để chọn thời điểm xem lại',
+                                      _playbackError ?? AppTheme.tr(
+                                        'Vuốt thanh thời gian bên dưới để chọn thời điểm xem lại',
+                                        'Drag the timeline below to select a playback timestamp',
+                                      ),
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(color: Colors.white70, fontSize: 12.5),
                                     ),
@@ -909,9 +927,9 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                             ),
                             if (_isPlayingFromCache) ...[
                               const SizedBox(width: 6),
-                              const Text(
-                                'ĐÃ ĐỆM',
-                                style: TextStyle(color: AppTheme.cyanAccent, fontSize: 9.5, fontWeight: FontWeight.w800),
+                              Text(
+                                AppTheme.tr('ĐÃ ĐỆM', 'CACHED'),
+                                style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 9.5, fontWeight: FontWeight.w800),
                               ),
                             ],
                           ],
@@ -929,18 +947,18 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                             color: Colors.black.withValues(alpha: 0.72),
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(
+                              const SizedBox(
                                 width: 13,
                                 height: 13,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
                               ),
-                              SizedBox(width: 6),
+                              const SizedBox(width: 6),
                               Text(
-                                'Đang tải dữ liệu...',
-                                style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                AppTheme.tr('Đang tải dữ liệu...', 'Loading stream...'),
+                                style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
                               ),
                             ],
                           ),
@@ -988,14 +1006,14 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                                 _buildTransportBtn(
                                   icon: Icons.fast_rewind_rounded,
                                   label: "-1'",
-                                  tooltip: "Lùi 1 phút",
+                                  tooltip: AppTheme.tr("Lùi 1 phút", "Back 1 min"),
                                   onTap: () => _seekBySeconds(-60),
                                 ),
                                 const SizedBox(width: 8),
                                 _buildTransportBtn(
                                   icon: Icons.replay_10_rounded,
                                   label: "-10s",
-                                  tooltip: "Lùi 10 giây",
+                                  tooltip: AppTheme.tr("Lùi 10 giây", "Back 10s"),
                                   onTap: () => _seekBySeconds(-10),
                                 ),
                                 const SizedBox(width: 12),
@@ -1027,14 +1045,14 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                                 _buildTransportBtn(
                                   icon: Icons.forward_10_rounded,
                                   label: "+10s",
-                                  tooltip: "Tiến 10 giây",
+                                  tooltip: AppTheme.tr("Tiến 10 giây", "Forward 10s"),
                                   onTap: () => _seekBySeconds(10),
                                 ),
                                 const SizedBox(width: 8),
                                 _buildTransportBtn(
                                   icon: Icons.fast_forward_rounded,
                                   label: "+1'",
-                                  tooltip: "Tiến 1 phút",
+                                  tooltip: AppTheme.tr("Tiến 1 phút", "Forward 1 min"),
                                   onTap: () => _seekBySeconds(60),
                                 ),
                               ],
@@ -1047,8 +1065,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                               alignment: Alignment.centerRight,
                               child: Text(
                                 _isScrubbing
-                                    ? 'Thả để xem'
-                                    : (_isPaused ? 'Tạm dừng' : 'Vuốt 24h'),
+                                    ? AppTheme.tr('Thả để xem', 'Release')
+                                    : (_isPaused
+                                        ? AppTheme.tr('Tạm dừng', 'Paused')
+                                        : AppTheme.tr('Vuốt 24h', '24h Scrub')),
                                 style: TextStyle(
                                   color: _isScrubbing ? AppTheme.cyanAccent : const Color(0xFF94A3B8),
                                   fontSize: 10.5,
@@ -1211,7 +1231,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
         title: Column(
           children: [
             Text(
-              'Lịch Sử Camera',
+              AppTheme.tr('Lịch Sử Camera', 'Camera History'),
               style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
             ),
             Text(
@@ -1236,7 +1256,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
           else
             IconButton(
               icon: Icon(Icons.refresh_rounded, color: textCol, size: 20),
-              tooltip: 'Làm mới',
+              tooltip: AppTheme.tr('Làm mới', 'Refresh'),
               onPressed: _fetchMemberLogs,
             ),
         ],
@@ -1270,7 +1290,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                           Icon(Icons.play_circle_outline_rounded, size: 15, color: subCol),
                           const SizedBox(width: 5),
                           Text(
-                            'Xem theo thời gian',
+                            AppTheme.tr('Xem theo thời gian', 'Timeline'),
                             style: TextStyle(color: subCol, fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                         ],
@@ -1288,14 +1308,14 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                         color: AppTheme.brandBlue,
                         borderRadius: BorderRadius.circular(9),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.people_alt_rounded, size: 15, color: Colors.white),
-                          SizedBox(width: 5),
+                          const Icon(Icons.people_alt_rounded, size: 15, color: Colors.white),
+                          const SizedBox(width: 5),
                           Text(
-                            'Lịch sử thành viên',
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                            AppTheme.tr('Lịch sử thành viên', 'Member Logs'),
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ],
                       ),
@@ -1312,13 +1332,13 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
             child: Row(
               children: [
-                _buildTimeChip('Tất cả', 'ALL', isDark, cardBg, borderCol, subCol),
+                _buildTimeChip(AppTheme.tr('Tất cả', 'All'), 'ALL', isDark, cardBg, borderCol, subCol),
                 const SizedBox(width: 8),
-                _buildTimeChip('Hôm nay', 'TODAY', isDark, cardBg, borderCol, subCol),
+                _buildTimeChip(AppTheme.tr('Hôm nay', 'Today'), 'TODAY', isDark, cardBg, borderCol, subCol),
                 const SizedBox(width: 8),
-                _buildTimeChip('7 ngày', '7D', isDark, cardBg, borderCol, subCol),
+                _buildTimeChip(AppTheme.tr('7 ngày', '7 Days'), '7D', isDark, cardBg, borderCol, subCol),
                 const SizedBox(width: 8),
-                _buildTimeChip('30 ngày', '30D', isDark, cardBg, borderCol, subCol),
+                _buildTimeChip(AppTheme.tr('30 ngày', '30 Days'), '30D', isDark, cardBg, borderCol, subCol),
                 const SizedBox(width: 8),
                 ActionChip(
                   avatar: Icon(
@@ -1329,7 +1349,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                   label: Text(
                     _timePreset == 'CUSTOM' && _customRange != null
                         ? '${_customRange!.start.day}/${_customRange!.start.month} – ${_customRange!.end.day}/${_customRange!.end.month}'
-                        : 'Chọn khoảng ngày',
+                        : AppTheme.tr('Chọn khoảng ngày', 'Date range'),
                     style: TextStyle(
                       color: _timePreset == 'CUSTOM' ? Colors.white : textCol,
                       fontSize: 11.5,
@@ -1352,7 +1372,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
             child: Row(
               children: [
                 _buildMemberChip(
-                  label: 'Tất cả (${logsInTimeRange.length})',
+                  label: '${AppTheme.tr('Tất cả', 'All')} (${logsInTimeRange.length})',
                   selected: _selectedMember == '__ALL__',
                   onTap: () => setState(() => _selectedMember = '__ALL__'),
                   cardBg: cardBg,
@@ -1388,11 +1408,11 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildKpi('Xem trực tiếp', liveViews, AppTheme.emeraldSuccess, Icons.videocam_rounded),
+                _buildKpi(AppTheme.tr('Xem trực tiếp', 'Live Views'), liveViews, AppTheme.emeraldSuccess, Icons.videocam_rounded),
                 Container(width: 1, height: 24, color: borderCol),
-                _buildKpi('Xem lại', sdPlaybacks, AppTheme.brandBlue, Icons.history_toggle_off_rounded),
+                _buildKpi(AppTheme.tr('Xem lại', 'Playbacks'), sdPlaybacks, AppTheme.brandBlue, Icons.history_toggle_off_rounded),
                 Container(width: 1, height: 24, color: borderCol),
-                _buildKpi('Chụp ảnh', snapshots, AppTheme.cyanAccent, Icons.camera_alt_rounded),
+                _buildKpi(AppTheme.tr('Chụp ảnh', 'Snapshots'), snapshots, AppTheme.cyanAccent, Icons.camera_alt_rounded),
               ],
             ),
           ),
@@ -1415,7 +1435,10 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Chưa có lượt xem nào trong khoảng thời gian đã chọn',
+                          AppTheme.tr(
+                            'Chưa có lượt xem nào trong khoảng thời gian đã chọn',
+                            'No viewing activity found in the selected period',
+                          ),
                           style: TextStyle(color: subCol, fontSize: 13),
                         ),
                         if (_timePreset != 'ALL' || _selectedMember != '__ALL__') ...[
@@ -1430,7 +1453,7 @@ class _CameraHistoryScreenState extends State<CameraHistoryScreen> with WidgetsB
                               _fetchMemberLogs();
                             },
                             icon: Icon(Icons.filter_alt_off_outlined, size: 16, color: textCol),
-                            label: Text('Xóa bộ lọc', style: TextStyle(color: textCol)),
+                            label: Text(AppTheme.tr('Xóa bộ lọc', 'Clear filters'), style: TextStyle(color: textCol)),
                           ),
                         ],
                       ],

@@ -250,7 +250,7 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          "Quét Mã QR Wi-Fi 2.4GHz",
+          AppTheme.tr("Quét Mã QR Wi-Fi 2.4GHz", "Scan 2.4GHz Wi-Fi QR"),
           style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
@@ -258,7 +258,7 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
           if (!kIsWeb) ...[
             IconButton(
               icon: Icon(Icons.cameraswitch_rounded, color: textCol, size: 21),
-              tooltip: "Đổi Camera",
+              tooltip: AppTheme.tr("Đổi Camera", "Switch camera"),
               onPressed: () async {
                 try {
                   await _scannerController.switchCamera();
@@ -271,7 +271,7 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                 color: _torchOn ? AppTheme.amberWarning : textCol,
                 size: 21,
               ),
-              tooltip: "Đèn Flash",
+              tooltip: AppTheme.tr("Đèn Flash", "Flashlight"),
               onPressed: () async {
                 try {
                   await _scannerController.toggleTorch();
@@ -296,15 +296,15 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                   onDetect: _handleCapture,
                   placeholderBuilder: (context) => Container(
                     color: Colors.black,
-                    child: const Center(
+                    child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          CircularProgressIndicator(color: AppTheme.cyanAccent),
-                          SizedBox(height: 12),
+                          const CircularProgressIndicator(color: AppTheme.cyanAccent),
+                          const SizedBox(height: 12),
                           Text(
-                            "Đang mở Camera quét mã QR...",
-                            style: TextStyle(color: Colors.white, fontSize: 13),
+                            AppTheme.tr("Đang mở Camera quét mã QR...", "Opening QR scanner camera..."),
+                            style: const TextStyle(color: Colors.white, fontSize: 13),
                           ),
                         ],
                       ),
@@ -413,10 +413,13 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                         color: Colors.black.withValues(alpha: 0.62),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Text(
-                        "Đưa mã QR Wi-Fi vào khung ngắm (chạm màn hình để lấy nét)",
+                      child: Text(
+                        AppTheme.tr(
+                          "Đưa mã QR Wi-Fi vào khung ngắm (chạm màn hình để lấy nét)",
+                          "Align the Wi-Fi QR code inside the frame (tap to focus)",
+                        ),
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
                       ),
                     ),
                   ),
@@ -439,7 +442,10 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  "Hỗ trợ mã QR chia sẻ Wi-Fi từ điện thoại hoặc mặt sau modem để tự động điền SSID & Mật khẩu.",
+                  AppTheme.tr(
+                    "Hỗ trợ mã QR chia sẻ Wi-Fi từ điện thoại hoặc mặt sau modem để tự động điền SSID & Mật khẩu.",
+                    "Supports standard Wi-Fi QR codes from phones or routers to auto-fill SSID & Password.",
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
                 ),
@@ -458,9 +464,9 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                             ),
                             onPressed: () => _pickOrCaptureQrImage(ImageSource.camera),
                             icon: const Icon(Icons.camera_alt_outlined, size: 17),
-                            label: const Text(
-                              "Chụp ảnh QR",
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                            label: Text(
+                              AppTheme.tr("Chụp ảnh QR", "Snap QR Photo"),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                             ),
                           ),
                         ),
@@ -477,9 +483,9 @@ class _WifiQrScannerSheetState extends State<WifiQrScannerSheet> {
                             ),
                             onPressed: () => _pickOrCaptureQrImage(ImageSource.gallery),
                             icon: const Icon(Icons.photo_library_outlined, size: 17),
-                            label: const Text(
-                              "Chọn ảnh từ máy",
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                            label: Text(
+                              AppTheme.tr("Chọn ảnh từ máy", "Pick from Gallery"),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                             ),
                           ),
                         ),

@@ -118,7 +118,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    "Chỉnh sửa thông số cài đặt",
+                    AppTheme.tr("Chỉnh sửa thông số cài đặt", "Edit Protection Thresholds"),
                     style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -130,17 +130,20 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "Cài đặt ngưỡng bảo vệ điện áp, dòng tải và công suất tối đa cho công tơ.",
+                    AppTheme.tr(
+                      "Cài đặt ngưỡng bảo vệ điện áp, dòng tải và công suất tối đa cho công tơ.",
+                      "Configure voltage, load current, and max power protection thresholds.",
+                    ),
                     style: TextStyle(color: subCol, fontSize: 11.5, height: 1.35),
                   ),
                   const SizedBox(height: 14),
-                  buildField("Điện áp tối đa (Ngưỡng trên)", "V", maxVCtrl),
+                  buildField(AppTheme.tr("Điện áp tối đa (Ngưỡng trên)", "Max Voltage (Upper Limit)"), "V", maxVCtrl),
                   const SizedBox(height: 10),
-                  buildField("Điện áp tối thiểu (Ngưỡng dưới)", "V", minVCtrl),
+                  buildField(AppTheme.tr("Điện áp tối thiểu (Ngưỡng dưới)", "Min Voltage (Lower Limit)"), "V", minVCtrl),
                   const SizedBox(height: 10),
-                  buildField("Dòng tải tối đa", "A", maxICtrl),
+                  buildField(AppTheme.tr("Dòng tải tối đa", "Max Load Current"), "A", maxICtrl),
                   const SizedBox(height: 10),
-                  buildField("Công suất tối đa", "W", maxPCtrl),
+                  buildField(AppTheme.tr("Công suất tối đa", "Max Power"), "W", maxPCtrl),
                   const SizedBox(height: 10),
                   Container(
                     width: double.infinity,
@@ -150,7 +153,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      "Mặc định ghép nối: ${defMinV.toInt()}–${defMaxV.toInt()}V • ${defMaxI.toStringAsFixed(1)}A • ${defMaxP.toInt()}W",
+                      "${AppTheme.tr("Mặc định ghép nối", "Pairing defaults")}: ${defMinV.toInt()}–${defMaxV.toInt()}V • ${defMaxI.toStringAsFixed(1)}A • ${defMaxP.toInt()}W",
                       style: TextStyle(color: subCol, fontSize: 10.5, fontFamily: "monospace"),
                     ),
                   ),
@@ -167,7 +170,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             actions: [
               TextButton(
                 onPressed: isSubmitting ? null : () => Navigator.of(dlgCtx).pop(),
-                child: const Text("Hủy"),
+                child: Text(AppTheme.t("cancel")),
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
@@ -184,15 +187,24 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                         final maxP = double.tryParse(maxPCtrl.text.trim().replaceAll(',', '.'));
 
                         if (maxV == null || minV == null || maxI == null || maxP == null) {
-                          setDlgState(() => errorMsg = "Vui lòng nhập đầy đủ số hợp lệ cho cả 4 thông số.");
+                          setDlgState(() => errorMsg = AppTheme.tr(
+                            "Vui lòng nhập đầy đủ số hợp lệ cho cả 4 thông số.",
+                            "Please enter valid numbers for all 4 thresholds.",
+                          ));
                           return;
                         }
                         if (minV <= 0 || maxV <= 0 || maxI <= 0 || maxP <= 0) {
-                          setDlgState(() => errorMsg = "Các giá trị ngưỡng bảo vệ phải lớn hơn 0.");
+                          setDlgState(() => errorMsg = AppTheme.tr(
+                            "Các giá trị ngưỡng bảo vệ phải lớn hơn 0.",
+                            "All protection threshold values must be greater than 0.",
+                          ));
                           return;
                         }
                         if (minV >= maxV) {
-                          setDlgState(() => errorMsg = "Điện áp tối thiểu phải nhỏ hơn điện áp tối đa.");
+                          setDlgState(() => errorMsg = AppTheme.tr(
+                            "Điện áp tối thiểu phải nhỏ hơn điện áp tối đa.",
+                            "Minimum voltage must be less than maximum voltage.",
+                          ));
                           return;
                         }
 
@@ -224,12 +236,18 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                           _dynamicPropValues['power_limit_w'] = maxP;
                           if (mounted) setState(() {});
                           Navigator.of(dlgCtx).pop();
-                          AppToast.showSuccess("Đã cập nhật 4 thông số bảo vệ công tơ thành công!");
+                          AppToast.showSuccess(AppTheme.tr(
+                            "Đã cập nhật 4 thông số bảo vệ công tơ thành công!",
+                            "Updated all 4 meter protection thresholds!",
+                          ));
                         } else {
                           setDlgState(() {
                             errorMsg = res.message.isNotEmpty
                                 ? res.message
-                                : "Công tơ không phản hồi. Vui lòng kiểm tra kết nối.";
+                                : AppTheme.tr(
+                                    "Công tơ không phản hồi. Vui lòng kiểm tra kết nối.",
+                                    "Meter did not respond. Please check connection.",
+                                  );
                           });
                         }
                       },
@@ -239,7 +257,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : const Text("Lưu thông số", style: TextStyle(fontWeight: FontWeight.bold)),
+                    : Text(AppTheme.tr("Lưu thông số", "Save Limits"), style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           );
@@ -266,34 +284,40 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.restart_alt_rounded, color: AppTheme.amberWarning),
-            SizedBox(width: 8),
+            const Icon(Icons.restart_alt_rounded, color: AppTheme.amberWarning),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                "Đặt lại công tơ (Reset)",
-                style: TextStyle(color: AppTheme.amberWarning, fontSize: 16, fontWeight: FontWeight.bold),
+                AppTheme.tr("Đặt lại công tơ (Reset)", "Reset Smart Meter"),
+                style: const TextStyle(color: AppTheme.amberWarning, fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),
           ],
         ),
         content: Text(
-          "Thao tác này yêu cầu xác thực OTP và sẽ đưa 4 thông số bảo vệ đang sử dụng về lại giá trị mặc định ban đầu khi ghép nối:\n\n"
-          "• Điện áp: ${defMinV.toInt()} V – ${defMaxV.toInt()} V\n"
-          "• Dòng tải tối đa: ${defMaxI.toStringAsFixed(1)} A\n"
-          "• Công suất tối đa: ${defMaxP.toInt()} W",
+          AppTheme.tr(
+            "Thao tác này yêu cầu xác thực OTP và sẽ đưa 4 thông số bảo vệ đang sử dụng về lại giá trị mặc định ban đầu khi ghép nối:\n\n"
+            "• Điện áp: ${defMinV.toInt()} V – ${defMaxV.toInt()} V\n"
+            "• Dòng tải tối đa: ${defMaxI.toStringAsFixed(1)} A\n"
+            "• Công suất tối đa: ${defMaxP.toInt()} W",
+            "This requires OTP verification and will restore the 4 protection thresholds to their pairing defaults:\n\n"
+            "• Voltage: ${defMinV.toInt()} V – ${defMaxV.toInt()} V\n"
+            "• Max Current: ${defMaxI.toStringAsFixed(1)} A\n"
+            "• Max Power: ${defMaxP.toInt()} W",
+          ),
           style: TextStyle(color: isDark ? AppTheme.textSecondary : Colors.grey[800], fontSize: 13, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text("Hủy"),
+            child: Text(AppTheme.t("cancel")),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.amberWarning, foregroundColor: Colors.white),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text("Tiếp tục xác thực OTP"),
+            child: Text(AppTheme.tr("Tiếp tục xác thực OTP", "Continue to OTP")),
           ),
         ],
       ),
@@ -304,9 +328,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
     final stepUpToken = await StepUpVerifySheet.show(
       context,
       purpose: 'RESET_SMART_METER',
-      title: 'Xác thực đặt lại Công tơ điện tử',
-      warningDetail:
-          "Đặt lại Công tơ '${widget.device.name}' (${widget.device.hardwareId}) về 4 thông số cài đặt mặc định ban đầu.",
+      title: AppTheme.tr('Xác thực đặt lại Công tơ điện tử', 'Verify Smart Meter Reset'),
+      warningDetail: AppTheme.tr(
+        "Đặt lại Công tơ '${widget.device.name}' (${widget.device.hardwareId}) về 4 thông số cài đặt mặc định ban đầu.",
+        "Reset meter '${widget.device.name}' (${widget.device.hardwareId}) to factory default limits.",
+      ),
       isDanger: true,
     );
     if (stepUpToken == null || !mounted) return;
@@ -330,12 +356,18 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
         widget.device.currentProperties['power_limit_w'] = defMaxP;
         _dynamicPropValues['power_limit_w'] = defMaxP;
       });
-      AppToast.showSuccess("Đã đặt lại công tơ về 4 thông số mặc định thành công!");
+      AppToast.showSuccess(AppTheme.tr(
+        "Đã đặt lại công tơ về 4 thông số mặc định thành công!",
+        "Smart meter restored to default limits!",
+      ));
     } else {
       AppToast.showError(
         res.message.isNotEmpty
             ? res.message
-            : "Không thể đặt lại công tơ. Vui lòng kiểm tra kết nối hoặc xác thực OTP.",
+            : AppTheme.tr(
+                "Không thể đặt lại công tơ. Vui lòng kiểm tra kết nối hoặc xác thực OTP.",
+                "Failed to reset meter. Please check connection or OTP.",
+              ),
       );
     }
   }
@@ -347,8 +379,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("Bạn không có quyền cài đặt thiết bị này"),
+            SnackBar(
+              content: Text(AppTheme.tr(
+                "Bạn không có quyền cài đặt thiết bị này",
+                "You do not have permission to configure this device",
+              )),
               backgroundColor: AppTheme.roseDanger,
               behavior: SnackBarBehavior.floating,
             ),
@@ -420,7 +455,10 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
   Future<void> _saveSettings() async {
     if (!widget.device.canConfig) {
-      AppToast.showWarning("Tài khoản của bạn là thành viên phụ và chưa được cấp quyền chỉnh sửa cấu hình.");
+      AppToast.showWarning(AppTheme.tr(
+        "Tài khoản của bạn là thành viên phụ và chưa được cấp quyền chỉnh sửa cấu hình.",
+        "Your member account does not have permission to edit settings.",
+      ));
       return;
     }
     if (_isSaving) return;
@@ -484,9 +522,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       setState(() => _isSaving = false);
       Navigator.of(context).pop(true);
       if (nameOk || propOk) {
-        AppToast.showSuccess("Đã lưu cài đặt thành công!");
+        AppToast.showSuccess(AppTheme.tr("Đã lưu cài đặt thành công!", "Settings saved successfully!"));
       } else {
-        AppToast.showInfo("Đã lưu cài đặt (ngoại tuyến)!");
+        AppToast.showInfo(AppTheme.tr("Đã lưu cài đặt (ngoại tuyến)!", "Settings saved (offline)!"));
       }
     }
   }
@@ -500,22 +538,32 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
           children: [
             const Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger),
             const SizedBox(width: 8),
-            Text(
-              widget.device.userRole == FamilyRole.owner ? "Hủy ghép nối thiết bị" : "Gỡ thiết bị khỏi danh sách",
-              style: const TextStyle(color: AppTheme.crimsonDanger, fontSize: 16, fontWeight: FontWeight.bold),
+            Expanded(
+              child: Text(
+                widget.device.userRole == FamilyRole.owner
+                    ? AppTheme.tr("Hủy ghép nối thiết bị", "Unpair Device")
+                    : AppTheme.tr("Gỡ thiết bị khỏi danh sách", "Remove Device"),
+                style: const TextStyle(color: AppTheme.crimsonDanger, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
         content: Text(
           widget.device.userRole == FamilyRole.owner
-              ? "Bạn có chắc muốn xóa và hủy ghép nối thiết bị '${widget.device.name}' (${widget.device.hardwareId}) khỏi tài khoản?"
-              : "Bạn có chắc muốn gỡ thiết bị '${widget.device.name}' (${widget.device.hardwareId}) khỏi danh sách của bạn?",
+              ? AppTheme.tr(
+                  "Bạn có chắc muốn xóa và hủy ghép nối thiết bị '${widget.device.name}' (${widget.device.hardwareId}) khỏi tài khoản?",
+                  "Are you sure you want to delete and unpair '${widget.device.name}' (${widget.device.hardwareId}) from your account?",
+                )
+              : AppTheme.tr(
+                  "Bạn có chắc muốn gỡ thiết bị '${widget.device.name}' (${widget.device.hardwareId}) khỏi danh sách của bạn?",
+                  "Are you sure you want to remove '${widget.device.name}' (${widget.device.hardwareId}) from your list?",
+                ),
           style: TextStyle(color: AppTheme.isDarkMode ? AppTheme.textSecondary : Colors.grey[700]),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text("Hủy"),
+            child: Text(AppTheme.t("cancel")),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.crimsonDanger, foregroundColor: Colors.white),
@@ -528,9 +576,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 stepUpToken = await StepUpVerifySheet.show(
                   context,
                   purpose: 'UNPAIR_DEVICE',
-                  title: 'Hủy ghép nối & Đặt lại thiết bị',
-                  warningDetail:
-                      "Thao tác này sẽ xóa toàn bộ thành viên gia đình và đặt lại thiết bị '${widget.device.name}' (${widget.device.hardwareId}) về trạng thái xuất xưởng.",
+                  title: AppTheme.tr('Hủy ghép nối & Đặt lại thiết bị', 'Unpair & Factory Reset'),
+                  warningDetail: AppTheme.tr(
+                    "Thao tác này sẽ xóa toàn bộ thành viên gia đình và đặt lại thiết bị '${widget.device.name}' (${widget.device.hardwareId}) về trạng thái xuất xưởng.",
+                    "This removes all family members and resets '${widget.device.name}' (${widget.device.hardwareId}) to factory settings.",
+                  ),
                   isDanger: true,
                 );
                 if (stepUpToken == null || !mounted) return;
@@ -545,13 +595,19 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 setState(() => _isDeleting = false);
                 if (ok) {
                   Navigator.of(context).pop(true);
-                  AppToast.showSuccess("Đã xóa và hủy ghép nối thiết bị thành công!");
+                  AppToast.showSuccess(AppTheme.tr(
+                    "Đã xóa và hủy ghép nối thiết bị thành công!",
+                    "Device unpaired and removed successfully!",
+                  ));
                 } else {
-                  AppToast.showError("Không thể hủy ghép nối thiết bị. Vui lòng kiểm tra mạng hoặc xác thực lại.");
+                  AppToast.showError(AppTheme.tr(
+                    "Không thể hủy ghép nối thiết bị. Vui lòng kiểm tra mạng hoặc xác thực lại.",
+                    "Failed to unpair device. Please check network or verify again.",
+                  ));
                 }
               }
             },
-            child: const Text("Xác nhận Xóa"),
+            child: Text(AppTheme.tr("Xác nhận Xóa", "Confirm Delete")),
           ),
         ],
       ),
@@ -581,14 +637,17 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
       }));
       AppToast.showSuccess(
         nextVal
-            ? "Đã bật đảo chiều đóng/mở cửa cuốn!"
-            : "Đã chuyển về chiều đóng/mở cửa mặc định!",
+            ? AppTheme.tr("Đã bật đảo chiều đóng/mở cửa cuốn!", "Motor reverse direction enabled!")
+            : AppTheme.tr("Đã chuyển về chiều đóng/mở cửa mặc định!", "Restored default motor direction!"),
       );
     } else {
       AppToast.showError(
         res.message.isNotEmpty
             ? res.message
-            : "Không thể gửi lệnh đảo chiều tới bo mạch. Vui lòng kiểm tra kết nối.",
+            : AppTheme.tr(
+                "Không thể gửi lệnh đảo chiều tới bo mạch. Vui lòng kiểm tra kết nối.",
+                "Failed to send reverse command to device. Please check connection.",
+              ),
       );
     }
   }
@@ -1316,7 +1375,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final daysOfWeek = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+    final daysOfWeek = AppTheme.currentLang == 'vi'
+        ? ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+        : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     final isDark = AppTheme.isDarkMode;
     final bgCol = isDark ? AppTheme.background : AppTheme.lightBackground;
     final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
@@ -1369,7 +1430,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          "Cài Đặt ${widget.device.categoryDisplayName}",
+          "${AppTheme.t("settings")} ${widget.device.categoryDisplayName}",
           style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
@@ -1387,9 +1448,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 )
               : TextButton(
                   onPressed: _saveSettings,
-                  child: const Text(
-                    "Lưu",
-                    style: TextStyle(color: AppTheme.brandBlue, fontWeight: FontWeight.bold, fontSize: 16),
+                  child: Text(
+                    AppTheme.tr("Lưu", "Save"),
+                    style: const TextStyle(color: AppTheme.brandBlue, fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                 ),
           const SizedBox(width: 8),
@@ -1417,7 +1478,10 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        "Bạn đang xem ở chế độ thành viên (Chỉ đọc). Chỉ chủ sở hữu hoặc tài khoản được cấp quyền cấu hình mới có thể thay đổi tham số.",
+                        AppTheme.tr(
+                          "Bạn đang xem ở chế độ thành viên (Chỉ đọc). Chỉ chủ sở hữu hoặc tài khoản được cấp quyền cấu hình mới có thể thay đổi tham số.",
+                          "You are viewing in read-only member mode. Only the owner or authorized accounts can edit settings.",
+                        ),
                         style: TextStyle(color: textCol, fontSize: 11.5, height: 1.3),
                       ),
                     ),
@@ -1426,7 +1490,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               ),
 
             // CARD 1: THÔNG TIN THIẾT BỊ
-            _buildSectionHeader("THÔNG TIN THIẾT BỊ"),
+            _buildSectionHeader(AppTheme.tr("THÔNG TIN THIẾT BỊ", "DEVICE INFORMATION")),
             Container(
               padding: const EdgeInsets.all(16),
               decoration: _cardBox(isDark),
@@ -1437,7 +1501,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     controller: _nameController,
                     style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14),
                     decoration: InputDecoration(
-                      labelText: "Tên thiết bị hiển thị",
+                      labelText: AppTheme.tr("Tên thiết bị hiển thị", "Display Name"),
                       labelStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
                       filled: true,
                       fillColor: isDark ? AppTheme.surface.withValues(alpha: 0.6) : Colors.white,
@@ -1457,13 +1521,19 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  _buildMetaRow("Mã thiết bị", widget.device.hardwareId, isCode: true),
+                  _buildMetaRow(AppTheme.tr("Mã thiết bị", "Hardware ID"), widget.device.hardwareId, isCode: true),
                   const SizedBox(height: 10),
-                  _buildMetaRow("Loại thiết bị", widget.device.modelName.isNotEmpty ? widget.device.modelName : widget.device.categoryDisplayName),
+                  _buildMetaRow(AppTheme.tr("Loại thiết bị", "Device Type"), widget.device.modelName.isNotEmpty ? widget.device.modelName : widget.device.categoryDisplayName),
                   const SizedBox(height: 10),
-                  _buildMetaRow("Chủ sở hữu thiết bị", widget.device.ownerName.isNotEmpty ? widget.device.ownerName : "Chủ sở hữu"),
+                  _buildMetaRow(AppTheme.tr("Chủ sở hữu thiết bị", "Owner"), widget.device.ownerName.isNotEmpty ? widget.device.ownerName : AppTheme.tr("Chủ sở hữu", "Owner")),
                   const SizedBox(height: 10),
-                  _buildMetaRow("Trạng thái kết nối", widget.device.isOnline ? "Trực tuyến (Online)" : "Ngoại tuyến (BLE khả dụng)", isStatus: true),
+                  _buildMetaRow(
+                    AppTheme.tr("Trạng thái kết nối", "Connection Status"),
+                    widget.device.isOnline
+                        ? AppTheme.tr("Trực tuyến (Online)", "Online")
+                        : AppTheme.tr("Ngoại tuyến (BLE khả dụng)", "Offline (BLE available)"),
+                    isStatus: true,
+                  ),
                 ],
               ),
             ),
@@ -1471,7 +1541,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
             // CARD 2: CÀI ĐẶT THỜI GIAN TIMEOUT & ĐẢO CHIỀU ĐỘNG CƠ (DÀNH CHO CẢ 2 LOẠI CỬA CUỐN)
             if (isRollerDoor) ...[
-              _buildSectionHeader("CHIỀU ĐỘNG CƠ & HIỆU CHUẨN HÀNH TRÌNH"),
+              _buildSectionHeader(AppTheme.tr("CHIỀU ĐỘNG CƠ & HIỆU CHUẨN HÀNH TRÌNH", "MOTOR DIRECTION & TRAVEL CALIBRATION")),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: _cardBox(isDark),
@@ -1500,7 +1570,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                "Đảo chiều đóng/mở cửa",
+                                AppTheme.tr("Đảo chiều đóng/mở cửa", "Reverse Open/Close Direction"),
                                 style: TextStyle(
                                   color: textCol,
                                   fontSize: 13.5,
@@ -1509,7 +1579,10 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                "Bật khi lắp ngược chiều động cơ (bấm Mở nhưng cửa đi xuống hoặc ngược lại)",
+                                AppTheme.tr(
+                                  "Bật khi lắp ngược chiều động cơ (bấm Mở nhưng cửa đi xuống hoặc ngược lại)",
+                                  "Enable if motor wiring is inverted (Open moves door down or vice versa)",
+                                ),
                                 style: TextStyle(
                                   color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                                   fontSize: 11,
@@ -1543,7 +1616,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
                     // Timeout Mở
                     _buildTimeoutStepper(
-                      title: "Thời gian MỞ CỬA (Giây)",
+                      title: AppTheme.tr("Thời gian MỞ CỬA (Giây)", "OPEN Travel Time (Seconds)"),
                       value: _openTimeout,
                       quickOptions: [15, 20, 23, 30],
                       color: AppTheme.brandBlue,
@@ -1555,7 +1628,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
                     // Timeout Đóng
                     _buildTimeoutStepper(
-                      title: "Thời gian ĐÓNG CỬA (Giây)",
+                      title: AppTheme.tr("Thời gian ĐÓNG CỬA (Giây)", "CLOSE Travel Time (Seconds)"),
                       value: _closeTimeout,
                       quickOptions: [15, 20, 25, 30],
                       color: AppTheme.brandBlue,
@@ -1569,7 +1642,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
             // CÀI ĐẶT RIÊNG CHO CÔNG TƠ ĐIỆN TỬ CHỐNG GIẬT
             if (isSmartMetter) ...[
-              _buildSectionHeader("THÔNG SỐ BẢO VỆ CÔNG TƠ"),
+              _buildSectionHeader(AppTheme.tr("THÔNG SỐ BẢO VỆ CÔNG TƠ", "METER PROTECTION THRESHOLDS")),
               Container(
                 decoration: _cardBox(isDark),
                 child: Column(
@@ -1587,11 +1660,11 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                         child: const Icon(Icons.tune_rounded, color: AppTheme.brandBlue, size: 21),
                       ),
                       title: Text(
-                        "Chỉnh sửa thông số cài đặt",
+                        AppTheme.tr("Chỉnh sửa thông số cài đặt", "Edit Protection Limits"),
                         style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                       subtitle: Text(
-                        "Điện áp ${_meterNum('min_voltage', 190).toInt()}–${_meterNum('max_voltage', 250).toInt()}V • Dòng ${_meterNum('max_current', 63).toStringAsFixed(1)}A • Công suất ${_meterNum('max_power', _meterNum('power_limit_w', 12000)).toInt()}W",
+                        "${AppTheme.tr("Điện áp", "Voltage")} ${_meterNum('min_voltage', 190).toInt()}–${_meterNum('max_voltage', 250).toInt()}V • ${AppTheme.tr("Dòng", "Current")} ${_meterNum('max_current', 63).toStringAsFixed(1)}A • ${AppTheme.tr("Công suất", "Power")} ${_meterNum('max_power', _meterNum('power_limit_w', 12000)).toInt()}W",
                         style: TextStyle(
                           color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                           fontSize: 11.5,
@@ -1609,14 +1682,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                       child: Column(
                         children: [
                           Divider(color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder, height: 14),
-                          _buildMetaRow("Điện áp tối đa", "${_meterNum('max_voltage', 250).toStringAsFixed(0)} V", isCode: true),
+                          _buildMetaRow(AppTheme.tr("Điện áp tối đa", "Max Voltage"), "${_meterNum('max_voltage', 250).toStringAsFixed(0)} V", isCode: true),
                           const SizedBox(height: 7),
-                          _buildMetaRow("Điện áp tối thiểu", "${_meterNum('min_voltage', 190).toStringAsFixed(0)} V", isCode: true),
+                          _buildMetaRow(AppTheme.tr("Điện áp tối thiểu", "Min Voltage"), "${_meterNum('min_voltage', 190).toStringAsFixed(0)} V", isCode: true),
                           const SizedBox(height: 7),
-                          _buildMetaRow("Dòng tải tối đa", "${_meterNum('max_current', 63).toStringAsFixed(1)} A", isCode: true),
+                          _buildMetaRow(AppTheme.tr("Dòng tải tối đa", "Max Current"), "${_meterNum('max_current', 63).toStringAsFixed(1)} A", isCode: true),
                           const SizedBox(height: 7),
                           _buildMetaRow(
-                            "Công suất tối đa",
+                            AppTheme.tr("Công suất tối đa", "Max Power"),
                             "${_meterNum('max_power', _meterNum('power_limit_w', 12000)).toStringAsFixed(0)} W",
                             isCode: true,
                           ),
@@ -1641,11 +1714,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                             : const Icon(Icons.restart_alt_rounded, color: AppTheme.amberWarning, size: 22),
                       ),
                       title: Text(
-                        "Đặt lại công tơ (Reset)",
+                        AppTheme.tr("Đặt lại công tơ (Reset)", "Reset Smart Meter"),
                         style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                       subtitle: Text(
-                        "Khôi phục 4 thông số cài đặt về mặc định ban đầu • Yêu cầu xác nhận OTP",
+                        AppTheme.tr(
+                          "Khôi phục 4 thông số cài đặt về mặc định ban đầu • Yêu cầu xác nhận OTP",
+                          "Restore 4 protection limits to defaults • OTP verification required",
+                        ),
                         style: TextStyle(
                           color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                           fontSize: 11.5,
@@ -1673,14 +1749,14 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
             // CÀI ĐẶT ĐÈN FLASH KHI XEM DÀNH RIÊNG CHO CAMERA (flash_led: 0 | 1)
             if (isCamera) ...[
-              _buildSectionHeader("ĐÈN FLASH KHI XEM CAMERA"),
+              _buildSectionHeader(AppTheme.tr("ĐÈN FLASH KHI XEM CAMERA", "CAMERA FLASH LED")),
               _buildCameraFlashSettingsCard(isDark, textCol, iconCol),
               const SizedBox(height: 20),
             ],
 
             // CARD 3: LỊCH TRÌNH TỰ ĐỘNG (Ẩn với Camera vì đã có lịch Đèn Flash riêng)
             if (!isCamera) ...[
-            _buildSectionHeader("LỊCH TRÌNH TỰ ĐỘNG"),
+            _buildSectionHeader(AppTheme.tr("LỊCH TRÌNH TỰ ĐỘNG", "AUTOMATION SCHEDULE")),
             Container(
               padding: const EdgeInsets.all(16),
               decoration: _cardBox(isDark),
@@ -1691,7 +1767,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        "Kích hoạt lịch trình tự động",
+                        AppTheme.tr("Kích hoạt lịch trình tự động", "Enable Auto Schedule"),
                         style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                       Switch(
@@ -1715,7 +1791,10 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                                 size: 28),
                             const SizedBox(height: 6),
                             Text(
-                              "Chưa có lịch trình tự động nào được thêm",
+                              AppTheme.tr(
+                                "Chưa có lịch trình tự động nào được thêm",
+                                "No schedules configured yet",
+                              ),
                               style: TextStyle(
                                   color: isDark ? AppTheme.textMuted : Colors.grey[600],
                                   fontSize: 12),
@@ -1784,8 +1863,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                       child: OutlinedButton.icon(
                         onPressed: _showAddScheduleDialog,
                         icon: const Icon(Icons.add, size: 16, color: AppTheme.brandBlue),
-                        label: const Text("Thêm mốc lịch trình mới",
-                            style: TextStyle(
+                        label: Text(
+                            AppTheme.tr("Thêm mốc lịch trình mới", "Add New Schedule"),
+                            style: const TextStyle(
                                 color: AppTheme.brandBlue,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600)),
@@ -1805,7 +1885,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
             ],
 
             // CARD 4: GIỚI HẠN THỜI GIAN SỬ DỤNG (ACCESS CONTROL)
-            _buildSectionHeader("KIỂM SOÁT THỜI GIAN TRUY CẬP"),
+            _buildSectionHeader(AppTheme.tr("KIỂM SOÁT THỜI GIAN TRUY CẬP", "ACCESS SCHEDULE CONTROL")),
             Container(
               padding: const EdgeInsets.all(16),
               decoration: _cardBox(isDark),
@@ -1815,7 +1895,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text("Giới hạn quyền người dùng phụ",
+                      Text(AppTheme.tr("Giới hạn quyền người dùng phụ", "Restrict Member Access Hours"),
                           style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
                       Switch(
                         value: _isAccessLimit,
@@ -1842,7 +1922,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                               ),
                               child: Column(
                                 children: [
-                                  Text("TỪ GIỜ", style: TextStyle(color: AppTheme.textMuted, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  Text(AppTheme.tr("TỪ GIỜ", "FROM"), style: TextStyle(color: AppTheme.textMuted, fontSize: 10, fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 3),
                                   Text(_accessStartTime,
                                       style: TextStyle(color: textCol, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: "monospace")),
@@ -1868,7 +1948,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                               ),
                               child: Column(
                                 children: [
-                                  Text("ĐẾN GIỜ", style: TextStyle(color: AppTheme.textMuted, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  Text(AppTheme.tr("ĐẾN GIỜ", "TO"), style: TextStyle(color: AppTheme.textMuted, fontSize: 10, fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 3),
                                   Text(_accessEndTime,
                                       style: TextStyle(color: textCol, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: "monospace")),
@@ -1918,7 +1998,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
 
             // CARD 5: TAY CẦM RF (CHỈ CỬA CUỐN TRUNG TÂM) VÀ CHIA SẺ
             if (hasRfRemote || widget.device.userRole == FamilyRole.owner) ...[
-              _buildSectionHeader("KẾT NỐI VÀ CHIA SẺ"),
+              _buildSectionHeader(AppTheme.tr("KẾT NỐI VÀ CHIA SẺ", "CONNECTIVITY & SHARING")),
               Container(
                 decoration: _cardBox(isDark),
                 child: Column(
@@ -1926,7 +2006,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     if (hasRfRemote) ...[
                       ListTile(
                         leading: Icon(Icons.radio_button_checked, color: iconCol, size: 22),
-                        title: Text("Tay cầm điều khiển RF", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
+                        title: Text(AppTheme.tr("Tay cầm điều khiển RF", "RF Remote Controllers"), style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1937,7 +2017,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                "${(widget.device.currentProperties['rf_remotes'] is List ? (widget.device.currentProperties['rf_remotes'] as List).length : widget.device.rfRemoteCount)} tay cầm",
+                                "${(widget.device.currentProperties['rf_remotes'] is List ? (widget.device.currentProperties['rf_remotes'] as List).length : widget.device.rfRemoteCount)} ${AppTheme.tr("tay cầm", "remotes")}",
                                 style: const TextStyle(color: AppTheme.brandBlue, fontSize: 11, fontWeight: FontWeight.bold),
                               ),
                             ),
@@ -1953,7 +2033,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                     if (widget.device.userRole == FamilyRole.owner)
                       ListTile(
                         leading: Icon(Icons.group_outlined, color: iconCol, size: 22),
-                        title: Text("Phân quyền thành viên", style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
+                        title: Text(AppTheme.tr("Phân quyền thành viên", "Family Member Permissions"), style: TextStyle(color: textCol, fontWeight: FontWeight.w600, fontSize: 14)),
                         trailing: Icon(Icons.arrow_forward_ios, size: 14, color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
                         onTap: () {
                           Navigator.of(context).push(MaterialPageRoute(
@@ -1988,7 +2068,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                       )
                     : const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
                 label: Text(
-                  _isSaving ? "ĐANG LƯU CẤU HÌNH..." : "LƯU TẤT CẢ CẤU HÌNH",
+                  _isSaving
+                      ? AppTheme.tr("ĐANG LƯU CẤU HÌNH...", "SAVING SETTINGS...")
+                      : AppTheme.tr("LƯU TẤT CẢ CẤU HÌNH", "SAVE ALL SETTINGS"),
                   style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                 ),
                 style: ElevatedButton.styleFrom(
@@ -2007,13 +2089,19 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               height: 48,
               child: OutlinedButton.icon(
                 onPressed: _isDeleting ? null : _showUnpairDialog,
-                icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.crimsonDanger, size: 20),
+                icon: _isDeleting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.crimsonDanger),
+                      )
+                    : const Icon(Icons.delete_outline_rounded, color: AppTheme.crimsonDanger, size: 20),
                 label: Text(
                   _isDeleting
-                      ? "ĐANG GỠ BỎ..."
+                      ? AppTheme.tr("ĐANG GỠ BỎ...", "REMOVING...")
                       : (widget.device.userRole == FamilyRole.owner
-                          ? "HỦY GHÉP NỐI & XÓA THIẾT BỊ"
-                          : "GỠ THIẾT BỊ KHỎI TÀI KHOẢN"),
+                          ? AppTheme.tr("HỦY GHÉP NỐI & XÓA THIẾT BỊ", "UNPAIR & DELETE DEVICE")
+                          : AppTheme.tr("GỠ THIẾT BỊ KHỎI TÀI KHOẢN", "REMOVE FROM ACCOUNT")),
                   style: const TextStyle(color: AppTheme.crimsonDanger, fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                 ),
                 style: OutlinedButton.styleFrom(
@@ -2211,7 +2299,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 border: Border.all(color: AppTheme.brandBlue.withValues(alpha: 0.25)),
               ),
               child: Text(
-                "$value giây",
+                "$value ${AppTheme.tr("giây", "sec")}",
                 style: const TextStyle(color: AppTheme.brandBlue, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: "monospace"),
               ),
             ),
@@ -2249,7 +2337,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
         ),
         Row(
           children: [
-            Text("Chọn nhanh: ", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+            Text("${AppTheme.tr("Chọn nhanh", "Quick set")}: ", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
             ...quickOptions.map((opt) {
               final isChosen = opt == value;
               return Padding(
@@ -2641,9 +2729,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
   Widget _buildCameraFlashSettingsCard(bool isDark, Color textCol, Color iconCol) {
     final subCol = isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary;
     final modes = [
-      {'key': 'AUTO', 'label': 'Theo khung giờ', 'icon': Icons.schedule_rounded},
-      {'key': 'ON', 'label': 'Luôn bật', 'icon': Icons.flash_on_rounded},
-      {'key': 'OFF', 'label': 'Luôn tắt', 'icon': Icons.flash_off_rounded},
+      {'key': 'AUTO', 'label': AppTheme.tr('Theo khung giờ', 'Scheduled'), 'icon': Icons.schedule_rounded},
+      {'key': 'ON', 'label': AppTheme.tr('Luôn bật', 'Always On'), 'icon': Icons.flash_on_rounded},
+      {'key': 'OFF', 'label': AppTheme.tr('Luôn tắt', 'Always Off'), 'icon': Icons.flash_off_rounded},
     ];
 
     return Container(
@@ -2669,12 +2757,15 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Chế độ bật đèn Flash khi mở xem",
+                      AppTheme.tr("Chế độ bật đèn Flash khi mở xem", "Flash LED Mode When Viewing"),
                       style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "Mặc định tự động mở đèn từ 18:00 tối đến 06:00 sáng hàng ngày",
+                      AppTheme.tr(
+                        "Mặc định tự động mở đèn từ 18:00 tối đến 06:00 sáng hàng ngày",
+                        "Defaults to auto-on from 18:00 to 06:00 daily",
+                      ),
                       style: TextStyle(color: subCol, fontSize: 11),
                     ),
                   ],
@@ -2745,7 +2836,7 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  "Khung giờ tự động bật đèn",
+                  AppTheme.tr("Khung giờ tự động bật đèn", "Auto Flash Schedules"),
                   style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
                 ),
                 Switch(
@@ -2887,9 +2978,9 @@ class _DeviceSettingsScreenState extends State<DeviceSettingsScreen> {
                 child: OutlinedButton.icon(
                   onPressed: () => _showEditFlashScheduleDialog(),
                   icon: const Icon(Icons.add_alarm_rounded, size: 17, color: AppTheme.brandBlue),
-                  label: const Text(
-                    "Thêm khung giờ bật đèn mới",
-                    style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.w700),
+                  label: Text(
+                    AppTheme.tr("Thêm khung giờ bật đèn mới", "Add Flash Schedule"),
+                    style: const TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: AppTheme.brandBlue.withValues(alpha: 0.45)),

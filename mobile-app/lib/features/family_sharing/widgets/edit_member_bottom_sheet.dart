@@ -96,11 +96,11 @@ class _EditMemberBottomSheetState extends State<EditMemberBottomSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "Cập Nhật Quyền: ${widget.member.memberName}",
+                    "${AppTheme.tr('Cập nhật quyền', 'Edit Permissions')}: ${widget.member.memberName}",
                     style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    "Thiết bị: ${widget.deviceName}",
+                    "${AppTheme.tr('Thiết bị', 'Device')}: ${widget.deviceName}",
                     style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 11.5),
                   ),
                 ],
@@ -113,37 +113,37 @@ class _EditMemberBottomSheetState extends State<EditMemberBottomSheet> {
           SwitchListTile(
             dense: true,
             activeThumbColor: AppTheme.cyanAccent,
-            title: const Text("Điều khiển từ xa (Mở / Đóng / Dừng)", style: TextStyle(fontSize: 13)),
+            title: Text(AppTheme.tr("Điều khiển từ xa (Mở / Đóng / Dừng)", "Remote Control (Open / Close / Stop)"), style: const TextStyle(fontSize: 13)),
             value: _canControl,
             onChanged: (val) => setState(() => _canControl = val),
           ),
           SwitchListTile(
             dense: true,
             activeThumbColor: AppTheme.cyanAccent,
-            title: const Text("Xem nhật ký & lịch sử đóng mở", style: TextStyle(fontSize: 13)),
+            title: Text(AppTheme.tr("Xem nhật ký & lịch sử đóng mở", "View Activity & History Logs"), style: const TextStyle(fontSize: 13)),
             value: _canViewHistory,
             onChanged: (val) => setState(() => _canViewHistory = val),
           ),
           SwitchListTile(
             dense: true,
             activeThumbColor: AppTheme.cyanAccent,
-            title: const Text("Kích hoạt Khóa trẻ em an toàn", style: TextStyle(fontSize: 13)),
+            title: Text(AppTheme.tr("Kích hoạt Khóa trẻ em an toàn", "Toggle Safety Child Lock"), style: const TextStyle(fontSize: 13)),
             value: _canChildLock,
             onChanged: (val) => setState(() => _canChildLock = val),
           ),
           SwitchListTile(
             dense: true,
             activeThumbColor: AppTheme.cyanAccent,
-            title: const Text("Đổi tên & cấu hình thiết bị", style: TextStyle(fontSize: 13)),
+            title: Text(AppTheme.tr("Đổi tên & cấu hình thiết bị", "Rename & Configure Device"), style: const TextStyle(fontSize: 13)),
             value: _canConfig,
             onChanged: (val) => setState(() => _canConfig = val),
           ),
           SwitchListTile(
             dense: true,
             activeThumbColor: AppTheme.amberWarning,
-            title: const Text("Giới hạn khung giờ truy cập", style: TextStyle(fontSize: 13)),
+            title: Text(AppTheme.tr("Giới hạn khung giờ truy cập", "Restrict Access Hours"), style: const TextStyle(fontSize: 13)),
             subtitle: _scheduleLimitActive
-                ? Text("Khung giờ: $_accessStartTime - $_accessEndTime", style: const TextStyle(fontSize: 11, color: AppTheme.amberWarning))
+                ? Text("${AppTheme.tr('Khung giờ', 'Hours')}: $_accessStartTime - $_accessEndTime", style: const TextStyle(fontSize: 11, color: AppTheme.amberWarning))
                 : null,
             value: _scheduleLimitActive,
             onChanged: (val) => setState(() => _scheduleLimitActive = val),
@@ -160,7 +160,7 @@ class _EditMemberBottomSheetState extends State<EditMemberBottomSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: _save,
-              child: const Text("LƯU THAY ĐỔI", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              child: Text(AppTheme.tr("LƯU THAY ĐỔI", "SAVE CHANGES"), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
             ),
           ),
         ],

@@ -124,18 +124,23 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
       setState(() {
         _sentChannels[targetCh] = true;
         _challengeId = res['challengeId']?.toString();
-        _infoMsg = res['message']?.toString() ?? 'Đã gửi mã OTP 6 chữ số!';
+        _infoMsg = res['message']?.toString() ??
+            AppTheme.tr('Đã gửi mã OTP 6 chữ số!', '6-digit OTP sent!');
       });
       _startCooldown(targetCh, (res['cooldownSeconds'] as num?)?.toInt() ?? 45);
     } else {
-      setState(() => _errorMsg = res['error']?.toString() ?? 'Không thể gửi mã OTP.');
+      setState(() => _errorMsg = res['error']?.toString() ??
+          AppTheme.tr('Không thể gửi mã OTP.', 'Unable to send OTP.'));
     }
   }
 
   Future<void> _confirmOtp() async {
     final code = _otpController.text.trim();
     if (code.length != 6) {
-      setState(() => _errorMsg = 'Vui lòng nhập đủ mã OTP 6 chữ số.');
+      setState(() => _errorMsg = AppTheme.tr(
+            'Vui lòng nhập đủ mã OTP 6 chữ số.',
+            'Please enter the 6-digit OTP code.',
+          ));
       return;
     }
 
@@ -179,12 +184,15 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
     final bool zaloEnabledOnServer = zaloMap?['enabledOnServer'] == true;
     final bool zaloHasPhone = zaloMap?['hasPhone'] == true;
     final String zaloSubtitle = _channels == null
-        ? 'Đang kiểm tra...'
+        ? AppTheme.tr('Đang kiểm tra...', 'Checking...')
         : !zaloEnabledOnServer
-            ? 'Hiện chưa khả dụng'
+            ? AppTheme.tr('Hiện chưa khả dụng', 'Currently unavailable')
             : !zaloHasPhone
-                ? 'Tài khoản chưa có số điện thoại'
-                : 'Gửi mã về Zalo ${zaloMap?['maskedTarget'] ?? ''}';
+                ? AppTheme.tr('Tài khoản chưa có số điện thoại', 'No phone number linked')
+                : AppTheme.tr(
+                    'Gửi mã về Zalo ${zaloMap?['maskedTarget'] ?? ''}',
+                    'Send code to Zalo ${zaloMap?['maskedTarget'] ?? ''}',
+                  );
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -252,7 +260,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Chọn kênh nhận mã xác thực:',
+                  AppTheme.tr('Chọn kênh nhận mã xác thực:', 'Select OTP channel:'),
                   style: TextStyle(color: subTextCol, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
@@ -283,7 +291,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                               Row(
                                 children: [
                                   Text(
-                                    'Xác thực qua Gmail',
+                                    AppTheme.tr('Xác thực qua Gmail', 'Verify via Gmail'),
                                     style: TextStyle(
                                       color: textCol,
                                       fontSize: 13,
@@ -297,9 +305,9 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                                       color: AppTheme.emeraldSuccess.withValues(alpha: 0.15),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
-                                    child: const Text(
-                                      'Mặc định',
-                                      style: TextStyle(
+                                    child: Text(
+                                      AppTheme.tr('Mặc định', 'Default'),
+                                      style: const TextStyle(
                                         color: AppTheme.emeraldSuccess,
                                         fontSize: 9.5,
                                         fontWeight: FontWeight.bold,
@@ -351,7 +359,7 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                                 Row(
                                   children: [
                                     Text(
-                                      'Xác thực qua Zalo',
+                                      AppTheme.tr('Xác thực qua Zalo', 'Verify via Zalo'),
                                       style: TextStyle(
                                         color: textCol,
                                         fontSize: 13,
@@ -365,9 +373,9 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                                         color: AppTheme.brandBlue.withValues(alpha: 0.15),
                                         borderRadius: BorderRadius.circular(6),
                                       ),
-                                      child: const Text(
-                                        'Tùy chọn',
-                                        style: TextStyle(
+                                      child: Text(
+                                        AppTheme.tr('Tùy chọn', 'Optional'),
+                                        style: const TextStyle(
                                           color: AppTheme.brandBlue,
                                           fontSize: 9.5,
                                           fontWeight: FontWeight.bold,
@@ -409,10 +417,19 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                         : const Icon(Icons.send_rounded, size: 16),
                     label: Text(
                       (_cooldowns[_selectedChannel] ?? 0) > 0
-                          ? 'Gửi lại qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} sau ${_cooldowns[_selectedChannel]}s'
+                          ? AppTheme.tr(
+                              'Gửi lại qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} sau ${_cooldowns[_selectedChannel]}s',
+                              'Resend via ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'} in ${_cooldowns[_selectedChannel]}s',
+                            )
                           : (_sentChannels[_selectedChannel] == true
-                              ? 'Gửi lại mã qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}'
-                              : 'Gửi mã OTP qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}'),
+                              ? AppTheme.tr(
+                                  'Gửi lại mã qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                  'Resend via ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                )
+                              : AppTheme.tr(
+                                  'Gửi mã OTP qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                  'Send OTP via ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                                )),
                       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -498,9 +515,9 @@ class _StepUpVerifySheetState extends State<StepUpVerifySheet> {
                             height: 18,
                             child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                           )
-                        : const Text(
-                            'Xác nhận OTP & Tiếp tục',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        : Text(
+                            AppTheme.tr('Xác nhận OTP & Tiếp tục', 'Verify OTP & Continue'),
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                           ),
                   ),
                 ),

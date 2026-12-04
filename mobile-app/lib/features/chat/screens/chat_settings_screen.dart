@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_theme.dart';
 import '../../../core/services/auth_service.dart';
 import '../models/conversation_item.dart';
@@ -33,6 +34,158 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
   void initState() {
     super.initState();
     _conversation = widget.conversation;
+    _loadLocalPrefs();
+  }
+
+  Future<void> _loadLocalPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (mounted) {
+        setState(() {
+          _isMuted = prefs.getBool('chat_muted_${_conversation.id}') ?? false;
+          _isPinned = prefs.getBool('chat_pinned_${_conversation.id}') ?? false;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleMuted() async {
+    final next = !_isMuted;
+    setState(() => _isMuted = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('chat_muted_${_conversation.id}', next);
+    } catch (_) {}
+  }
+
+  Future<void> _togglePinned() async {
+    final next = !_isPinned;
+    setState(() => _isPinned = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('chat_pinned_${_conversation.id}', next);
+    } catch (_) {}
+  }
+
+  void _openSearchMessagesSheet() {
+    final queryCtrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final q = queryCtrl.text.trim().toLowerCase();
+          final matched = q.isEmpty
+              ? <ChatMessageModel>[]
+              : widget.messages
+                  .where((m) => m.content.toLowerCase().contains(q))
+                  .toList()
+                  .reversed
+                  .toList();
+
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.78),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              decoration: BoxDecoration(
+                color: AppTheme.dynamicSurface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                border: Border(top: BorderSide(color: AppTheme.dynamicCardBorder)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.search_rounded, color: AppTheme.brandBlue, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          AppTheme.tr('Tìm kiếm tin nhắn', 'Search Messages'),
+                          style: TextStyle(
+                            color: AppTheme.dynamicTextPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: AppTheme.dynamicTextSecondary),
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: queryCtrl,
+                    autofocus: true,
+                    onChanged: (_) => setSheetState(() {}),
+                    style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 13.5),
+                    decoration: InputDecoration(
+                      hintText: AppTheme.tr('Nhập từ khóa cần tìm...', 'Enter keyword to search...'),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Flexible(
+                    child: q.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              AppTheme.tr(
+                                'Nhập từ khóa để tìm trong ${widget.messages.length} tin nhắn',
+                                'Type a keyword to search ${widget.messages.length} messages',
+                              ),
+                              style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12.5),
+                            ),
+                          )
+                        : matched.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 24),
+                                child: Text(
+                                  AppTheme.tr('Không tìm thấy tin nhắn nào khớp.', 'No matching messages found.'),
+                                  style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12.5),
+                                ),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: matched.length,
+                                separatorBuilder: (_, __) => Divider(color: AppTheme.dynamicCardBorder, height: 1),
+                                itemBuilder: (_, idx) {
+                                  final m = matched[idx];
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      m.senderName.isNotEmpty ? m.senderName : AppTheme.tr('Bạn', 'You'),
+                                      style: TextStyle(
+                                        color: AppTheme.dynamicTextPrimary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      m.content,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 12),
+                                    ),
+                                    trailing: Text(
+                                      m.timeFormatted,
+                                      style: TextStyle(color: AppTheme.dynamicTextMuted, fontSize: 10.5),
+                                    ),
+                                  );
+                                },
+                              ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   // Lấy danh sách ảnh & video đã gửi trong đoạn chat
@@ -129,7 +282,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Ảnh và video đã gửi", style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text(AppTheme.tr("Ảnh và video đã gửi", "Shared Media"), style: TextStyle(color: AppTheme.dynamicTextPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                   IconButton(
                     icon: Icon(Icons.close_rounded, color: AppTheme.dynamicTextSecondary),
                     onPressed: () => Navigator.of(ctx).pop(),
@@ -139,7 +292,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
             ),
             Expanded(
               child: _mediaAttachments.isEmpty
-                  ? const Center(child: Text("Chưa có ảnh/video nào được chia sẻ", style: TextStyle(color: AppTheme.textMuted, fontSize: 12)))
+                  ? Center(child: Text(AppTheme.tr("Chưa có ảnh/video nào được chia sẻ", "No shared media yet"), style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)))
                   : GridView.builder(
                       padding: const EdgeInsets.all(12),
                       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -191,7 +344,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Tệp & Tài liệu đã gửi", style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700)),
+                  Text(AppTheme.tr("Tệp & Tài liệu đã gửi", "Shared Files & Documents"), style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700)),
                   IconButton(
                     icon: Icon(Icons.close_rounded, color: subCol),
                     onPressed: () => Navigator.of(ctx).pop(),
@@ -201,7 +354,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
             ),
             Expanded(
               child: _fileAttachments.isEmpty
-                  ? Center(child: Text("Chưa có tệp tài liệu nào được chia sẻ", style: TextStyle(color: subCol, fontSize: 12.5)))
+                  ? Center(child: Text(AppTheme.tr("Chưa có tệp tài liệu nào được chia sẻ", "No shared documents yet"), style: TextStyle(color: subCol, fontSize: 12.5)))
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       itemCount: _fileAttachments.length,
@@ -275,7 +428,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               children: [
                 Icon(Icons.person_add_alt_1_rounded, color: accent, size: 20),
                 const SizedBox(width: 8),
-                Text("Thêm người vào nhóm", style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
+                Text(AppTheme.tr("Thêm người vào nhóm", "Add Members"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
               ],
             ),
             content: SizedBox(
@@ -287,7 +440,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     controller: searchCtrl,
                     style: TextStyle(color: textCol, fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: "Nhập SĐT hoặc Email...",
+                      hintText: AppTheme.tr("Nhập SĐT hoặc Email...", "Enter phone or email..."),
                       hintStyle: TextStyle(color: subCol, fontSize: 12),
                       suffixIcon: IconButton(
                         icon: Icon(Icons.search_rounded, color: accent),
@@ -334,7 +487,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                                   );
                                 }
                               },
-                              child: const Text("Thêm", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                              child: Text(AppTheme.tr("Thêm", "Add"), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                             ),
                           );
                         },
@@ -360,12 +513,18 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text("Xác nhận xóa thành viên", style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
-        content: Text("Bạn có chắc muốn xóa ${participant.fullName} khỏi nhóm?", style: TextStyle(color: subCol, fontSize: 12.5)),
+        title: Text(AppTheme.tr("Xác nhận xóa thành viên", "Remove Member"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
+        content: Text(
+          AppTheme.tr(
+            "Bạn có chắc muốn xóa ${participant.fullName} khỏi nhóm?",
+            "Are you sure you want to remove ${participant.fullName} from this group?",
+          ),
+          style: TextStyle(color: subCol, fontSize: 12.5),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text("Hủy", style: TextStyle(color: subCol)),
+            child: Text(AppTheme.t("cancel"), style: TextStyle(color: subCol)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger),
@@ -378,12 +537,12 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                 _refreshConversation();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text("Đã xóa ${participant.fullName} khỏi nhóm.")),
+                    SnackBar(content: Text(AppTheme.tr("Đã xóa ${participant.fullName} khỏi nhóm.", "Removed ${participant.fullName} from group."))),
                   );
                 }
               }
             },
-            child: const Text("Xóa khỏi nhóm", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            child: Text(AppTheme.tr("Xóa khỏi nhóm", "Remove"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -444,12 +603,18 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text("Rời khỏi nhóm", style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
-        content: Text("Bạn sẽ không thể xem hoặc gửi tin nhắn trong nhóm này nữa.", style: TextStyle(color: subCol, fontSize: 12.5)),
+        title: Text(AppTheme.tr("Rời khỏi nhóm", "Leave Group"), style: TextStyle(color: textCol, fontSize: 14.5, fontWeight: FontWeight.w700)),
+        content: Text(
+          AppTheme.tr(
+            "Bạn sẽ không thể xem hoặc gửi tin nhắn trong nhóm này nữa.",
+            "You will no longer be able to read or send messages in this group.",
+          ),
+          style: TextStyle(color: subCol, fontSize: 12.5),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text("Ở lại", style: TextStyle(color: subCol)),
+            child: Text(AppTheme.tr("Ở lại", "Stay"), style: TextStyle(color: subCol)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger),
@@ -461,7 +626,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                 Navigator.of(context).pop();
               }
             },
-            child: const Text("Rời nhóm", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            child: Text(AppTheme.tr("Rời nhóm", "Leave"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -488,7 +653,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          "Tùy chọn trò chuyện",
+          AppTheme.tr("Tùy chọn trò chuyện", "Chat Settings"),
           style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.w700),
         ),
         centerTitle: true,
@@ -509,8 +674,6 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                     _buildGroupMembersSection(isDark, surfaceCol, borderCol, textCol, subTextCol, accent),
                     const SizedBox(height: 14),
                     _buildGroupDangerZone(surfaceCol),
-                  ] else ...[
-                    _buildDirectChatOptions(surfaceCol, borderCol, textCol),
                   ],
                   const SizedBox(height: 20),
                 ],
@@ -549,8 +712,10 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
         const SizedBox(height: 3),
         Text(
           _conversation.isGroup
-              ? "Nhóm trò chuyện · ${_conversation.memberCount} thành viên"
-              : (_conversation.isCskh ? "Chăm sóc khách hàng & Kỹ thuật Austec" : "Cuộc trò chuyện cá nhân"),
+              ? "${AppTheme.tr("Nhóm trò chuyện", "Group chat")} · ${_conversation.memberCount} ${AppTheme.tr("thành viên", "members")}"
+              : (_conversation.isCskh
+                  ? AppTheme.tr("Chăm sóc khách hàng & Kỹ thuật Austec", "Austec Customer Care & Support")
+                  : AppTheme.tr("Cuộc trò chuyện cá nhân", "Direct conversation")),
           style: TextStyle(color: subTextCol, fontSize: 12),
         ),
       ],
@@ -563,41 +728,37 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       children: [
         _buildActionItem(
           icon: Icons.search_rounded,
-          label: "Tìm kiếm",
+          label: AppTheme.tr("Tìm kiếm", "Search"),
           surfaceCol: surfaceCol,
           borderCol: borderCol,
           subTextCol: subTextCol,
           accent: accent,
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text("Tính năng tìm kiếm tin nhắn đang được cập nhật.")),
-            );
-          },
+          onTap: _openSearchMessagesSheet,
         ),
         _buildActionItem(
           icon: _isMuted ? Icons.notifications_off_rounded : Icons.notifications_none_rounded,
-          label: _isMuted ? "Đã tắt" : "Thông báo",
+          label: _isMuted ? AppTheme.tr("Đã tắt", "Muted") : AppTheme.tr("Thông báo", "Notify"),
           color: _isMuted ? AppTheme.amberWarning : null,
           surfaceCol: surfaceCol,
           borderCol: borderCol,
           subTextCol: subTextCol,
           accent: accent,
-          onTap: () => setState(() => _isMuted = !_isMuted),
+          onTap: _toggleMuted,
         ),
         _buildActionItem(
           icon: _isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-          label: _isPinned ? "Đã ghim" : "Ghim chat",
+          label: _isPinned ? AppTheme.tr("Đã ghim", "Pinned") : AppTheme.tr("Ghim chat", "Pin"),
           color: _isPinned ? accent : null,
           surfaceCol: surfaceCol,
           borderCol: borderCol,
           subTextCol: subTextCol,
           accent: accent,
-          onTap: () => setState(() => _isPinned = !_isPinned),
+          onTap: _togglePinned,
         ),
         if (_conversation.isGroup)
           _buildActionItem(
             icon: Icons.person_add_alt_1_rounded,
-            label: "Thêm người",
+            label: AppTheme.tr("Thêm người", "Add"),
             surfaceCol: surfaceCol,
             borderCol: borderCol,
             subTextCol: subTextCol,
@@ -674,7 +835,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               ),
               child: Icon(Icons.image_outlined, color: accent, size: 18),
             ),
-            title: Text("Ảnh & Video đã gửi", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
+            title: Text(AppTheme.tr("Ảnh & Video đã gửi", "Shared Media"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -727,7 +888,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
               ),
               child: Icon(Icons.insert_drive_file_outlined, color: accent, size: 18),
             ),
-            title: Text("Tệp tài liệu", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
+            title: Text(AppTheme.tr("Tệp tài liệu", "Documents & Files"), style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -768,12 +929,12 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Thành viên (${participants.length})",
+                "${AppTheme.tr("Thành viên", "Members")} (${participants.length})",
                 style: TextStyle(color: subTextCol, fontSize: 12, fontWeight: FontWeight.w700),
               ),
               InkWell(
                 onTap: _openAddMembersDialog,
-                child: Text("Thêm mới", style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w600)),
+                child: Text(AppTheme.tr("Thêm mới", "Add New"), style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w600)),
               ),
             ],
           ),
@@ -815,7 +976,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                           children: [
                             Flexible(
                               child: Text(
-                                p.fullName + (isMe ? " (Bạn)" : ""),
+                                p.fullName + (isMe ? AppTheme.tr(" (Bạn)", " (You)") : ""),
                                 style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w600),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -828,7 +989,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                                   color: AppTheme.amberWarning.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: const Text("Trưởng nhóm", style: TextStyle(color: AppTheme.amberWarning, fontSize: 9, fontWeight: FontWeight.bold)),
+                                child: Text(AppTheme.tr("Trưởng nhóm", "Owner"), style: const TextStyle(color: AppTheme.amberWarning, fontSize: 9, fontWeight: FontWeight.bold)),
                               )
                             else if (isAdmin)
                               Container(
@@ -837,7 +998,7 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                                   color: accent.withValues(alpha: 0.14),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: Text("Quản trị viên", style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.bold)),
+                                child: Text(AppTheme.tr("Quản trị viên", "Admin"), style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.bold)),
                               ),
                           ],
                         ),
@@ -903,44 +1064,12 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
       child: ListTile(
         dense: true,
         leading: const Icon(Icons.logout_rounded, color: AppTheme.roseDanger, size: 20),
-        title: const Text("Rời khỏi nhóm trò chuyện", style: TextStyle(color: AppTheme.roseDanger, fontSize: 13, fontWeight: FontWeight.w600)),
+        title: Text(
+          AppTheme.tr("Rời khỏi nhóm trò chuyện", "Leave Group"),
+          style: const TextStyle(color: AppTheme.roseDanger, fontSize: 13, fontWeight: FontWeight.w600),
+        ),
         trailing: const Icon(Icons.arrow_forward_ios_rounded, color: AppTheme.roseDanger, size: 13),
         onTap: _handleLeaveGroup,
-      ),
-    );
-  }
-
-  Widget _buildDirectChatOptions(Color surfaceCol, Color borderCol, Color textCol) {
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceCol,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderCol),
-      ),
-      child: Column(
-        children: [
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.block_rounded, color: AppTheme.amberWarning, size: 20),
-            title: Text("Chặn cuộc trò chuyện", style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w500)),
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("Đã lưu thiết lập chặn tin nhắn.")),
-              );
-            },
-          ),
-          Divider(height: 1, color: borderCol),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.delete_outline_rounded, color: AppTheme.roseDanger, size: 20),
-            title: const Text("Xóa toàn bộ lịch sử", style: TextStyle(color: AppTheme.roseDanger, fontSize: 13, fontWeight: FontWeight.w500)),
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("Đã xóa lịch sử cuộc trò chuyện.")),
-              );
-            },
-          ),
-        ],
       ),
     );
   }

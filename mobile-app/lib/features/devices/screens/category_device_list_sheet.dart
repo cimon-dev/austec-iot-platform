@@ -250,7 +250,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         );
       } else {
         AppToast.showError(
-          res.message.isNotEmpty ? res.message : "Thao tác không thành công",
+          res.message.isNotEmpty
+              ? res.message
+              : AppTheme.tr("Thao tác không thành công", "Action failed"),
         );
       }
     }
@@ -394,7 +396,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.categoryMeta.title,
+                          widget.categoryMeta.localizedTitle(),
                           style: TextStyle(
                             color:
                                 isDark ? Colors.white : const Color(0xFF090A0C),
@@ -405,8 +407,11 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                         ),
                         Text(
                           isCameraCategory
-                              ? "Tải theo đợt 4-6 cam • Lướt để xem thêm"
-                              : "${widget.categoryMeta.subtitle} • ${devices.length} ${AppTheme.t("devices")}",
+                              ? AppTheme.tr(
+                                  "Tải theo đợt 4-6 cam • Lướt để xem thêm",
+                                  "Loads 4-6 cameras per batch • Scroll for more",
+                                )
+                              : "${widget.categoryMeta.localizedSubtitle} • ${devices.length} ${AppTheme.t("devices")}",
                           style: TextStyle(
                             color: isDark
                                 ? AppTheme.textSecondary
@@ -463,7 +468,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              "Chưa có thiết bị nào trong danh mục này",
+                              AppTheme.tr(
+                                "Chưa có thiết bị nào trong danh mục này",
+                                "No devices in this category yet",
+                              ),
                               style: TextStyle(
                                   color: isDark
                                       ? AppTheme.textSecondary
@@ -531,7 +539,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                                         ),
                                         const SizedBox(width: 10),
                                         Text(
-                                          "Đang tải thêm camera...",
+                                          AppTheme.tr(
+                                            "Đang tải thêm camera...",
+                                            "Loading more cameras...",
+                                          ),
                                           style: TextStyle(
                                               color: isDark
                                                   ? AppTheme.textSecondary
@@ -634,7 +645,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        isOn ? "ĐANG BẬT" : "ĐANG TẮT",
+                        isOn
+                            ? AppTheme.tr("ĐANG BẬT", "ON")
+                            : AppTheme.tr("ĐANG TẮT", "OFF"),
                         style: TextStyle(
                           color: isOn ? AppTheme.cyanAccent : Colors.grey,
                           fontSize: 10.5,
@@ -657,8 +670,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           size: 16,
                         ),
                         tooltip: device.isChildLockActive
-                            ? "Đang khóa an toàn"
-                            : "Mở khóa an toàn",
+                            ? AppTheme.tr("Đang khóa an toàn", "Safety lock ON")
+                            : AppTheme.tr("Mở khóa an toàn", "Safety lock OFF"),
                         onPressed: _isProcessing
                             ? null
                             : () {
@@ -721,8 +734,14 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   Expanded(
                     child: Text(
                       device.isWithinAllowedSchedule
-                          ? "Quyền điều khiển bị khóa"
-                          : "Ngoài khung giờ (${device.accessStartTime} - ${device.accessEndTime})",
+                          ? AppTheme.tr(
+                              "Quyền điều khiển bị khóa",
+                              "Control access locked",
+                            )
+                          : AppTheme.tr(
+                              "Ngoài khung giờ (${device.accessStartTime} - ${device.accessEndTime})",
+                              "Outside schedule (${device.accessStartTime} - ${device.accessEndTime})",
+                            ),
                       style: const TextStyle(
                         color: AppTheme.amberWarning,
                         fontSize: 10,
@@ -752,8 +771,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                       elevation: 0,
                     ),
                     onPressed: () => _navigateToDetail(device),
-                    child: const Text("Chi tiết",
-                        style: TextStyle(
+                    child: Text(AppTheme.t("details"),
+                        style: const TextStyle(
                             fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
                 ),
@@ -776,8 +795,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                             borderRadius: BorderRadius.circular(6)),
                       ),
                       onPressed: () => _navigateToSettings(device),
-                      child: const Text("Cài đặt",
-                          style: TextStyle(
+                      child: Text(AppTheme.t("settings"),
+                          style: const TextStyle(
                               fontSize: 11, fontWeight: FontWeight.bold)),
                     ),
                   ),
@@ -823,7 +842,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
             textColor: textCol,
             trailing: !device.canViewCameraStream
                 ? Text(
-                    "Giới hạn giờ",
+                    AppTheme.tr("Giới hạn giờ", "Scheduled"),
                     style: const TextStyle(
                       color: AppTheme.amberWarning,
                       fontSize: 11,
@@ -867,9 +886,12 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           ),
                         ),
                         const SizedBox(height: 10),
-                        const Text(
-                          "NGOÀI KHUNG GIỜ ĐƯỢC PHÉP XEM",
-                          style: TextStyle(
+                        Text(
+                          AppTheme.tr(
+                            "NGOÀI KHUNG GIỜ ĐƯỢC PHÉP XEM",
+                            "OUTSIDE ALLOWED VIEWING HOURS",
+                          ),
+                          style: const TextStyle(
                             color: AppTheme.amberWarning,
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -880,15 +902,18 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                         Text(
                           device.scheduleBlockedReason,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: textCol,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          "Khung giờ cho phép: ${device.accessStartTime} - ${device.accessEndTime} (theo phân quyền của chủ nhà)",
+                          AppTheme.tr(
+                            "Khung giờ cho phép: ${device.accessStartTime} - ${device.accessEndTime} (theo phân quyền của chủ nhà)",
+                            "Allowed hours: ${device.accessStartTime} - ${device.accessEndTime} (set by owner)",
+                          ),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: AppTheme.textMuted,
@@ -988,9 +1013,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                                   fontSize: 10,
                                   fontWeight: FontWeight.w600),
                             ),
-                            const Text(
-                              "Nhấn để phóng to",
-                              style: TextStyle(
+                            Text(
+                              AppTheme.tr("Nhấn để phóng to", "Tap to zoom"),
+                              style: const TextStyle(
                                   color: AppTheme.cyanAccent, fontSize: 9.5),
                             ),
                           ],
@@ -1019,8 +1044,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                     elevation: 0,
                   ),
                   icon: const Icon(Icons.info_outline_rounded, size: 16),
-                  label: const Text("Chi tiết",
-                      style: TextStyle(
+                  label: Text(AppTheme.t("details"),
+                      style: const TextStyle(
                           fontSize: 11.5, fontWeight: FontWeight.bold)),
                   onPressed: () => _navigateToDetail(device),
                 ),
@@ -1040,8 +1065,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: const Icon(Icons.settings_outlined, size: 16),
-                    label: const Text("Cài đặt",
-                        style: TextStyle(
+                    label: Text(AppTheme.t("settings"),
+                        style: const TextStyle(
                             fontSize: 11.5, fontWeight: FontWeight.bold)),
                     onPressed: () => _navigateToSettings(device),
                   ),
@@ -1128,7 +1153,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   ],
                 ),
                 Text(
-                  "BH: ${device.warrantyUntil.length >= 10 ? device.warrantyUntil.substring(0, 10) : device.warrantyUntil}",
+                  "${AppTheme.tr("BH", "Warranty")}: ${device.warrantyUntil.length >= 10 ? device.warrantyUntil.substring(0, 10) : device.warrantyUntil}",
                   style: AppTheme.tabular(
                     TextStyle(
                       color: isDark ? AppTheme.textMuted : AppTheme.lightTextMuted,
@@ -1162,7 +1187,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      "Thiết bị đang Ngoại tuyến Wi-Fi. Hãy đến gần (< 15m) và bật Bluetooth để điều khiển trực tiếp qua BLE.",
+                      AppTheme.tr(
+                        "Thiết bị đang Ngoại tuyến Wi-Fi. Hãy đến gần (< 15m) và bật Bluetooth để điều khiển trực tiếp qua BLE.",
+                        "Device is offline on Wi-Fi. Move closer (< 15m) and enable Bluetooth to control directly via BLE.",
+                      ),
                       style: TextStyle(
                         color: isDark
                             ? AppTheme.textSecondary
@@ -1215,8 +1243,14 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   Expanded(
                     child: Text(
                       device.isWithinAllowedSchedule
-                          ? "Quyền điều khiển đã bị chủ nhà tạm khóa"
-                          : "Ngoài khung giờ được phép điều khiển (${device.accessStartTime} - ${device.accessEndTime})",
+                          ? AppTheme.tr(
+                              "Quyền điều khiển đã bị chủ nhà tạm khóa",
+                              "Control permission is paused by owner",
+                            )
+                          : AppTheme.tr(
+                              "Ngoài khung giờ được phép điều khiển (${device.accessStartTime} - ${device.accessEndTime})",
+                              "Outside allowed control hours (${device.accessStartTime} - ${device.accessEndTime})",
+                            ),
                       style: const TextStyle(
                           color: AppTheme.amberWarning,
                           fontSize: 11,
@@ -1271,9 +1305,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: const Icon(Icons.settings_outlined, size: 16),
-                    label: const Text(
-                      "Cài đặt",
-                      style: TextStyle(
+                    label: Text(
+                      AppTheme.t("settings"),
+                      style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1291,7 +1325,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
 
   void _showLockedNotice() {
     AppToast.showWarning(
-      "Cửa đang KHÓA AN TOÀN TRẺ EM! Các nút Mở/Dừng/Đóng đã bị vô hiệu hóa. Vui lòng mở khóa trước.",
+      AppTheme.tr(
+        "Cửa đang KHÓA AN TOÀN TRẺ EM! Các nút Mở/Dừng/Đóng đã bị vô hiệu hóa. Vui lòng mở khóa trước.",
+        "Child safety lock is ON! Open/Stop/Close controls are disabled. Please unlock first.",
+      ),
     );
   }
 
@@ -1309,7 +1346,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
         if (device.isOwner) ...[
           Expanded(
             child: _buildIndustrialDoorIconButton(
-              tooltip: isChildLock ? "Đã khóa thiết bị" : "Khóa thiết bị",
+              tooltip: isChildLock
+                  ? AppTheme.tr("Đã khóa thiết bị", "Device locked")
+                  : AppTheme.tr("Khóa thiết bị", "Lock device"),
               icon: isChildLock ? Icons.lock_rounded : Icons.lock_open_rounded,
               isActive: isChildLock,
               baseColor: const Color(0xFFDC2626),
@@ -1324,7 +1363,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
           child: Opacity(
             opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
-              tooltip: "Mở cửa",
+              tooltip: AppTheme.tr("Mở cửa", "Open door"),
               icon: Icons.arrow_upward_rounded,
               isActive: isOpening,
               baseColor: const Color(0xFF10B981),
@@ -1342,7 +1381,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
           child: Opacity(
             opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
-              tooltip: "Dừng",
+              tooltip: AppTheme.tr("Dừng", "Stop"),
               icon: Icons.stop_rounded,
               isActive: isStopActive,
               baseColor: const Color(0xFFF59E0B),
@@ -1360,7 +1399,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
           child: Opacity(
             opacity: isChildLock ? 0.28 : 1.0,
             child: _buildIndustrialDoorIconButton(
-              tooltip: "Đóng cửa",
+              tooltip: AppTheme.tr("Đóng cửa", "Close door"),
               icon: Icons.arrow_downward_rounded,
               isActive: isClosing,
               baseColor: const Color(0xFF2563EB),
@@ -1471,13 +1510,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         _buildCompactActionButton(
-          label: "BẬT TẤT CẢ",
+          label: AppTheme.tr("BẬT TẤT CẢ", "ALL ON"),
           icon: Icons.lightbulb_rounded,
           color: AppTheme.cyanAccent,
           onTap: () => _executePreviewAction(device, "TURN_ON"),
         ),
         _buildCompactActionButton(
-          label: "TẮT TẤT CẢ",
+          label: AppTheme.tr("TẮT TẤT CẢ", "ALL OFF"),
           icon: Icons.lightbulb_outline_rounded,
           color: Colors.grey,
           onTap: () => _executePreviewAction(device, "TURN_OFF"),
@@ -1492,13 +1531,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         _buildCompactActionButton(
-          label: "XEM TRỰC TIẾP",
+          label: AppTheme.tr("XEM TRỰC TIẾP", "LIVE VIEW"),
           icon: Icons.videocam_rounded,
           color: AppTheme.cyanAccent,
           onTap: () => _executePreviewAction(device, "STREAM_START"),
         ),
         _buildCompactActionButton(
-          label: "CHỤP ẢNH",
+          label: AppTheme.tr("CHỤP ẢNH", "SNAPSHOT"),
           icon: Icons.camera_alt_rounded,
           color: AppTheme.purpleAccent,
           onTap: () => _executePreviewAction(device, "TAKE_SNAPSHOT"),
@@ -1521,10 +1560,10 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
-        _buildStatChip(Icons.thermostat_rounded, "Nhiệt độ", tempText,
+        _buildStatChip(Icons.thermostat_rounded, AppTheme.tr("Nhiệt độ", "Temp"), tempText,
             AppTheme.amberWarning),
         _buildStatChip(
-            Icons.water_drop_rounded, "Độ ẩm", humText, AppTheme.cyanAccent),
+            Icons.water_drop_rounded, AppTheme.tr("Độ ẩm", "Humidity"), humText, AppTheme.cyanAccent),
         _buildStatChip(
             Icons.air_rounded, "AQI", aqiText, AppTheme.emeraldSuccess),
       ],
@@ -1540,9 +1579,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
-        _buildStatChip(Icons.battery_charging_full_rounded, "Pin dự phòng",
+        _buildStatChip(Icons.battery_charging_full_rounded, AppTheme.tr("Pin dự phòng", "Backup Battery"),
             batText, AppTheme.emeraldSuccess),
-        _buildStatChip(Icons.bolt_rounded, "Điện lưới", voltText,
+        _buildStatChip(Icons.bolt_rounded, AppTheme.tr("Điện lưới", "Grid AC"), voltText,
             AppTheme.cyanAccent),
       ],
     );
@@ -1554,13 +1593,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         _buildCompactActionButton(
-          label: "MỞ KHÓA",
+          label: AppTheme.tr("MỞ KHÓA", "UNLOCK"),
           icon: Icons.lock_open_rounded,
           color: AppTheme.emeraldSuccess,
           onTap: () => _executePreviewAction(device, "UNLOCK"),
         ),
         _buildCompactActionButton(
-          label: "KHÓA LẠI",
+          label: AppTheme.tr("KHÓA LẠI", "LOCK"),
           icon: Icons.lock_rounded,
           color: AppTheme.amberWarning,
           onTap: () => _executePreviewAction(device, "LOCK"),
@@ -1655,7 +1694,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
             textColor: textCol,
             trailing: isBmsOn && (isCharging || isDischarging)
                 ? Text(
-                    isCharging ? "Đang nạp" : "Đang xả",
+                    isCharging
+                        ? AppTheme.tr("Đang nạp", "Charging")
+                        : AppTheme.tr("Đang xả", "Discharging"),
                     style: const TextStyle(
                       color: AppTheme.cyanAccent,
                       fontSize: 11,
@@ -1700,17 +1741,17 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             if (!isBmsOn) ...[
-                              const Text(
-                                "NGẮT",
-                                style: TextStyle(
+                              Text(
+                                AppTheme.tr("NGẮT", "OFF"),
+                                style: const TextStyle(
                                   color: Color(0xFF94A3B8),
                                   fontSize: 18,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              const Text(
-                                "Nguồn pin",
-                                style: TextStyle(
+                              Text(
+                                AppTheme.tr("Nguồn pin", "Battery"),
+                                style: const TextStyle(
                                   color: Color(0xFF64748B),
                                   fontSize: 9,
                                   fontWeight: FontWeight.w500,
@@ -1753,18 +1794,18 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                         children: [
                           Expanded(
                             child: _buildBmsMiniStat(
-                              "Điện áp tổng",
+                              AppTheme.tr("Điện áp tổng", "Total Voltage"),
                               "${totalV.toStringAsFixed(1)} V",
-                              "16S · TB ${avgCellV.toStringAsFixed(2)}V",
+                              "16S · ${AppTheme.tr("TB", "Avg")} ${avgCellV.toStringAsFixed(2)}V",
                               isDark,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: _buildBmsMiniStat(
-                              "Dòng điện",
+                              AppTheme.tr("Dòng điện", "Current"),
                               "${currentA.toStringAsFixed(1)} A",
-                              "GH: ${limitA.toStringAsFixed(0)}A",
+                              "${AppTheme.tr("GH", "Lim")}: ${limitA.toStringAsFixed(0)}A",
                               isDark,
                             ),
                           ),
@@ -1775,7 +1816,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                         children: [
                           Expanded(
                             child: _buildBmsMiniStat(
-                              "Công suất",
+                              AppTheme.tr("Công suất", "Power"),
                               "${powerKw.toStringAsFixed(2)} kW",
                               "${capCur.toStringAsFixed(1)}/${capTot.toStringAsFixed(0)}Ah",
                               isDark,
@@ -1784,7 +1825,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           const SizedBox(width: 6),
                           Expanded(
                             child: _buildBmsMiniStat(
-                              "Nhiệt & lệch áp",
+                              AppTheme.tr("Nhiệt & lệch áp", "Temp & ΔV"),
                               "${tempC.toStringAsFixed(1)}°C",
                               "ΔV: ${deltaV.toStringAsFixed(3)}V",
                               isDark,
@@ -1815,7 +1856,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
               ),
               const SizedBox(width: 6),
               Expanded(
-                child: _buildBmsTabLauncherButton("Biểu đồ", () {
+                child: _buildBmsTabLauncherButton(AppTheme.tr("Biểu đồ", "Charts"), () {
                   Navigator.of(context)
                       .push(
                         MaterialPageRoute(
@@ -1827,7 +1868,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
               ),
               const SizedBox(width: 6),
               Expanded(
-                child: _buildBmsTabLauncherButton("Sự cố", () {
+                child: _buildBmsTabLauncherButton(AppTheme.tr("Sự cố", "Faults"), () {
                   Navigator.of(context)
                       .push(
                         MaterialPageRoute(
@@ -1840,7 +1881,7 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
               if (device.canConfig) ...[
                 const SizedBox(width: 6),
                 Expanded(
-                  child: _buildBmsTabLauncherButton("Cài đặt", () {
+                  child: _buildBmsTabLauncherButton(AppTheme.t("settings"), () {
                     Navigator.of(context)
                         .push(
                           MaterialPageRoute(
@@ -1877,8 +1918,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   fontSize: 8.5,
                   fontWeight: FontWeight.bold)),
           Text(value,
-              style: const TextStyle(
-                  color: Colors.white,
+              style: TextStyle(
+                  color: isDark ? Colors.white : AppTheme.lightTextPrimary,
                   fontSize: 12,
                   fontWeight: FontWeight.bold)),
           Text(sub,
@@ -1973,7 +2014,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                       border: Border.all(color: AppTheme.crimsonDanger.withValues(alpha: 0.55)),
                     ),
                     child: Text(
-                      hasLeak ? "RÒ ĐIỆN" : "CẢNH BÁO LỖI",
+                      hasLeak
+                          ? AppTheme.tr("RÒ ĐIỆN", "LEAKAGE")
+                          : AppTheme.tr("CẢNH BÁO LỖI", "FAULT ALERT"),
                       style: const TextStyle(
                         color: AppTheme.crimsonDanger,
                         fontSize: 9.5,
@@ -1995,14 +2038,17 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppTheme.crimsonDanger.withValues(alpha: 0.4)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger, size: 16),
-                    SizedBox(width: 6),
+                    const Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger, size: 16),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        "Phát hiện sự cố điện • Nguồn đã tự ngắt. Nhấn Chi tiết để xem & xác nhận.",
-                        style: TextStyle(
+                        AppTheme.tr(
+                          "Phát hiện sự cố điện • Nguồn đã tự ngắt. Nhấn Chi tiết để xem & xác nhận.",
+                          "Electrical fault detected • Power auto-tripped. Tap Details to review & confirm.",
+                        ),
+                        style: const TextStyle(
                           color: AppTheme.crimsonDanger,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
@@ -2029,13 +2075,13 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _buildMetterStatItem(
-                    "Điện năng", kwhVal.toStringAsFixed(2), "kWh", const Color(0xFF38BDF8)),
+                    AppTheme.tr("Điện năng", "Energy"), kwhVal.toStringAsFixed(2), "kWh", const Color(0xFF38BDF8)),
                 _buildMetterStatItem(
-                    "Điện áp", vVal.toStringAsFixed(1), "V", const Color(0xFF34D399)),
+                    AppTheme.tr("Điện áp", "Voltage"), vVal.toStringAsFixed(1), "V", const Color(0xFF34D399)),
                 _buildMetterStatItem(
-                    "Dòng tải", aVal.toStringAsFixed(2), "A", const Color(0xFFFBBF24)),
+                    AppTheme.tr("Dòng tải", "Current"), aVal.toStringAsFixed(2), "A", const Color(0xFFFBBF24)),
                 _buildMetterStatItem(
-                    "Công suất", kwVal.toStringAsFixed(2), "kW", const Color(0xFFF43F5E)),
+                    AppTheme.tr("Công suất", "Power"), kwVal.toStringAsFixed(2), "kW", const Color(0xFFF43F5E)),
               ],
             ),
           ),
@@ -2066,7 +2112,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        isOn ? "NGUỒN: BẬT" : "NGUỒN: NGẮT",
+                        isOn
+                            ? AppTheme.tr("NGUỒN: BẬT", "POWER: ON")
+                            : AppTheme.tr("NGUỒN: NGẮT", "POWER: OFF"),
                         style: TextStyle(
                           color: isOn
                               ? AppTheme.emeraldSuccess
@@ -2090,8 +2138,8 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           size: 18,
                         ),
                         tooltip: device.isChildLockActive
-                            ? "Đang khóa an toàn"
-                            : "Mở khóa an toàn",
+                            ? AppTheme.tr("Đang khóa an toàn", "Safety lock ON")
+                            : AppTheme.tr("Mở khóa an toàn", "Safety lock OFF"),
                         onPressed: _isProcessing
                             ? null
                             : () {
@@ -2147,8 +2195,14 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                   Expanded(
                     child: Text(
                       device.isWithinAllowedSchedule
-                          ? "Quyền điều khiển đã bị chủ nhà tạm khóa"
-                          : "Ngoài khung giờ được phép điều khiển (${device.accessStartTime} - ${device.accessEndTime})",
+                          ? AppTheme.tr(
+                              "Quyền điều khiển đã bị chủ nhà tạm khóa",
+                              "Control permission is paused by owner",
+                            )
+                          : AppTheme.tr(
+                              "Ngoài khung giờ được phép điều khiển (${device.accessStartTime} - ${device.accessEndTime})",
+                              "Outside allowed control hours (${device.accessStartTime} - ${device.accessEndTime})",
+                            ),
                       style: const TextStyle(
                           color: AppTheme.amberWarning,
                           fontSize: 11,
@@ -2174,9 +2228,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                     elevation: 0,
                   ),
                   icon: const Icon(Icons.tune_rounded, size: 16),
-                  label: const Text("Chi tiết",
+                  label: Text(AppTheme.t("details"),
                       style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   onPressed: () => _navigateToDetail(device),
                 ),
               ),
@@ -2195,9 +2249,9 @@ class _CategoryDeviceListSheetState extends State<CategoryDeviceListSheet>
                           borderRadius: BorderRadius.circular(8)),
                     ),
                     icon: const Icon(Icons.settings_outlined, size: 16),
-                    label: const Text("Cài đặt",
+                    label: Text(AppTheme.t("settings"),
                         style:
-                            TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                            const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     onPressed: () => _navigateToSettings(device),
                   ),
                 ),

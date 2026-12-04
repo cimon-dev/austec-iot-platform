@@ -139,15 +139,32 @@ export class StoreController {
     }
   }
 
+  @Get('/shop/orders/my', authenticate)
+  public async getMyShopOrders(req: AuthenticatedRequest, res: Response) {
+    try {
+      const orders = await this.service.getOrdersByCustomer(
+        req.user!.id,
+        req.user!.phoneNumber
+      );
+      res.json({ success: true, orders, total: orders.length });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
   @Post('/shop/orders', authenticate)
   public async createShopOrder(req: AuthenticatedRequest, res: Response) {
     try {
-      const data = req.body;
+      const data = req.body || {};
+      const resolvedName = String(data.customerName || req.user!.fullName || '').trim();
+      const resolvedPhone = String(
+        data.customerPhone || req.user!.phoneNumber || req.user!.email || ''
+      ).trim();
       const order = await this.service.createOrder({
         ...data,
         customerId: req.user!.id,
-        customerName: req.user!.fullName || data.customerName,
-        customerPhone: req.user!.phoneNumber || req.user!.email || data.customerPhone,
+        customerName: resolvedName,
+        customerPhone: resolvedPhone,
       });
       res.json({ success: true, message: 'Đặt hàng thành công!', order });
     } catch (e: any) {

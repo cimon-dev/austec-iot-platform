@@ -57,6 +57,7 @@ export interface UnifiedUser {
   province?: string;
   password?: string;
   googleId?: string;
+  appleId?: string;
   authProvider?: string;
   hasPassword?: boolean;
   emailVerified?: boolean;

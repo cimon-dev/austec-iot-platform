@@ -29,13 +29,13 @@ class MemberPermissionCard extends StatelessWidget {
 
     if (member.role == "OWNER") {
       badgeColor = AppTheme.cyanAccent;
-      roleLabel = "CHỦ SỞ HỮU";
+      roleLabel = AppTheme.tr("CHỦ SỞ HỮU", "OWNER");
     } else if (member.role == "MEMBER") {
       badgeColor = AppTheme.emeraldSuccess;
-      roleLabel = "THÀNH VIÊN GIA ĐÌNH";
+      roleLabel = AppTheme.tr("THÀNH VIÊN GIA ĐÌNH", "FAMILY MEMBER");
     } else {
       badgeColor = AppTheme.amberWarning;
-      roleLabel = "KHÁCH TẠM THỜI";
+      roleLabel = AppTheme.tr("KHÁCH TẠM THỜI", "GUEST");
     }
 
     final isOwner = member.role == "OWNER";
@@ -96,7 +96,9 @@ class MemberPermissionCard extends StatelessWidget {
                         const Icon(Icons.phone_outlined, size: 12, color: AppTheme.textMuted),
                         const SizedBox(width: 4),
                         Text(
-                          member.phoneNumber.isNotEmpty ? member.phoneNumber : "Chưa có SĐT",
+                          member.phoneNumber.isNotEmpty
+                              ? member.phoneNumber
+                              : AppTheme.tr("Chưa có SĐT", "No phone"),
                           style: const TextStyle(color: AppTheme.textMuted, fontSize: 11, fontFamily: 'monospace'),
                         ),
                         const SizedBox(width: 10),
@@ -105,7 +107,7 @@ class MemberPermissionCard extends StatelessWidget {
                         Text(
                           member.scheduleLimitActive
                               ? "${member.accessStartTime} - ${member.accessEndTime}"
-                              : "Toàn thời gian (24/7)",
+                              : AppTheme.tr("Toàn thời gian (24/7)", "Full-time (24/7)"),
                           style: TextStyle(
                             color: member.scheduleLimitActive ? AppTheme.amberWarning : AppTheme.textMuted,
                             fontSize: 10.5,
@@ -136,9 +138,9 @@ class MemberPermissionCard extends StatelessWidget {
                     color: AppTheme.cyanAccent.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Text(
-                    "Toàn quyền",
-                    style: TextStyle(color: AppTheme.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold),
+                  child: Text(
+                    AppTheme.tr("Toàn quyền", "Full Access"),
+                    style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold),
                   ),
                 ),
             ],
@@ -148,10 +150,10 @@ class MemberPermissionCard extends StatelessWidget {
             spacing: 6,
             runSpacing: 4,
             children: [
-              _buildPermBadge("Điều khiển", member.canControl, Icons.flash_on_rounded),
-              _buildPermBadge("Nhật ký", member.canViewHistory, Icons.history_rounded),
-              _buildPermBadge("Khóa trẻ em", member.canChildLock, Icons.lock_clock_rounded),
-              _buildPermBadge("Cấu hình", member.canConfig, Icons.settings_outlined),
+              _buildPermBadge(AppTheme.tr("Điều khiển", "Control"), member.canControl, Icons.flash_on_rounded),
+              _buildPermBadge(AppTheme.tr("Nhật ký", "History"), member.canViewHistory, Icons.history_rounded),
+              _buildPermBadge(AppTheme.tr("Khóa trẻ em", "Child Lock"), member.canChildLock, Icons.lock_clock_rounded),
+              _buildPermBadge(AppTheme.tr("Cấu hình", "Config"), member.canConfig, Icons.settings_outlined),
             ],
           ),
         ],

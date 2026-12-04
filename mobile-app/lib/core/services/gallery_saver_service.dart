@@ -27,7 +27,7 @@ class GallerySaverService {
       return const GallerySaveResult(success: false, error: 'Dữ liệu ảnh trống.');
     }
 
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
         final dynamic savedPath = await _channel.invokeMethod('saveImageToGallery', {
           'bytes': bytes,
@@ -36,7 +36,8 @@ class GallerySaverService {
         });
         return GallerySaveResult(
           success: true,
-          savedPath: savedPath?.toString() ?? 'Pictures/$album/$fileName',
+          savedPath: savedPath?.toString() ??
+              (Platform.isIOS ? 'Photos/$fileName' : 'Pictures/$album/$fileName'),
         );
       } catch (e) {
         return GallerySaveResult(

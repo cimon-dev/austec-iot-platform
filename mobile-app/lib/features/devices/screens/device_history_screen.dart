@@ -37,8 +37,11 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("Bạn không có quyền xem lịch sử thiết bị này"),
+            SnackBar(
+              content: Text(AppTheme.tr(
+                "Bạn không có quyền xem lịch sử thiết bị này",
+                "You do not have permission to view this device's history",
+              )),
               backgroundColor: AppTheme.roseDanger,
               behavior: SnackBarBehavior.floating,
             ),
@@ -59,7 +62,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/devices/${widget.device.hardwareId}/history'),
         headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -215,7 +218,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
         title: Column(
           children: [
             Text(
-              isMeter ? "Lịch Sử Điện Năng & Sự Cố" : "Nhật Ký Điều Khiển",
+              isMeter
+                  ? AppTheme.tr("Lịch Sử Điện Năng & Sự Cố", "Energy & Fault History")
+                  : AppTheme.tr("Nhật Ký Điều Khiển", "Control Activity Log"),
               style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
             ),
             Text(
@@ -232,13 +237,13 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                 Icons.calendar_month_outlined,
                 color: _selectedDate == null ? textCol : (isDark ? Colors.white : Colors.black),
               ),
-              tooltip: "Lọc theo ngày",
+              tooltip: AppTheme.tr("Lọc theo ngày", "Filter by date"),
               onPressed: _openDatePicker,
             ),
             if (_selectedDate != null || _selectedFilterCode != 0)
               IconButton(
                 icon: Icon(Icons.filter_alt_off_outlined, color: textCol),
-                tooltip: "Xóa bộ lọc",
+                tooltip: AppTheme.tr("Xóa bộ lọc", "Clear filters"),
                 onPressed: () {
                   setState(() {
                     _selectedDate = null;
@@ -261,7 +266,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           else
             IconButton(
               icon: Icon(Icons.refresh, color: textCol, size: 20),
-              tooltip: "Làm mới lịch sử",
+              tooltip: AppTheme.tr("Làm mới lịch sử", "Refresh history"),
               onPressed: _fetchLiveHistory,
             ),
           const SizedBox(width: 4),
@@ -299,7 +304,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        "BIỂU ĐỒ ĐIỆN NĂNG",
+                        AppTheme.tr("BIỂU ĐỒ ĐIỆN NĂNG", "ENERGY CHART"),
                         style: TextStyle(
                           color: _meterTab == 0 ? Colors.white : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
                           fontSize: 11.5,
@@ -322,7 +327,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        "LỊCH SỬ SỰ CỐ",
+                        AppTheme.tr("LỊCH SỬ SỰ CỐ", "FAULT HISTORY"),
                         style: TextStyle(
                           color: _meterTab == 1 ? Colors.white : (isDark ? Colors.white70 : AppTheme.lightTextSecondary),
                           fontSize: 11.5,
@@ -348,7 +353,11 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
 
   Widget _buildMeterChartTab(bool isDark, Color textCol) {
     // 3 chu kỳ: 0 Theo Ngày (7 ngày gần nhất), 1 Theo Tháng (12 tháng), 2 Theo Năm (3 năm)
-    final periods = ["Theo Ngày", "Theo Tháng", "Theo Năm (3 năm)"];
+    final periods = [
+      AppTheme.tr("Theo Ngày", "Daily"),
+      AppTheme.tr("Theo Tháng", "Monthly"),
+      AppTheme.tr("Theo Năm (3 năm)", "Yearly (3 yrs)"),
+    ];
     final props = widget.device.currentProperties;
     double readNum(dynamic v, double fallback) {
       if (v is num) return v.toDouble();
@@ -450,16 +459,16 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      "ĐIỆN NĂNG TIÊU THỤ (kWh)",
-                      style: TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.bold),
+                    Text(
+                      AppTheme.tr("ĐIỆN NĂNG TIÊU THỤ (kWh)", "ENERGY CONSUMPTION (kWh)"),
+                      style: const TextStyle(color: AppTheme.brandBlue, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                     Text(
                       _meterChartPeriod == 0
-                          ? "Hôm nay: ${todayKwh.toStringAsFixed(2)} kWh"
+                          ? "${AppTheme.tr("Hôm nay", "Today")}: ${todayKwh.toStringAsFixed(2)} kWh"
                           : (_meterChartPeriod == 1
-                              ? "Năm nay: ${sumSeries.toStringAsFixed(1)} kWh"
-                              : "3 năm: ${sumSeries.toStringAsFixed(1)} kWh"),
+                              ? "${AppTheme.tr("Năm nay", "This year")}: ${sumSeries.toStringAsFixed(1)} kWh"
+                              : "${AppTheme.tr("3 năm", "3 years")}: ${sumSeries.toStringAsFixed(1)} kWh"),
                       style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                   ],
@@ -520,24 +529,26 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
               children: [
                 Column(
                   children: [
-                    Text("Hôm nay", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    Text(AppTheme.tr("Hôm nay", "Today"), style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
                     Text("${todayKwh.toStringAsFixed(2)} kWh", style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
-                    Text("Tổng tích lũy", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    Text(AppTheme.tr("Tổng tích lũy", "Cumulative Total"), style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
                     Text("${totalKwh.toStringAsFixed(2)} kWh", style: const TextStyle(color: AppTheme.brandBlue, fontSize: 12.5, fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Column(
                   children: [
-                    Text("Trạng thái", style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
+                    Text(AppTheme.tr("Trạng thái", "Status"), style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10)),
                     const SizedBox(height: 2),
                     Text(
-                      hasFault ? "Có cảnh báo" : "Bình thường",
+                      hasFault
+                          ? AppTheme.tr("Có cảnh báo", "Alert Active")
+                          : AppTheme.tr("Bình thường", "Normal"),
                       style: TextStyle(
                         color: hasFault ? AppTheme.crimsonDanger : AppTheme.emeraldSuccess,
                         fontSize: 12.5,
@@ -764,21 +775,25 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _buildKpiStat(
-                label: "Tổng thao tác",
+                label: AppTheme.tr("Tổng thao tác", "Total Actions"),
                 value: widget.device.auditLogs.length.toString(),
                 color: textCol,
                 icon: Icons.history_rounded,
               ),
               Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
               _buildKpiStat(
-                label: isSocket ? "Lượt Bật" : "Lượt Mở",
+                label: isSocket
+                    ? AppTheme.tr("Lượt Bật", "Turns On")
+                    : AppTheme.tr("Lượt Mở", "Opens"),
                 value: totalOpens.toString(),
                 color: textCol,
                 icon: isSocket ? Icons.power_rounded : Icons.arrow_upward_rounded,
               ),
               Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
               _buildKpiStat(
-                label: isSocket ? "Lượt Tắt" : "Lượt Đóng",
+                label: isSocket
+                    ? AppTheme.tr("Lượt Tắt", "Turns Off")
+                    : AppTheme.tr("Lượt Đóng", "Closes"),
                 value: totalCloses.toString(),
                 color: textCol,
                 icon: isSocket ? Icons.power_off_rounded : Icons.arrow_downward_rounded,
@@ -786,7 +801,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
               if (!isSocket) ...[
                 Container(width: 1, height: 24, color: isDark ? const Color(0xFF26324A) : AppTheme.lightBorder),
                 _buildKpiStat(
-                  label: "Dừng / Khóa",
+                  label: AppTheme.tr("Dừng / Khóa", "Stop / Lock"),
                   value: totalStops.toString(),
                   color: textCol,
                   icon: Icons.pause_circle_outline_rounded,
@@ -802,14 +817,26 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: Row(
             children: [
-              _buildFilterChip("Tất cả", 0, Icons.list_alt_rounded),
+              _buildFilterChip(AppTheme.tr("Tất cả", "All"), 0, Icons.list_alt_rounded),
               const SizedBox(width: 8),
-              _buildFilterChip(isSocket ? "Lệnh Bật (ON)" : "Lệnh Mở (Up)", 1, isSocket ? Icons.power_rounded : Icons.arrow_upward_rounded),
+              _buildFilterChip(
+                isSocket
+                    ? AppTheme.tr("Lệnh Bật (ON)", "Turn ON")
+                    : AppTheme.tr("Lệnh Mở (Up)", "Open (Up)"),
+                1,
+                isSocket ? Icons.power_rounded : Icons.arrow_upward_rounded,
+              ),
               const SizedBox(width: 8),
-              _buildFilterChip(isSocket ? "Lệnh Tắt (OFF)" : "Lệnh Đóng (Down)", 2, isSocket ? Icons.power_off_rounded : Icons.arrow_downward_rounded),
+              _buildFilterChip(
+                isSocket
+                    ? AppTheme.tr("Lệnh Tắt (OFF)", "Turn OFF")
+                    : AppTheme.tr("Lệnh Đóng (Down)", "Close (Down)"),
+                2,
+                isSocket ? Icons.power_off_rounded : Icons.arrow_downward_rounded,
+              ),
               if (!isSocket) ...[
                 const SizedBox(width: 8),
-                _buildFilterChip("Dừng / Khóa", 3, Icons.pause_rounded),
+                _buildFilterChip(AppTheme.tr("Dừng / Khóa", "Stop / Lock"), 3, Icons.pause_rounded),
               ],
               if (_selectedDate != null) ...[
                 const SizedBox(width: 8),
@@ -846,7 +873,10 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        "Chưa có nhật ký hoạt động nào được ghi nhận",
+                        AppTheme.tr(
+                          "Chưa có nhật ký hoạt động nào được ghi nhận",
+                          "No activity logs recorded yet",
+                        ),
                         style: TextStyle(color: isDark ? Colors.white70 : AppTheme.lightTextSecondary, fontSize: 13),
                       ),
                       const SizedBox(height: 8),
@@ -858,7 +888,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                           });
                         },
                         icon: Icon(Icons.refresh, size: 16, color: textCol),
-                        label: Text("Đặt lại bộ lọc", style: TextStyle(color: textCol)),
+                        label: Text(AppTheme.tr("Đặt lại bộ lọc", "Reset filters"), style: TextStyle(color: textCol)),
                       ),
                     ],
                   ),
@@ -954,29 +984,29 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
     if (isSocket) {
       if (log.actionCode == 1) {
         nodeIcon = Icons.power_rounded;
-        actionLabel = "BẬT Ổ CẮM THÀNH CÔNG";
+        actionLabel = AppTheme.tr("BẬT Ổ CẮM THÀNH CÔNG", "SOCKET TURNED ON");
         nodeColor = const Color(0xFF10B981);
       } else {
         nodeIcon = Icons.power_off_rounded;
-        actionLabel = "TẮT Ổ CẮM HOÀN TẤT";
+        actionLabel = AppTheme.tr("TẮT Ổ CẮM HOÀN TẤT", "SOCKET TURNED OFF");
         nodeColor = const Color(0xFFEF4444);
       }
     } else {
       if (log.actionCode == 1) {
         nodeIcon = Icons.arrow_upward_rounded;
-        actionLabel = "MỞ CỬA THÀNH CÔNG";
+        actionLabel = AppTheme.tr("MỞ CỬA THÀNH CÔNG", "DOOR OPENED");
         nodeColor = const Color(0xFF10B981);
       } else if (log.actionCode == 2) {
         nodeIcon = Icons.arrow_downward_rounded;
-        actionLabel = "ĐÓNG CỬA HOÀN TẤT";
+        actionLabel = AppTheme.tr("ĐÓNG CỬA HOÀN TẤT", "DOOR CLOSED");
         nodeColor = const Color(0xFF2563EB);
       } else if (log.actionCode == 4) {
         nodeIcon = Icons.lock_rounded;
-        actionLabel = "KHÓA AN TOÀN TRẺ EM";
+        actionLabel = AppTheme.tr("KHÓA AN TOÀN TRẺ EM", "CHILD SAFETY LOCK");
         nodeColor = const Color(0xFFEF4444);
       } else {
         nodeIcon = Icons.pause_rounded;
-        actionLabel = "DỪNG CỬA TẠI VỊ TRÍ";
+        actionLabel = AppTheme.tr("DỪNG CỬA TẠI VỊ TRÍ", "DOOR STOPPED");
         nodeColor = const Color(0xFFF59E0B);
       }
     }
@@ -1081,9 +1111,9 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(color: AppTheme.emeraldSuccess.withValues(alpha: 0.3)),
                         ),
-                        child: const Text(
-                          "Thành công",
-                          style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 9.5, fontWeight: FontWeight.bold),
+                        child: Text(
+                          AppTheme.tr("Thành công", "Success"),
+                          style: const TextStyle(color: AppTheme.emeraldSuccess, fontSize: 9.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                     ],
@@ -1107,7 +1137,7 @@ class _DeviceHistoryScreenState extends State<DeviceHistoryScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF27272A),
+                          color: isDark ? const Color(0xFF27272A) : const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Row(

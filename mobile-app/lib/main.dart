@@ -34,10 +34,12 @@ class _AustecIoTAppState extends State<AustecIoTApp> {
     final startTime = DateTime.now();
     try {
       await Future.wait([
+        AppTheme.loadPreferences(),
         ApiConfig.loadCustomHost(),
         AuthService().init(),
         IoTGatewayClient().loadDevicesFromLocalCache(),
       ]);
+      unawaited(ApiConfig.fetchRuntimeConfig());
       // Mỗi lần mở lại app khi đã đăng nhập -> nạp mới hồ sơ & toàn bộ danh sách thiết bị (bắt luôn thiết bị vừa được chia sẻ)
       if (AuthService().isLoggedIn) {
         unawaited(IoTGatewayClient().reloadAllDevicesForCurrentUser(forceProbe: true));
@@ -57,17 +59,18 @@ class _AustecIoTAppState extends State<AustecIoTApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: AppTheme.themeNotifier,
-      builder: (context, themeMode, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([AppTheme.themeNotifier, AppTheme.langNotifier]),
+      builder: (context, _) {
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
           scaffoldMessengerKey: AppToast.messengerKey,
           title: 'Austec Green Technology',
+          locale: Locale(AppTheme.currentLang),
           debugShowCheckedModeBanner: false,
           theme: AppTheme.buildLightTheme(),
           darkTheme: AppTheme.buildDarkTheme(),
-          themeMode: themeMode,
+          themeMode: AppTheme.themeNotifier.value,
           home: AnimatedSwitcher(
             duration: AppMotion.normal,
             switchInCurve: AppMotion.curve,

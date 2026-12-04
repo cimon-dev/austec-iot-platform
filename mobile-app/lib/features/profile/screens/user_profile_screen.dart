@@ -346,7 +346,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          "Thông tin cá nhân",
+          AppTheme.tr("Thông tin cá nhân", "Profile & Security"),
           style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
@@ -416,7 +416,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              user?.fullName ?? "Chủ hộ Austec",
+              user?.fullName ?? AppTheme.tr("Chủ hộ Austec", "Austec Owner"),
               style: TextStyle(color: textCol, fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
@@ -429,10 +429,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               ),
               child: Text(
                 user?.role == 'ADMIN'
-                    ? 'QUẢN TRỊ VIÊN'
+                    ? AppTheme.tr('QUẢN TRỊ VIÊN', 'ADMINISTRATOR')
                     : user?.role == 'CSKH'
-                        ? 'CSKH HỖ TRỢ'
-                        : 'CHỦ HỘ GIA ĐÌNH',
+                        ? AppTheme.tr('CSKH HỖ TRỢ', 'SUPPORT STAFF')
+                        : AppTheme.tr('CHỦ HỘ GIA ĐÌNH', 'HOMEOWNER'),
                 style: const TextStyle(
                     color: AppTheme.cyanAccent, fontSize: 10.5, fontWeight: FontWeight.bold),
               ),
@@ -460,7 +460,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                           const Icon(Icons.badge_outlined, color: AppTheme.cyanAccent, size: 18),
                           const SizedBox(width: 8),
                           Text(
-                            "Hồ sơ người dùng",
+                            AppTheme.tr("Hồ sơ người dùng", "User Profile"),
                             style: TextStyle(
                                 color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                           ),
@@ -468,8 +468,17 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       ),
                       TextButton.icon(
                         onPressed: _isBusySecurity ? null : _showUpdateContactDialog,
-                        icon: const Icon(Icons.edit_outlined, size: 14),
-                        label: const Text("Đổi Email / SĐT", style: TextStyle(fontSize: 11.5)),
+                        icon: _isBusySecurity
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent),
+                              )
+                            : const Icon(Icons.edit_outlined, size: 14),
+                        label: Text(
+                          AppTheme.tr("Đổi Email / SĐT", "Edit Email / Phone"),
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                         style: TextButton.styleFrom(
                           foregroundColor: AppTheme.cyanAccent,
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -480,26 +489,30 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  _buildProfileRow("Họ và tên", user?.fullName ?? "---", textCol, subTextCol),
+                  _buildProfileRow(AppTheme.tr("Họ và tên", "Full Name"), user?.fullName ?? "---", textCol, subTextCol),
                   Divider(color: cardBorder, height: 18),
                   _buildProfileRow("Email", user?.email ?? "---", textCol, subTextCol),
                   Divider(color: cardBorder, height: 18),
                   _buildProfileRow(
-                    "Số điện thoại",
-                    (user?.phoneNumber.isNotEmpty == true) ? user!.phoneNumber : "Chưa cập nhật",
+                    AppTheme.tr("Số điện thoại", "Phone Number"),
+                    (user?.phoneNumber.isNotEmpty == true)
+                        ? user!.phoneNumber
+                        : AppTheme.tr("Chưa cập nhật", "Not set"),
                     textCol,
                     subTextCol,
                   ),
                   Divider(color: cardBorder, height: 18),
                   _buildProfileRow(
-                    "Địa chỉ",
-                    (user != null && user.address.isNotEmpty) ? user.address : "Chưa cập nhật",
+                    AppTheme.tr("Địa chỉ", "Address"),
+                    (user != null && user.address.isNotEmpty)
+                        ? user.address
+                        : AppTheme.tr("Chưa cập nhật", "Not set"),
                     textCol,
                     subTextCol,
                   ),
                   Divider(color: cardBorder, height: 18),
                   _buildProfileRow(
-                    "Khu vực / Tỉnh",
+                    AppTheme.tr("Khu vực / Tỉnh", "Province / Region"),
                     (user != null && user.province.isNotEmpty) ? user.province : "Hà Nội",
                     textCol,
                     subTextCol,
@@ -537,14 +550,14 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          "Tài khoản Google (Gmail)",
+                          AppTheme.tr("Tài khoản Google (Gmail)", "Google Account (Gmail)"),
                           style: TextStyle(color: textCol, fontSize: 13.5, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           user?.googleLinked == true
-                              ? "Đã liên kết • Đăng nhập 1 chạm"
-                              : "Chưa liên kết với Google",
+                              ? AppTheme.tr("Đã liên kết • Đăng nhập 1 chạm", "Linked • 1-tap sign in")
+                              : AppTheme.tr("Chưa liên kết với Google", "Not linked to Google"),
                           style: TextStyle(
                             color: user?.googleLinked == true
                                 ? AppTheme.emeraldSuccess
@@ -570,10 +583,18 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       minimumSize: Size.zero,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                    child: Text(
-                      user?.googleLinked == true ? "Hủy liên kết" : "Liên kết",
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
+                    child: _isBusySecurity
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            user?.googleLinked == true
+                                ? AppTheme.tr("Hủy liên kết", "Unlink")
+                                : AppTheme.tr("Liên kết", "Link"),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
                   ),
                 ],
               ),
@@ -598,7 +619,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       const Icon(Icons.lock_reset_rounded, color: AppTheme.amberWarning, size: 20),
                       const SizedBox(width: 8),
                       Text(
-                        hasPassword ? "Đổi mật khẩu" : "Thiết lập mật khẩu",
+                        hasPassword
+                            ? AppTheme.tr("Đổi mật khẩu", "Change Password")
+                            : AppTheme.tr("Thiết lập mật khẩu", "Set Password"),
                         style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -606,7 +629,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   if (!hasPassword) ...[
                     const SizedBox(height: 6),
                     Text(
-                      "Thiết lập mật khẩu để có thể đăng nhập bằng cả Email/SĐT lẫn Google.",
+                      AppTheme.tr(
+                        "Thiết lập mật khẩu để có thể đăng nhập bằng cả Email/SĐT lẫn Google.",
+                        "Set a password so you can also sign in with Email/Phone.",
+                      ),
                       style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
                     ),
                   ],
@@ -615,7 +641,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   if (hasPassword) ...[
                     _buildPasswordField(
                       controller: _currentPasswordController,
-                      label: "Mật khẩu hiện tại",
+                      label: AppTheme.tr("Mật khẩu hiện tại", "Current Password"),
                       obscureText: _obscureCurrent,
                       onToggleObscure: () => setState(() => _obscureCurrent = !_obscureCurrent),
                       isDark: isDark,
@@ -625,7 +651,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
                   _buildPasswordField(
                     controller: _newPasswordController,
-                    label: "Mật khẩu mới (tối thiểu 6 ký tự)",
+                    label: AppTheme.tr("Mật khẩu mới (tối thiểu 6 ký tự)", "New Password (min 6 chars)"),
                     obscureText: _obscureNew,
                     onToggleObscure: () => setState(() => _obscureNew = !_obscureNew),
                     isDark: isDark,
@@ -634,7 +660,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
                   _buildPasswordField(
                     controller: _confirmPasswordController,
-                    label: "Xác nhận mật khẩu mới",
+                    label: AppTheme.tr("Xác nhận mật khẩu mới", "Confirm New Password"),
                     obscureText: _obscureConfirm,
                     onToggleObscure: () => setState(() => _obscureConfirm = !_obscureConfirm),
                     isDark: isDark,
@@ -661,8 +687,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                           : const Icon(Icons.verified_user_outlined, size: 18),
                       label: Text(
                         _isChangingPassword
-                            ? "Đang xử lý..."
-                            : (hasPassword ? "Cập nhật mật khẩu" : "Thiết lập mật khẩu"),
+                            ? AppTheme.tr("Đang xử lý...", "Processing...")
+                            : (hasPassword
+                                ? AppTheme.tr("Cập nhật mật khẩu", "Update Password")
+                                : AppTheme.tr("Thiết lập mật khẩu", "Set Password")),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                     ),
@@ -688,13 +716,13 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.warning_amber_rounded, color: AppTheme.roseDanger, size: 20),
-                      SizedBox(width: 8),
+                      const Icon(Icons.warning_amber_rounded, color: AppTheme.roseDanger, size: 20),
+                      const SizedBox(width: 8),
                       Text(
-                        "Xóa tài khoản vĩnh viễn",
-                        style: TextStyle(
+                        AppTheme.tr("Xóa tài khoản vĩnh viễn", "Delete Account Permanently"),
+                        style: const TextStyle(
                           color: AppTheme.roseDanger,
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
@@ -704,7 +732,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    "Xóa vĩnh viễn tài khoản, hồ sơ cá nhân, lịch sử hoạt động và quyền truy cập khỏi hệ thống. Thao tác không thể hoàn tác; bạn cần chuyển giao hoặc gỡ toàn bộ thiết bị đang sở hữu trước khi xóa.",
+                    AppTheme.tr(
+                      "Xóa vĩnh viễn tài khoản, hồ sơ cá nhân, lịch sử hoạt động và quyền truy cập khỏi hệ thống. Thao tác không thể hoàn tác; bạn cần chuyển giao hoặc gỡ toàn bộ thiết bị đang sở hữu trước khi xóa.",
+                      "Permanently delete your account, profile, activity logs and access permissions. This cannot be undone; transfer or unpair owned devices first.",
+                    ),
                     style: TextStyle(color: subTextCol, fontSize: 11.5, height: 1.35),
                   ),
                   const SizedBox(height: 14),
@@ -718,10 +749,18 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       onPressed: _isBusySecurity ? null : _handleDeleteAccountFlow,
-                      icon: const Icon(Icons.delete_forever_rounded, size: 19),
-                      label: const Text(
-                        "Xóa tài khoản vĩnh viễn",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      icon: _isBusySecurity
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(color: AppTheme.roseDanger, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.delete_forever_rounded, size: 19),
+                      label: Text(
+                        _isBusySecurity
+                            ? AppTheme.tr("Đang xử lý...", "Processing...")
+                            : AppTheme.tr("Xóa tài khoản vĩnh viễn", "Delete Account Permanently"),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                     ),
                   ),
@@ -827,7 +866,7 @@ class _EditContactDialogState extends State<_EditContactDialog> {
       backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
-        'Cập nhật Email / Số điện thoại',
+        AppTheme.tr('Cập nhật Email / Số điện thoại', 'Update Email / Phone'),
         style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
       ),
       content: Column(
@@ -837,9 +876,9 @@ class _EditContactDialogState extends State<_EditContactDialog> {
             controller: _emailCtrl,
             keyboardType: TextInputType.emailAddress,
             style: TextStyle(color: textCol, fontSize: 13),
-            decoration: const InputDecoration(
-              labelText: 'Địa chỉ Gmail / Email',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: AppTheme.tr('Địa chỉ Gmail / Email', 'Email Address'),
+              border: const OutlineInputBorder(),
               isDense: true,
             ),
           ),
@@ -848,16 +887,16 @@ class _EditContactDialogState extends State<_EditContactDialog> {
             controller: _phoneCtrl,
             keyboardType: TextInputType.phone,
             style: TextStyle(color: textCol, fontSize: 13),
-            decoration: const InputDecoration(
-              labelText: 'Số điện thoại',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: AppTheme.tr('Số điện thoại', 'Phone Number'),
+              border: const OutlineInputBorder(),
               isDense: true,
             ),
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Hủy')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(AppTheme.tr('Hủy', 'Cancel'))),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
             backgroundColor: AppTheme.brandBlue,
@@ -869,7 +908,7 @@ class _EditContactDialogState extends State<_EditContactDialog> {
               'phone': _phoneCtrl.text.trim(),
             });
           },
-          child: const Text('Lưu thay đổi'),
+          child: Text(AppTheme.tr('Lưu thay đổi', 'Save Changes')),
         ),
       ],
     );
@@ -899,14 +938,14 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: AppTheme.roseDanger.withValues(alpha: 0.4)),
       ),
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.delete_forever_rounded, color: AppTheme.roseDanger, size: 22),
-          SizedBox(width: 8),
+          const Icon(Icons.delete_forever_rounded, color: AppTheme.roseDanger, size: 22),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              "Xóa tài khoản vĩnh viễn",
-              style: TextStyle(color: AppTheme.roseDanger, fontSize: 16, fontWeight: FontWeight.bold),
+              AppTheme.tr("Xóa tài khoản vĩnh viễn", "Delete Account Permanently"),
+              style: const TextStyle(color: AppTheme.roseDanger, fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ),
         ],
@@ -923,8 +962,12 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
               border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.3)),
             ),
             child: Text(
-              "• Toàn bộ hồ sơ, lịch sử hoạt động và quyền thành viên sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
-              "• Nếu bạn đang là Chủ sở hữu thiết bị, cần chuyển giao quyền sở hữu hoặc hủy ghép nối hết thiết bị trước khi xóa tài khoản.",
+              AppTheme.tr(
+                "• Toàn bộ hồ sơ, lịch sử hoạt động và quyền thành viên sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
+                "• Nếu bạn đang là Chủ sở hữu thiết bị, cần chuyển giao quyền sở hữu hoặc hủy ghép nối hết thiết bị trước khi xóa tài khoản.",
+                "• All profile data, activity logs and shared access will be permanently deleted and cannot be recovered.\n"
+                "• If you own any devices, please transfer ownership or unpair them before deleting your account.",
+              ),
               style: TextStyle(color: textCol, fontSize: 12, height: 1.45),
             ),
           ),
@@ -946,7 +989,10 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    "Tôi hiểu hành động này là vĩnh viễn và không thể hoàn tác.",
+                    AppTheme.tr(
+                      "Tôi hiểu hành động này là vĩnh viễn và không thể hoàn tác.",
+                      "I understand this action is permanent and cannot be undone.",
+                    ),
                     style: TextStyle(color: subTextCol, fontSize: 12, height: 1.35),
                   ),
                 ),
@@ -958,7 +1004,7 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: Text("Hủy", style: TextStyle(color: subTextCol)),
+          child: Text(AppTheme.tr("Hủy", "Cancel"), style: TextStyle(color: subTextCol)),
         ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
@@ -967,7 +1013,7 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
             disabledBackgroundColor: AppTheme.roseDanger.withValues(alpha: 0.35),
           ),
           onPressed: _understood ? () => Navigator.of(context).pop(true) : null,
-          child: const Text("Xác nhận xóa tài khoản"),
+          child: Text(AppTheme.tr("Xác nhận xóa tài khoản", "Confirm Delete Account")),
         ),
       ],
     );

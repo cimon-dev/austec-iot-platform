@@ -17,9 +17,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isDevProtocolEnabled =
     process.env.NODE_ENV !== "production" ||
     process.env.NEXT_PUBLIC_ENABLE_DEV_PROTOCOL === "true";
+  const isLegalPublicRoute =
+    pathname === "/privacy" ||
+    pathname === "/terms" ||
+    pathname === "/delete-account";
   const isPublicStandaloneRoute =
-    isDevProtocolEnabled &&
-    (pathname === "/protocol" || pathname.startsWith("/protocol/"));
+    isLegalPublicRoute ||
+    (isDevProtocolEnabled &&
+      (pathname === "/protocol" || pathname.startsWith("/protocol/")));
 
   useEffect(() => {
     if (!isAdminRoute) return;

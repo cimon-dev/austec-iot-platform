@@ -5,8 +5,11 @@ import '../../../core/widgets/austec_ui.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/iot_gateway_client.dart';
 import '../../../core/services/auth_service.dart';
+import '../../family_sharing/screens/family_sharing_screen.dart';
 import 'device_settings_screen.dart';
 import 'roller_door_control_screen.dart';
+import 'smartmetter_detail_screen.dart';
+import 'bms_landscape_screen.dart';
 import 'device_detail_screen.dart';
 
 class DeviceManagementCenterScreen extends StatefulWidget {
@@ -18,8 +21,9 @@ class DeviceManagementCenterScreen extends StatefulWidget {
 
 class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScreen> {
   final IoTGatewayClient _gateway = IoTGatewayClient();
-  String _selectedCategoryFilter = "ALL"; // 'ALL', 'rollerDoor', 'lightSwitch', ...
-  String? _transferOtp;
+  String _selectedCategoryFilter = "ALL";
+  bool _isClosingAllDoors = false;
+  bool _isRefreshing = false;
   StreamSubscription<DeviceItem>? _deviceUpdateSub;
 
   @override
@@ -28,7 +32,17 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
     _deviceUpdateSub = _gateway.onDeviceUpdated.listen((_) {
       if (mounted) setState(() {});
     });
-    _gateway.fetchDevicesFromBackend();
+    _refreshDevices();
+  }
+
+  Future<void> _refreshDevices() async {
+    if (_isRefreshing) return;
+    setState(() => _isRefreshing = true);
+    try {
+      await _gateway.fetchDevicesFromBackend();
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
   }
 
   @override
@@ -40,66 +54,94 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
   void _showRenameDialog(DeviceItem device) {
     final controller = TextEditingController(text: device.name);
     final isDark = AppTheme.isDarkMode;
+    bool isSaving = false;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-        title: Text(
-          "Đổi Tên Quản Trị",
-          style: TextStyle(color: isDark ? Colors.white : Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "Mã phần cứng: ${device.hardwareId}",
-              style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontSize: 11, fontFamily: "monospace"),
+      builder: (ctx) => StatefulBuilder(
+        builder: (dlgCtx, setDlgState) => AlertDialog(
+          backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
+          title: Text(
+            AppTheme.tr("Đổi tên thiết bị", "Rename Device"),
+            style: TextStyle(
+              color: isDark ? Colors.white : Colors.black,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black),
-              decoration: InputDecoration(
-                labelText: "Tên hiển thị mới",
-                labelStyle: TextStyle(color: isDark ? Colors.white70 : Colors.black54),
-                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? AppTheme.cardBorder : Colors.grey[300]!)),
-                focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.white : Colors.black)),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "${AppTheme.tr('Mã phần cứng', 'Hardware ID')}: ${device.hardwareId}",
+                style: TextStyle(
+                  color: isDark ? Colors.white70 : Colors.black87,
+                  fontSize: 11,
+                  fontFamily: "monospace",
+                ),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                enabled: !isSaving,
+                autofocus: true,
+                style: TextStyle(color: isDark ? Colors.white : Colors.black),
+                decoration: InputDecoration(
+                  labelText: AppTheme.tr("Tên hiển thị mới", "New display name"),
+                  labelStyle: TextStyle(color: isDark ? Colors.white70 : Colors.black54),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: isDark ? AppTheme.cardBorder : Colors.grey[300]!),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: isDark ? Colors.white : Colors.black),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.of(dlgCtx).pop(),
+              child: Text(AppTheme.tr("Hủy", "Cancel")),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.brandBlue,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      final newName = controller.text.trim();
+                      if (newName.isEmpty) return;
+                      setDlgState(() => isSaving = true);
+                      final ok = await _gateway.updateDeviceName(device.hardwareId, newName);
+                      if (dlgCtx.mounted) Navigator.of(dlgCtx).pop();
+                      if (mounted) {
+                        setState(() {});
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? AppTheme.tr("Đã đổi tên thiết bị thành công!", "Device renamed successfully!")
+                                  : AppTheme.tr("Đã cập nhật tên thiết bị.", "Device name updated."),
+                            ),
+                            backgroundColor: ok ? AppTheme.emeraldSuccess : AppTheme.brandBlue,
+                          ),
+                        );
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(AppTheme.tr("Lưu thay đổi", "Save")),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text("Hủy"),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.brandBlue,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              if (controller.text.trim().isNotEmpty) {
-                final newName = controller.text.trim();
-                Navigator.of(ctx).pop();
-                final ok = await _gateway.updateDeviceName(device.hardwareId, newName);
-                if (mounted) {
-                  setState(() {});
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(ok ? "Đã đổi tên thiết bị thành công!" : "Đã cập nhật tên thiết bị."),
-                      backgroundColor: ok ? AppTheme.emeraldSuccess : AppTheme.brandBlue,
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text("Lưu thay đổi"),
-          ),
-        ],
       ),
     );
   }
@@ -107,29 +149,41 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
   void _showAssignRoomDialog(DeviceItem device) {
     final isDark = AppTheme.isDarkMode;
     final textCol = isDark ? Colors.white : Colors.black;
-    final rooms = ["Mặt tiền nhà phố", "Gara tầng 1", "Phòng khách", "Sân thượng", "Kho hàng"];
+    final rooms = [
+      AppTheme.tr("Mặt tiền nhà phố", "Front Entrance"),
+      AppTheme.tr("Gara tầng 1", "Ground Garage"),
+      AppTheme.tr("Phòng khách", "Living Room"),
+      AppTheme.tr("Sân thượng", "Rooftop"),
+      AppTheme.tr("Kho hàng", "Warehouse"),
+    ];
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-        title: Text("Gán Khu Vực / Vị Trí", style: TextStyle(color: textCol, fontSize: 16)),
+        title: Text(
+          AppTheme.tr("Gán Khu Vực / Vị Trí", "Assign Area / Room"),
+          style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: rooms.map((room) {
             final isCurrent = device.roomName == room;
             return ListTile(
               title: Text(room, style: TextStyle(color: textCol, fontSize: 13)),
-              trailing: isCurrent ? Icon(Icons.check, color: textCol) : null,
+              trailing: isCurrent ? Icon(Icons.check, color: AppTheme.brandBlue) : null,
               onTap: () async {
-                setState(() {
-                  device.roomName = room;
-                });
+                setState(() => device.roomName = room);
                 Navigator.of(ctx).pop();
                 await IoTGatewayClient().updateDeviceLocation(device.hardwareId, room);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text("Đã lưu khu vực '$room' lên máy chủ Austec")),
+                    SnackBar(
+                      content: Text(AppTheme.tr(
+                        "Đã lưu khu vực '$room'",
+                        "Saved location '$room'",
+                      )),
+                    ),
                   );
                 }
               },
@@ -140,155 +194,126 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
     );
   }
 
-  void _checkFirmwareOta(DeviceItem device) {
-    final isDark = AppTheme.isDarkMode;
-    final textCol = isDark ? Colors.white : Colors.black;
+  List<DeviceItem> _getControllableDoors() {
+    return _gateway.devices.where((d) {
+      final upperHw = d.hardwareId.toUpperCase();
+      final isDoor = d.category == DeviceCategory.rollerDoor ||
+          upperHw.startsWith('CUACUON') ||
+          upperHw.startsWith('AMTUONG') ||
+          upperHw.contains('AMTUONG');
+      return isDoor && d.canPerformControl;
+    }).toList();
+  }
 
-    showDialog(
+  Future<void> _triggerEmergencyCloseAllDoors() async {
+    if (_isClosingAllDoors) return;
+    final doors = _getControllableDoors();
+    if (doors.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppTheme.tr(
+            "Chưa có thiết bị cửa cuốn hoặc âm tường nào để đóng.",
+            "No controllable roller or wall-mounted doors found.",
+          )),
+          backgroundColor: AppTheme.amberWarning,
+        ),
+      );
+      return;
+    }
+
+    final isDark = AppTheme.isDarkMode;
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
         title: Row(
           children: [
-            Icon(Icons.system_update_alt_rounded, color: textCol),
+            const Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger),
             const SizedBox(width: 8),
-            Text(
-              "Kiểm Tra Firmware OTA",
-              style: TextStyle(color: textCol, fontSize: 15),
+            Expanded(
+              child: Text(
+                AppTheme.tr("ĐÓNG KHẨN CẤP TOÀN BỘ CỬA", "EMERGENCY CLOSE ALL DOORS"),
+                style: const TextStyle(color: AppTheme.crimsonDanger, fontSize: 14, fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text("Thiết bị: ${device.name} (${device.hardwareId})"),
-            const SizedBox(height: 6),
-            const Text("Phiên bản hiện tại: v2.4.1-esp32s3"),
-            const SizedBox(height: 4),
-            const Row(
-              children: [
-                Icon(Icons.check_circle, color: AppTheme.emeraldSuccess, size: 16),
-                SizedBox(width: 6),
-                Text(
-                  "Bo mạch đang chạy phiên bản mới nhất!",
-                  style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 12, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.brandBlue,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text("Đóng"),
+        content: Text(
+          AppTheme.tr(
+            "Hệ thống sẽ gửi lệnh ĐÓNG đồng loạt đến toàn bộ ${doors.length} thiết bị cửa cuốn & âm tường của bạn. Bạn có chắc chắn?",
+            "This will send a CLOSE command to all ${doors.length} roller & wall-mounted doors. Continue?",
           ),
-        ],
-      ),
-    );
-  }
-
-  void _triggerEmergencyLockdown() {
-    final isDark = AppTheme.isDarkMode;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger),
-            SizedBox(width: 8),
-            Text("KHÓA KHẨN CẤP TOÀN BỘ CỬA", style: TextStyle(color: AppTheme.crimsonDanger, fontSize: 14)),
-          ],
-        ),
-        content: const Text(
-          "Hành động này sẽ gửi lệnh bảo mật khóa toàn bộ cửa cuốn trong nhà và vô hiệu hóa tất cả remote RF cầm tay. Bạn có chắc chắn?",
-          style: TextStyle(fontSize: 13),
+          style: const TextStyle(fontSize: 13),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text("Hủy")),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(AppTheme.tr("Hủy", "Cancel")),
+          ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.crimsonDanger,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
-              for (final dev in _gateway.devices) {
-                if (dev.category == DeviceCategory.rollerDoor) {
-                  _gateway.sendCommand(hardwareId: dev.hardwareId, action: "TOGGLE_CHILD_LOCK");
-                }
-              }
-              Navigator.of(ctx).pop();
-              setState(() {});
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text("Đã kích hoạt Khóa Khẩn Cấp toàn bộ cửa cuốn thành công!"),
-                  backgroundColor: AppTheme.blueAccent,
-                ),
-              );
-            },
-            child: const Text("Kích Hoạt Khóa"),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(AppTheme.tr("Xác nhận Đóng tất cả", "Confirm Close All")),
           ),
         ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isClosingAllDoors = true);
+    int okCount = 0;
+    try {
+      final results = await Future.wait(
+        doors.map((dev) async {
+          try {
+            final res = await _gateway.sendCommand(
+              hardwareId: dev.hardwareId,
+              action: "CLOSE_DOOR",
+            );
+            return res.success;
+          } catch (_) {
+            return false;
+          }
+        }),
+      );
+      okCount = results.where((ok) => ok).length;
+    } finally {
+      if (mounted) setState(() => _isClosingAllDoors = false);
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppTheme.tr(
+          "Đã gửi lệnh ĐÓNG khẩn cấp tới $okCount/${doors.length} cửa!",
+          "Sent emergency CLOSE to $okCount/${doors.length} door(s)!",
+        )),
+        backgroundColor: okCount == doors.length ? AppTheme.emeraldSuccess : AppTheme.amberWarning,
       ),
     );
   }
 
-  void _generateTransferOwnershipOtp() {
-    setState(() => _transferOtp = "889241");
-    final isDark = AppTheme.isDarkMode;
-    final textCol = isDark ? Colors.white : Colors.black;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-        title: Text("Chuyển Giao Quyền Sở Hữu", style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 15)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              "Mã OTP chuyển nhượng có hiệu lực trong 15 phút. Người mua mới mở App Austec và quét mã này để nhận toàn quyền quản trị:",
-              style: TextStyle(fontSize: 12),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: isDark ? const Color(0xFF3F3F46) : const Color(0xFFE4E4E7)),
-              ),
-              child: Text(
-                _transferOtp!,
-                style: TextStyle(
-                  color: textCol,
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 8,
-                  fontFamily: "monospace",
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.brandBlue,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text("Đã hiểu"),
-          ),
-        ],
-      ),
-    );
+  void _openDeviceControl(DeviceItem dev) {
+    final upperHw = dev.hardwareId.toUpperCase();
+    Widget target;
+    if (dev.category == DeviceCategory.rollerDoor) {
+      target = RollerDoorControlScreen(device: dev);
+    } else if (dev.category == DeviceCategory.dataAnalytics ||
+        dev.modelCode.toUpperCase().contains('BMS') ||
+        upperHw.contains('BMS')) {
+      target = BmsLandscapeScreen(device: dev);
+    } else if (dev.category == DeviceCategory.energyManage ||
+        dev.modelCode.contains('SmartMetter') ||
+        dev.hardwareId.contains('SmartMetter')) {
+      target = SmartMetterDetailScreen(device: dev);
+    } else {
+      target = DeviceDetailScreen(device: dev);
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => target));
   }
 
   @override
@@ -298,56 +323,75 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
     final cardBg = isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface;
     final cardBorder = isDark ? AppTheme.cardBorder : AppTheme.lightBorder;
 
-    final devices = _selectedCategoryFilter == "ALL"
-        ? _gateway.devices
-        : _gateway.devices.where((d) => d.category.name == _selectedCategoryFilter).toList();
+    final allDevices = _gateway.devices;
+    final onlineCount = allDevices.where((d) => d.isOnline).length;
+    final doorCount = _getControllableDoors().length;
+    final activeSubCount = allDevices.where((d) => !d.isExpired).length;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 1. Thẻ Người Quản Trị Hệ Thống (Master Admin)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF18181B) : Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cardBorder),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
-                    border: Border.all(color: cardBorder),
+    final devices = _selectedCategoryFilter == "ALL"
+        ? allDevices
+        : allDevices.where((d) => d.category.name == _selectedCategoryFilter).toList();
+
+    return RefreshIndicator(
+      onRefresh: _refreshDevices,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 1. Thẻ Người Quản Trị Hệ Thống
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF18181B) : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: cardBorder),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
+                      border: Border.all(color: cardBorder),
+                    ),
+                    child: Center(
+                      child: Icon(Icons.shield_rounded, color: textCol, size: 24),
+                    ),
                   ),
-                  child: Center(
-                    child: Icon(Icons.shield_rounded, color: textCol, size: 24),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Builder(builder: (context) {
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Builder(builder: (context) {
                       final currentUser = AuthService().currentUser;
                       final currentUserName = (currentUser != null && currentUser.fullName.isNotEmpty)
                           ? currentUser.fullName
-                          : (currentUser?.email.isNotEmpty == true ? currentUser!.email : 'Khách Hàng Austec');
-                      final currentUserPhone = (currentUser != null && currentUser.phoneNumber.isNotEmpty)
-                          ? currentUser.phoneNumber
-                          : '0988.xxx.888';
+                          : (currentUser?.email.isNotEmpty == true
+                              ? currentUser!.email
+                              : AppTheme.tr('Khách hàng Austec', 'Austec User'));
+                      final currentUserContact =
+                          (currentUser != null && currentUser.phoneNumber.isNotEmpty)
+                              ? currentUser.phoneNumber
+                              : (currentUser?.email ?? '');
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              Text(
-                                currentUserName,
-                                style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
+                              Flexible(
+                                child: Text(
+                                  currentUserName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: textCol,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 6),
                               Container(
@@ -358,7 +402,7 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                                   border: Border.all(color: cardBorder),
                                 ),
                                 child: Text(
-                                  "CHỦ SỞ HỮU",
+                                  AppTheme.tr("CHỦ SỞ HỮU", "OWNER"),
                                   style: TextStyle(
                                     color: isDark ? Colors.white70 : AppTheme.lightTextSecondary,
                                     fontSize: 9,
@@ -370,140 +414,178 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            "Tài khoản: ${currentUser?.email ?? 'austec.user'} • SĐT: $currentUserPhone",
-                            style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 11),
+                            currentUserContact,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                              fontSize: 11,
+                            ),
                           ),
                         ],
                       );
                     }),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // 2. Thống kê KPI thực tế từ thiết bị người dùng
+            Row(
+              children: [
+                Expanded(
+                  child: _buildKpiBox(
+                    title: AppTheme.tr("Tổng thiết bị", "Total Devices"),
+                    value: "${allDevices.length}",
+                    sub: AppTheme.tr("$onlineCount trực tuyến", "$onlineCount online"),
+                    icon: Icons.devices_rounded,
+                    color: textCol,
+                    isDark: isDark,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildKpiBox(
+                    title: AppTheme.tr("Cửa điều khiển", "Smart Doors"),
+                    value: "$doorCount",
+                    sub: AppTheme.tr("Cuốn & âm tường", "Roller & wall"),
+                    icon: Icons.roller_shades_closed_outlined,
+                    color: textCol,
+                    isDark: isDark,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildKpiBox(
+                    title: AppTheme.tr("Gói hoạt động", "Active Plans"),
+                    value: "$activeSubCount/${allDevices.length}",
+                    sub: AppTheme.tr("Đang hiệu lực", "In service"),
+                    icon: Icons.verified_user_rounded,
+                    color: textCol,
+                    isDark: isDark,
+                  ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 14),
 
-          // 2. Thống kê KPI Hệ Thống (Executive Dashboard)
-          Row(
-            children: [
-              Expanded(
-                child: _buildKpiBox(
-                  title: "Tổng Thiết Bị",
-                  value: "${_gateway.devices.length}",
-                  sub: "7 Trực tuyến",
-                  icon: Icons.devices_rounded,
-                  color: textCol,
-                  isDark: isDark,
+            // 3. Nút Tác Vụ Quản Trị Nhanh (Đóng khẩn cấp / Chuyển giao thật qua FamilySharingScreen)
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: _isClosingAllDoors ? null : _triggerEmergencyCloseAllDoors,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: cardBorder),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (_isClosingAllDoors)
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.amberWarning),
+                            )
+                          else
+                            const Icon(Icons.roller_shades_closed_rounded, color: AppTheme.amberWarning, size: 16),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _isClosingAllDoors
+                                  ? AppTheme.tr("Đang gửi lệnh đóng...", "Closing doors...")
+                                  : AppTheme.tr("Đóng khẩn cấp toàn bộ cửa", "Close All Doors"),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildKpiBox(
-                  title: "Công Suất Lưới",
-                  value: "3.46 kW",
-                  sub: "Ổn định 220V",
-                  icon: Icons.bolt_rounded,
-                  color: textCol,
-                  isDark: isDark,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildKpiBox(
-                  title: "Bảo Hành Điện Tử",
-                  value: "7/7 Máy",
-                  sub: "24 Tháng",
-                  icon: Icons.verified_user_rounded,
-                  color: textCol,
-                  isDark: isDark,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // 3. Nút Tác Vụ Quản Trị Nhanh (Khóa khẩn cấp / Chuyển giao)
-          Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: _triggerEmergencyLockdown,
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const FamilySharingScreen()),
+                    );
+                  },
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                    padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: cardBorder),
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.lock_person_rounded, color: textCol, size: 16),
-                        const SizedBox(width: 6),
+                        Icon(Icons.qr_code_2_rounded, color: textCol, size: 16),
+                        const SizedBox(width: 4),
                         Text(
-                          "Khóa Khẩn Cấp Toàn Bộ Cửa",
+                          AppTheme.tr("Chuyển nhượng", "Transfer"),
                           style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              InkWell(
-                onTap: _generateTransferOwnershipOtp,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: cardBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.qr_code_2_rounded, color: textCol, size: 16),
-                      const SizedBox(width: 4),
-                      Text(
-                        "Chuyển nhượng",
-                        style: TextStyle(color: textCol, fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // 4. Bộ lọc danh mục thiết bị
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildFilterChip("Tất cả (${_gateway.devices.length})", "ALL", isDark),
-                _buildFilterChip("Cửa cuốn", "rollerDoor", isDark),
-                _buildFilterChip("Chiếu sáng", "lightSwitch", isDark),
-                _buildFilterChip("Camera", "camera", isDark),
-                _buildFilterChip("Môi trường", "environment", isDark),
-                _buildFilterChip("Lưu điện UPS", "energyManage", isDark),
               ],
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 14),
 
-          // 5. Danh Sách Quản Trị Từng Thiết Bị Của Người Dùng
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: devices.length,
-            itemBuilder: (context, index) {
-              final dev = devices[index];
-              return _buildManagedDeviceCard(dev, isDark, textCol, cardBg, cardBorder);
-            },
-          ),
-          const SizedBox(height: 24),
-        ],
+            // 4. Bộ lọc danh mục thiết bị
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildFilterChip(
+                    AppTheme.tr("Tất cả (${allDevices.length})", "All (${allDevices.length})"),
+                    "ALL",
+                    isDark,
+                  ),
+                  _buildFilterChip(AppTheme.tr("Cửa cuốn", "Doors"), "rollerDoor", isDark),
+                  _buildFilterChip(AppTheme.tr("Ổ cắm & đèn", "Switches"), "lightSwitch", isDark),
+                  _buildFilterChip("Camera", "camera", isDark),
+                  _buildFilterChip(AppTheme.tr("Môi trường", "Climate"), "environment", isDark),
+                  _buildFilterChip(AppTheme.tr("Năng lượng", "Energy"), "energyManage", isDark),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // 5. Danh Sách Quản Trị Từng Thiết Bị
+            if (devices.isEmpty)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Text(
+                    AppTheme.tr("Không có thiết bị nào trong mục này", "No devices in this category"),
+                    style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 13),
+                  ),
+                ),
+              )
+            else
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: devices.length,
+                itemBuilder: (context, index) {
+                  final dev = devices[index];
+                  return _buildManagedDeviceCard(dev, isDark, textCol, cardBg, cardBorder);
+                },
+              ),
+            const SizedBox(height: 24),
+          ],
+        ),
       ),
     );
   }
@@ -530,9 +612,16 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10),
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                    fontSize: 10,
+                  ),
+                ),
               ),
               Icon(icon, color: textCol, size: 14),
             ],
@@ -544,7 +633,12 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
           ),
           Text(
             sub,
-            style: TextStyle(color: isDark ? AppTheme.textMuted : AppTheme.lightTextSecondary, fontSize: 9),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isDark ? AppTheme.textMuted : AppTheme.lightTextSecondary,
+              fontSize: 9,
+            ),
           ),
         ],
       ),
@@ -560,8 +654,8 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
         margin: const EdgeInsets.only(right: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected 
-              ? (isDark ? Colors.white : Colors.black) 
+          color: isSelected
+              ? (isDark ? Colors.white : Colors.black)
               : (isDark ? const Color(0xFF18181B) : AppTheme.lightSurface),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
@@ -571,8 +665,8 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected 
-                ? (isDark ? Colors.black : Colors.white) 
+            color: isSelected
+                ? (isDark ? Colors.black : Colors.white)
                 : (isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
             fontSize: 11,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
@@ -582,7 +676,13 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
     );
   }
 
-  Widget _buildManagedDeviceCard(DeviceItem dev, bool isDark, Color textCol, Color cardBg, Color cardBorder) {
+  Widget _buildManagedDeviceCard(
+    DeviceItem dev,
+    bool isDark,
+    Color textCol,
+    Color cardBg,
+    Color cardBorder,
+  ) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -634,13 +734,11 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                   ],
                 ),
               ),
-              // Menu quản trị
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, size: 18),
                 onSelected: (val) {
                   if (val == 'rename') _showRenameDialog(dev);
                   if (val == 'room') _showAssignRoomDialog(dev);
-                  if (val == 'ota') _checkFirmwareOta(dev);
                   if (val == 'settings') {
                     Navigator.of(context).push(
                       MaterialPageRoute(builder: (context) => DeviceSettingsScreen(device: dev)),
@@ -648,15 +746,22 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                   }
                 },
                 itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'rename', child: Text("✏️ Đổi tên hiển thị")),
-                  const PopupMenuItem(value: 'room', child: Text("🏷️ Gán khu vực / phòng")),
-                  const PopupMenuItem(value: 'ota', child: Text("🔄 Kiểm tra Firmware OTA")),
-                  const PopupMenuItem(value: 'settings', child: Text("⚙️ Cài đặt thông số")),
+                  PopupMenuItem(
+                    value: 'rename',
+                    child: Text(AppTheme.tr("Đổi tên hiển thị", "Rename device")),
+                  ),
+                  PopupMenuItem(
+                    value: 'room',
+                    child: Text(AppTheme.tr("Gán khu vực / phòng", "Assign room")),
+                  ),
+                  PopupMenuItem(
+                    value: 'settings',
+                    child: Text(AppTheme.tr("Cài đặt thiết bị", "Device settings")),
+                  ),
                 ],
               ),
             ],
           ),
-          // Dải thông tin quản trị: Trạng thái ON/OFF, Ai sở hữu, Ngày gia hạn/Bảo hành
           Container(
             margin: const EdgeInsets.only(top: 8, bottom: 4),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -708,7 +813,7 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                     Icon(Icons.calendar_month_rounded, size: 11, color: textCol),
                     const SizedBox(width: 3),
                     Text(
-                      "Hạn: ${dev.warrantyUntil.length >= 10 ? dev.warrantyUntil.substring(0, 10) : dev.warrantyUntil}",
+                      "${AppTheme.tr('Hạn', 'Exp')}: ${dev.warrantyUntil.length >= 10 ? dev.warrantyUntil.substring(0, 10) : dev.warrantyUntil}",
                       style: TextStyle(
                         color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                         fontSize: 9.5,
@@ -722,14 +827,19 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
           const SizedBox(height: 6),
           const Divider(height: 1),
           const SizedBox(height: 8),
-
-          // Các nút thao tác nhanh
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Gói: ${dev.subscriptionStatus == 'ACTIVE' ? '24 Tháng' : 'Hết hạn'}",
-                style: TextStyle(color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary, fontSize: 10),
+                dev.isPerpetual
+                    ? AppTheme.tr("Gói: Trọn đời", "Plan: Lifetime")
+                    : (dev.isExpired
+                        ? AppTheme.tr("Gói: Hết hạn", "Plan: Expired")
+                        : AppTheme.tr("Gói: Đang hoạt động", "Plan: Active")),
+                style: TextStyle(
+                  color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                  fontSize: 10,
+                ),
               ),
               Row(
                 children: [
@@ -741,7 +851,10 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     icon: Icon(Icons.tune_rounded, size: 13, color: textCol),
-                    label: Text("Cài Đặt", style: TextStyle(color: textCol, fontSize: 10.5)),
+                    label: Text(
+                      AppTheme.tr("Cài đặt", "Settings"),
+                      style: TextStyle(color: textCol, fontSize: 10.5),
+                    ),
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (context) => DeviceSettingsScreen(device: dev)),
@@ -759,18 +872,11 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                       elevation: 0,
                     ),
                     icon: const Icon(Icons.settings_remote_rounded, size: 13),
-                    label: const Text("Điều Khiển", style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
-                    onPressed: () {
-                      if (dev.category == DeviceCategory.rollerDoor) {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (context) => RollerDoorControlScreen(device: dev)),
-                        );
-                      } else {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (context) => DeviceDetailScreen(device: dev)),
-                        );
-                      }
-                    },
+                    label: Text(
+                      AppTheme.tr("Điều khiển", "Control"),
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: () => _openDeviceControl(dev),
                   ),
                 ],
               ),
@@ -781,4 +887,3 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
     );
   }
 }
-

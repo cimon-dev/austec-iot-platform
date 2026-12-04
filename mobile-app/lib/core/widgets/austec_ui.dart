@@ -184,7 +184,9 @@ class DeviceOnlineStatusRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final statusColor =
         isOnline ? AppTheme.emeraldSuccess : const Color(0xFF94A3B8);
-    final label = isOnline ? "Trực tuyến" : "Ngoại tuyến";
+    final label = isOnline
+        ? AppTheme.tr("Trực tuyến", "Online")
+        : AppTheme.tr("Ngoại tuyến", "Offline");
 
     return Row(
       mainAxisSize: MainAxisSize.min,

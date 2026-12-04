@@ -22,6 +22,7 @@ const authOtpLimiter = createRateLimiter({
   message: 'Bạn đã gửi quá nhiều yêu cầu OTP. Vui lòng chờ ít phút.',
 });
 import { GoogleAuthService } from '../../services/google-auth.service.js';
+import { AppleAuthService } from '../../services/apple-auth.service.js';
 import { EmailOtpService } from '../../services/email-otp.service.js';
 import { ZaloZnsService } from '../../services/zalo-zns.service.js';
 import { OtpChannel, VerificationService } from '../../services/verification.service.js';
@@ -50,6 +51,7 @@ export class UsersController {
       googleWebClientId: GoogleAuthService.getWebClientId(),
       googleIosClientId: GoogleAuthService.getIosClientId(),
       googleAuthEnabled: GoogleAuthService.isConfigured(),
+      appleAuthEnabled: AppleAuthService.isConfigured(),
       emailOtpEnabled: true,
       emailSmtpConfigured: EmailOtpService.isConfigured(),
       zaloOtpEnabled: ZaloZnsService.isEnabled(),
@@ -117,6 +119,28 @@ export class UsersController {
         success: true,
         ...result,
         message: (result as any).message || 'Xác thực Google thành công!',
+      });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  @Post('/auth/apple', authLoginLimiter)
+  public async appleAuth(req: Request, res: Response) {
+    try {
+      const { identityToken, rawNonce, fullName, email, phoneNumber } = req.body || {};
+      const result = await this.service.appleAuth({
+        identityToken: String(identityToken || ''),
+        rawNonce: rawNonce ? String(rawNonce) : undefined,
+        fullName: fullName ? String(fullName) : undefined,
+        email: email ? String(email) : undefined,
+        phoneNumber: phoneNumber ? String(phoneNumber) : undefined,
+      });
+
+      res.json({
+        success: true,
+        ...result,
+        message: 'Xác thực Apple thành công!',
       });
     } catch (e: any) {
       res.status(400).json({ success: false, error: e.message });

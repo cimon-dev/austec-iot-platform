@@ -35,6 +35,10 @@ export class StoreService {
     return this.repo.getOrders();
   }
 
+  public async getOrdersByCustomer(userId: string, userPhone?: string): Promise<any[]> {
+    return this.repo.getOrdersByCustomer(userId, userPhone);
+  }
+
   public async updateOrderStatus(id: string, status: string): Promise<boolean> {
     return this.repo.updateOrderStatus(id, status);
   }

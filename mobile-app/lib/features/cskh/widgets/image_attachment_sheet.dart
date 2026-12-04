@@ -11,17 +11,17 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
       {
         'title': 'Nan cửa bị kẹt / Lệch ray trượt',
         'desc': 'Ảnh mẫu hiện trường lỗi nan cửa cuốn',
-        'url': 'https://images.unsplash.com/photo-1558002038-1055907df827?w=600&auto=format&fit=crop&q=80',
+        'url': 'assets/doors.png',
       },
       {
         'title': 'Bo mạch motor nhấp nháy đèn đỏ',
         'desc': 'Ảnh chụp đèn LED báo lỗi bo điều khiển',
-        'url': 'https://images.unsplash.com/photo-1585338107529-13afc5f02586?w=600&auto=format&fit=crop&q=80',
+        'url': 'assets/ups.png',
       },
       {
         'title': 'Khóa cửa báo lỗi nhận diện FaceID',
         'desc': 'Ảnh màn hình khóa hiển thị cảnh báo',
-        'url': 'https://images.unsplash.com/photo-1558002038-1055907df827?w=600&auto=format&fit=crop&q=80',
+        'url': 'assets/smart_lock.png',
       },
     ];
 
@@ -88,7 +88,13 @@ class ImageAttachmentOptionsSheet extends StatelessWidget {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(6),
-                        child: Image.network(s['url']!, width: 44, height: 44, fit: BoxFit.cover),
+                        child: Image.asset(
+                          s['url']!,
+                          width: 44,
+                          height: 44,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined, size: 28),
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(

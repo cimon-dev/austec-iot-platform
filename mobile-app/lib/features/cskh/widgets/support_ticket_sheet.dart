@@ -19,14 +19,15 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
   String _selectedType = "TECHNICAL";
   String _selectedReplyChannel = "PUSH";
   bool _isSubmitting = false;
+  String? _errorMsg;
 
-  final Map<String, String> _typeLabels = {
-    "TECHNICAL": "Sự cố kỹ thuật / Thiết bị không chạy",
-    "SETUP": "Hướng dẫn cài đặt & Thêm thành viên",
-    "WARRANTY": "Bảo hành linh kiện / Đổi mới",
-    "RENEWAL": "Gia hạn gói dịch vụ 12/24 tháng",
-    "FEEDBACK": "Góp ý chất lượng dịch vụ",
-  };
+  Map<String, String> get _typeLabels => {
+        "TECHNICAL": AppTheme.tr("Sự cố kỹ thuật / Thiết bị không chạy", "Technical issue / Device malfunction"),
+        "SETUP": AppTheme.tr("Hướng dẫn cài đặt & Thêm thành viên", "Setup guide & Family sharing"),
+        "WARRANTY": AppTheme.tr("Bảo hành linh kiện / Đổi mới", "Warranty / Replacement"),
+        "RENEWAL": AppTheme.tr("Gia hạn gói dịch vụ 12/24 tháng", "Service renewal (12/24 months)"),
+        "FEEDBACK": AppTheme.tr("Góp ý chất lượng dịch vụ", "Service feedback"),
+      };
 
   @override
   void dispose() {
@@ -35,49 +36,80 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
   }
 
   Future<void> _submitRequest() async {
+    if (_isSubmitting) return;
     final desc = _descController.text.trim();
     if (desc.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Vui lòng nhập mô tả vấn đề bạn cần hỗ trợ!")),
-      );
+      setState(() => _errorMsg = AppTheme.tr(
+            "Vui lòng nhập mô tả vấn đề bạn cần hỗ trợ!",
+            "Please describe the issue you need help with!",
+          ));
       return;
     }
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _errorMsg = null;
+    });
 
-    final ticketId = "REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}";
+    final ticketId = "REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}";
     final user = AuthService().currentUser;
     final dev = widget.selectedDevice ??
         (IoTGatewayClient().devices.isNotEmpty ? IoTGatewayClient().devices.first : null);
 
     try {
-      await ApiClient().post('/api/cskh/requests', body: {
+      final res = await ApiClient().post('/api/cskh/requests', body: {
         'id': ticketId,
-        'customerId': user?.id ?? 'USR-001',
-        'customerName': user?.fullName ?? 'Khách Hàng Austec',
-        'customerPhone': user?.phoneNumber ?? '0912345678',
-        'customerEmail': user?.email ?? 'customer@austec.vn',
-        'hardwareId': dev is ChatDeviceItem ? dev.hardwareId : (dev as dynamic)?.hardwareId ?? 'GENERAL_INQUIRY',
-        'deviceName': dev is ChatDeviceItem ? dev.deviceName : (dev as dynamic)?.name ?? 'Yêu cầu chung',
+        'customerId': user?.id ?? '',
+        'customerName': user?.fullName ?? '',
+        'customerPhone': user?.phoneNumber ?? '',
+        'customerEmail': user?.email ?? '',
+        'hardwareId': dev is ChatDeviceItem
+            ? dev.hardwareId
+            : (dev as dynamic)?.hardwareId ?? 'GENERAL_INQUIRY',
+        'deviceName': dev is ChatDeviceItem
+            ? dev.deviceName
+            : (dev as dynamic)?.name ?? AppTheme.tr('Yêu cầu chung', 'General Inquiry'),
         'requestType': _selectedType,
         'description': desc,
         'replyChannel': _selectedReplyChannel,
         'images': [],
         'status': 'PENDING',
       });
-    } catch (_) {}
 
-    if (mounted) {
+      if (!mounted) return;
       setState(() => _isSubmitting = false);
-      Navigator.of(context).pop();
-      widget.onSubmitSuccess(ticketId);
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppTheme.emeraldSuccess,
-          content: Text("Đã gửi phiếu hỗ trợ #$ticketId thành công tới Admin!"),
-        ),
-      );
+      if (res.success) {
+        final savedId = res.data?['request']?['id']?.toString() ?? ticketId;
+        Navigator.of(context).pop();
+        widget.onSubmitSuccess(savedId);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.emeraldSuccess,
+            behavior: SnackBarBehavior.floating,
+            content: Text(AppTheme.tr(
+              "Đã gửi phiếu hỗ trợ #$savedId thành công!",
+              "Support ticket #$savedId submitted successfully!",
+            )),
+          ),
+        );
+      } else {
+        setState(() => _errorMsg = res.message ??
+            AppTheme.tr(
+              "Không thể gửi phiếu hỗ trợ. Vui lòng thử lại.",
+              "Could not submit support ticket. Please try again.",
+            ));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+          _errorMsg = AppTheme.tr(
+            "Lỗi kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.",
+            "Server connection error. Please check your network and retry.",
+          );
+        });
+      }
     }
   }
 
@@ -115,21 +147,44 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
                     const Icon(Icons.assignment, color: AppTheme.brandBlue, size: 20),
                     const SizedBox(width: 8),
                     Text(
-                      "GỬI PHIẾU YÊU CẦU HỖ TRỢ",
-                      style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                      AppTheme.tr("GỬI PHIẾU YÊU CẦU HỖ TRỢ", "SUBMIT SUPPORT TICKET"),
+                      style: TextStyle(
+                        color: textCol,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.5,
+                      ),
                     ),
                   ],
                 ),
                 IconButton(
                   icon: Icon(Icons.close, color: subCol),
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
                 ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // Dropdown: Loại yêu cầu
-            const Text("LOẠI YÊU CẦU HỖ TRỢ", style: TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold)),
+            if (_errorMsg != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: AppTheme.roseDanger.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _errorMsg!,
+                  style: const TextStyle(color: AppTheme.roseDanger, fontSize: 12),
+                ),
+              ),
+            ],
+
+            Text(
+              AppTheme.tr("LOẠI YÊU CẦU HỖ TRỢ", "REQUEST CATEGORY"),
+              style: const TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -147,23 +202,31 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
                   items: _typeLabels.entries.map((e) {
                     return DropdownMenuItem(value: e.key, child: Text(e.value));
                   }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedType = val);
-                  },
+                  onChanged: _isSubmitting
+                      ? null
+                      : (val) {
+                          if (val != null) setState(() => _selectedType = val);
+                        },
                 ),
               ),
             ),
             const SizedBox(height: 14),
 
-            // Textfield: Mô tả
-            const Text("MÔ TẢ CHI TIẾT SỰ CỐ / YÊU CẦU *", style: TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold)),
+            Text(
+              AppTheme.tr("MÔ TẢ CHI TIẾT SỰ CỐ / YÊU CẦU *", "ISSUE DESCRIPTION *"),
+              style: const TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 6),
             TextField(
               controller: _descController,
+              enabled: !_isSubmitting,
               maxLines: 3,
-              style: TextStyle(color: textCol, fontSize: 12),
+              style: TextStyle(color: textCol, fontSize: 12.5),
               decoration: InputDecoration(
-                hintText: "Mô tả hiện tượng, mã lỗi hoặc nhu cầu của bạn...",
+                hintText: AppTheme.tr(
+                  "Mô tả hiện tượng, mã lỗi hoặc nhu cầu của bạn...",
+                  "Describe the issue, error code, or request...",
+                ),
                 hintStyle: const TextStyle(color: AppTheme.textMuted),
                 filled: true,
                 fillColor: fieldBg,
@@ -173,21 +236,22 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
             ),
             const SizedBox(height: 14),
 
-            // Kênh nhận phản hồi
-            const Text("KÊNH PHẢN HỒI MONG MUỐN", style: TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold)),
+            Text(
+              AppTheme.tr("KÊNH PHẢN HỒI MONG MUỐN", "PREFERRED REPLY CHANNEL"),
+              style: const TextStyle(color: AppTheme.brandBlue, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 6),
             Row(
               children: [
-                _buildChannelOption("PUSH", "Thông báo App", Icons.notifications),
+                _buildChannelOption("PUSH", AppTheme.tr("Thông báo App", "In-App"), Icons.notifications),
                 const SizedBox(width: 8),
-                _buildChannelOption("PHONE", "Gọi điện thoại", Icons.phone),
+                _buildChannelOption("PHONE", AppTheme.tr("Gọi điện thoại", "Phone Call"), Icons.phone),
                 const SizedBox(width: 8),
                 _buildChannelOption("EMAIL", "Email", Icons.email),
               ],
             ),
             const SizedBox(height: 20),
 
-            // Submit Button
             SizedBox(
               width: double.infinity,
               height: 44,
@@ -199,8 +263,25 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
                 ),
                 onPressed: _isSubmitting ? null : _submitRequest,
                 child: _isSubmitting
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Text("GỬI PHIẾU HỖ TRỢ NGAY", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            AppTheme.tr("Đang gửi phiếu...", "Submitting..."),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        AppTheme.tr("GỬI PHIẾU HỖ TRỢ NGAY", "SUBMIT SUPPORT TICKET"),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                      ),
               ),
             ),
           ],
@@ -213,7 +294,7 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
     final isSelected = _selectedReplyChannel == val;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _selectedReplyChannel = val),
+        onTap: _isSubmitting ? null : () => setState(() => _selectedReplyChannel = val),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(

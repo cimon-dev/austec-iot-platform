@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_theme.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../widgets/support_ticket_sheet.dart';
 
 class CustomerSupportTicketItem {
   final String id;
@@ -48,11 +49,11 @@ class CustomerSupportTicketItem {
     return CustomerSupportTicketItem(
       id: json['id'] ?? 'REQ-0000',
       customerId: json['customerId'] ?? '',
-      customerName: json['customerName'] ?? 'Khách Hàng',
+      customerName: json['customerName'] ?? '',
       customerPhone: json['customerPhone'] ?? '',
       customerEmail: json['customerEmail'],
       hardwareId: json['hardwareId'],
-      deviceName: json['deviceName'] ?? 'Thiết bị Austec',
+      deviceName: json['deviceName'] ?? 'Austec Device',
       requestType: json['requestType'] ?? 'TECHNICAL',
       description: json['description'] ?? '',
       images: imgs,
@@ -75,6 +76,7 @@ class CustomerSupportTicketsScreen extends StatefulWidget {
 class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScreen> {
   List<CustomerSupportTicketItem> _tickets = [];
   bool _isLoading = true;
+  String? _errorMsg;
   String _filterStatus = "ALL"; // ALL | PENDING | PROCESSING | RESOLVED
 
   @override
@@ -84,14 +86,17 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
   }
 
   Future<void> _fetchMyTickets() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMsg = null;
+    });
     final token = AuthService().token ?? '';
 
     try {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/cskh/requests'),
         headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -120,14 +125,37 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
           return;
         }
       }
-    } catch (_) {}
-
-    if (mounted) {
-      setState(() {
-        _tickets = [];
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMsg = AppTheme.tr(
+            'Không thể tải danh sách phiếu hỗ trợ (HTTP ${res.statusCode}).',
+            'Unable to load support tickets (HTTP ${res.statusCode}).',
+          );
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMsg = AppTheme.tr(
+            'Lỗi kết nối máy chủ. Vui lòng thử lại.',
+            'Server connection error. Please try again.',
+          );
+        });
+      }
     }
+  }
+
+  void _openCreateTicket() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SupportTicketFormSheet(
+        onSubmitSuccess: (_) => _fetchMyTickets(),
+      ),
+    );
   }
 
   void _openTicketDetails(CustomerSupportTicketItem ticket) {
@@ -142,7 +170,8 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
   @override
   Widget build(BuildContext context) {
     final isDark = AppTheme.isDarkMode;
-    final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
 
     final filtered = _tickets.where((t) {
       if (_filterStatus == "ALL") return true;
@@ -150,7 +179,7 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
     }).toList();
 
     return Scaffold(
-      backgroundColor: isDark ? AppTheme.background : AppTheme.lightBackground,
+      backgroundColor: AppTheme.dynamicBackground,
       appBar: AppBar(
         backgroundColor: isDark ? Colors.transparent : Colors.white,
         surfaceTintColor: Colors.transparent,
@@ -165,14 +194,19 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          "Phiếu Yêu Cầu Hỗ Trợ",
+          AppTheme.tr("Phiếu Yêu Cầu Hỗ Trợ", "Support Tickets"),
           style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
         actions: [
           IconButton(
+            icon: const Icon(Icons.add_circle_outline_rounded, color: AppTheme.brandBlue),
+            tooltip: AppTheme.tr("Tạo phiếu mới", "New Ticket"),
+            onPressed: _openCreateTicket,
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh, color: AppTheme.cyanAccent),
-            tooltip: "Làm mới",
+            tooltip: AppTheme.tr("Làm mới", "Refresh"),
             onPressed: _fetchMyTickets,
           ),
         ],
@@ -186,13 +220,16 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  _buildFilterChip("ALL", "Tất cả (${_tickets.length})"),
+                  _buildFilterChip(
+                    "ALL",
+                    AppTheme.tr("Tất cả (${_tickets.length})", "All (${_tickets.length})"),
+                  ),
                   const SizedBox(width: 8),
-                  _buildFilterChip("PENDING", "Chờ tiếp nhận"),
+                  _buildFilterChip("PENDING", AppTheme.tr("Chờ tiếp nhận", "Pending")),
                   const SizedBox(width: 8),
-                  _buildFilterChip("PROCESSING", "Đang xử lý"),
+                  _buildFilterChip("PROCESSING", AppTheme.tr("Đang xử lý", "In Progress")),
                   const SizedBox(width: 8),
-                  _buildFilterChip("RESOLVED", "Đã giải quyết"),
+                  _buildFilterChip("RESOLVED", AppTheme.tr("Đã giải quyết", "Resolved")),
                 ],
               ),
             ),
@@ -202,39 +239,82 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator(color: AppTheme.cyanAccent))
-                : filtered.isEmpty
+                : _errorMsg != null
                     ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.assignment_outlined, size: 54, color: AppTheme.textMuted.withValues(alpha: 0.5)),
-                            const SizedBox(height: 12),
-                            Text(
-                              "Chưa có phiếu yêu cầu nào",
-                              style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              "Khi bạn gửi form yêu cầu hỗ trợ, các phiếu sẽ hiển thị tại đây để bạn tiện theo dõi.",
-                              style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.wifi_off_rounded, size: 42, color: subCol),
+                              const SizedBox(height: 10),
+                              Text(
+                                _errorMsg!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: textCol, fontSize: 13),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton(
+                                onPressed: _fetchMyTickets,
+                                child: Text(AppTheme.tr("Thử lại", "Retry")),
+                              ),
+                            ],
+                          ),
                         ),
                       )
-                    : RefreshIndicator(
-                        onRefresh: _fetchMyTickets,
-                        color: AppTheme.cyanAccent,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
-                          itemBuilder: (ctx, idx) {
-                            final t = filtered[idx];
-                            return _buildTicketCard(t, isDark, textCol);
-                          },
-                        ),
-                      ),
+                    : filtered.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.assignment_outlined,
+                                    size: 54,
+                                    color: subCol.withValues(alpha: 0.5),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    AppTheme.tr("Chưa có phiếu yêu cầu nào", "No support tickets yet"),
+                                    style: TextStyle(
+                                      color: textCol,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    AppTheme.tr(
+                                      "Khi bạn gửi yêu cầu hỗ trợ, các phiếu sẽ hiển thị tại đây để bạn tiện theo dõi.",
+                                      "Your submitted support tickets will appear here so you can track progress.",
+                                    ),
+                                    style: TextStyle(color: subCol, fontSize: 12),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  ElevatedButton.icon(
+                                    onPressed: _openCreateTicket,
+                                    icon: const Icon(Icons.add_rounded, size: 18),
+                                    label: Text(AppTheme.tr("Gửi phiếu hỗ trợ", "Create Ticket")),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _fetchMyTickets,
+                            color: AppTheme.cyanAccent,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 10),
+                              itemBuilder: (ctx, idx) {
+                                final t = filtered[idx];
+                                return _buildTicketCard(t, isDark, textCol);
+                              },
+                            ),
+                          ),
           ),
         ],
       ),
@@ -248,18 +328,20 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.18) : AppTheme.surface,
+          color: isSelected
+              ? AppTheme.brandBlue.withValues(alpha: 0.16)
+              : AppTheme.dynamicSurface,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? AppTheme.cyanAccent : AppTheme.cardBorder,
+            color: isSelected ? AppTheme.brandBlue : AppTheme.dynamicCardBorder,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected ? AppTheme.cyanAccent : AppTheme.textSecondary,
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? AppTheme.brandBlue : AppTheme.dynamicTextSecondary,
+            fontSize: 11.5,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
           ),
         ),
       ),
@@ -272,37 +354,37 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
     switch (t.status) {
       case "PROCESSING":
         statusColor = AppTheme.blueAccent;
-        statusText = "ĐANG XỬ LÝ";
+        statusText = AppTheme.tr("ĐANG XỬ LÝ", "IN PROGRESS");
         break;
       case "RESOLVED":
         statusColor = AppTheme.emeraldSuccess;
-        statusText = "ĐÃ GIẢI QUYẾT";
+        statusText = AppTheme.tr("ĐÃ GIẢI QUYẾT", "RESOLVED");
         break;
       case "REJECTED":
         statusColor = AppTheme.roseDanger;
-        statusText = "TỪ CHỐI";
+        statusText = AppTheme.tr("TỪ CHỐI", "REJECTED");
         break;
       default:
         statusColor = AppTheme.amberWarning;
-        statusText = "CHỜ TIẾP NHẬN";
+        statusText = AppTheme.tr("CHỜ TIẾP NHẬN", "PENDING");
     }
 
     String typeLabel;
     switch (t.requestType) {
       case "TECHNICAL":
-        typeLabel = "SỰ CỐ KỸ THUẬT";
+        typeLabel = AppTheme.tr("SỰ CỐ KỸ THUẬT", "TECHNICAL");
         break;
       case "SETUP":
-        typeLabel = "CÀI ĐẶT & THÊM THÀNH VIÊN";
+        typeLabel = AppTheme.tr("CÀI ĐẶT & THÀNH VIÊN", "SETUP");
         break;
       case "WARRANTY":
-        typeLabel = "BẢO HÀNH LINH KIỆN";
+        typeLabel = AppTheme.tr("BẢO HÀNH LINH KIỆN", "WARRANTY");
         break;
       case "RENEWAL":
-        typeLabel = "GIA HẠN DỊCH VỤ";
+        typeLabel = AppTheme.tr("GIA HẠN DỊCH VỤ", "RENEWAL");
         break;
       default:
-        typeLabel = "GÓP Ý DỊCH VỤ";
+        typeLabel = AppTheme.tr("GÓP Ý DỊCH VỤ", "FEEDBACK");
     }
 
     return InkWell(
@@ -311,46 +393,52 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: isDark ? AppTheme.surfaceGlass : AppTheme.lightSurface,
+          color: AppTheme.dynamicSurface,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder),
+          border: Border.all(color: AppTheme.dynamicCardBorder),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header Row: Mã phiếu & Trạng thái
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      t.id,
-                      style: const TextStyle(
-                        color: AppTheme.cyanAccent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppTheme.purpleAccent.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        typeLabel,
+                Flexible(
+                  child: Row(
+                    children: [
+                      Text(
+                        t.id,
                         style: const TextStyle(
-                          color: AppTheme.purpleAccent,
-                          fontSize: 9,
+                          color: AppTheme.cyanAccent,
+                          fontSize: 12,
                           fontWeight: FontWeight.bold,
+                          fontFamily: 'monospace',
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.purpleAccent.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            typeLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.purpleAccent,
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -370,8 +458,6 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
               ],
             ),
             const SizedBox(height: 8),
-
-            // Description preview
             Text(
               t.description,
               style: TextStyle(color: textCol, fontSize: 12.5, height: 1.4),
@@ -379,29 +465,29 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 10),
-
-            // Device & Date footer
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.devices, size: 13, color: AppTheme.textMuted),
+                    Icon(Icons.devices, size: 13, color: AppTheme.dynamicTextMuted),
                     const SizedBox(width: 4),
                     Text(
-                      t.deviceName ?? "Thiết bị Austec",
-                      style: const TextStyle(color: AppTheme.textMuted, fontSize: 10.5),
+                      t.deviceName ?? "Austec Device",
+                      style: TextStyle(color: AppTheme.dynamicTextMuted, fontSize: 10.5),
                     ),
                   ],
                 ),
                 Text(
                   t.createdAt,
-                  style: const TextStyle(color: AppTheme.textMuted, fontSize: 10.5, fontFamily: 'monospace'),
+                  style: TextStyle(
+                    color: AppTheme.dynamicTextMuted,
+                    fontSize: 10.5,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ],
             ),
-
-            // Admin response badge if responded
             if (t.adminResponse != null && t.adminResponse!.isNotEmpty) ...[
               const SizedBox(height: 10),
               Container(
@@ -411,14 +497,17 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppTheme.emeraldSuccess.withValues(alpha: 0.3)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.check_circle_outline, color: AppTheme.emeraldSuccess, size: 14),
-                    SizedBox(width: 6),
+                    const Icon(Icons.check_circle_outline, color: AppTheme.emeraldSuccess, size: 14),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        "Kỹ thuật viên Austec đã gửi phản hồi (Bấm để xem)",
-                        style: TextStyle(
+                        AppTheme.tr(
+                          "Kỹ thuật viên Austec đã gửi phản hồi (Bấm để xem)",
+                          "Austec Support replied (Tap to view)",
+                        ),
+                        style: const TextStyle(
                           color: AppTheme.emeraldSuccess,
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
@@ -438,7 +527,6 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
   }
 }
 
-// Modal Sheet: Chi Tiết Đầy Đủ Phiếu Yêu Cầu Hỗ Trợ
 class _TicketDetailSheet extends StatelessWidget {
   final CustomerSupportTicketItem ticket;
   const _TicketDetailSheet({required this.ticket});
@@ -450,34 +538,39 @@ class _TicketDetailSheet extends StatelessWidget {
     switch (ticket.status) {
       case "PROCESSING":
         statusColor = AppTheme.blueAccent;
-        statusText = "Đang xử lý";
+        statusText = AppTheme.tr("Đang xử lý", "In Progress");
         break;
       case "RESOLVED":
         statusColor = AppTheme.emeraldSuccess;
-        statusText = "Đã giải quyết";
+        statusText = AppTheme.tr("Đã giải quyết", "Resolved");
         break;
       case "REJECTED":
         statusColor = AppTheme.roseDanger;
-        statusText = "Từ chối";
+        statusText = AppTheme.tr("Từ chối", "Rejected");
         break;
       default:
         statusColor = AppTheme.amberWarning;
-        statusText = "Chờ tiếp nhận";
+        statusText = AppTheme.tr("Chờ tiếp nhận", "Pending");
     }
 
     final isDark = AppTheme.isDarkMode;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final boxBg = AppTheme.dynamicSurfaceRaised;
+    final borderCol = AppTheme.dynamicCardBorder;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+
     return Container(
       height: MediaQuery.of(context).size.height * 0.78,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        color: sheetBg,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: isDark ? AppTheme.cardBorder : AppTheme.lightBorder)),
+        border: Border(top: BorderSide(color: borderCol)),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -489,7 +582,7 @@ class _TicketDetailSheet extends StatelessWidget {
                       Text(
                         ticket.id,
                         style: const TextStyle(
-                          color: AppTheme.cyanAccent,
+                          color: AppTheme.brandBlue,
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
                           fontFamily: 'monospace',
@@ -512,72 +605,91 @@ class _TicketDetailSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    "Ngày gửi: ${ticket.createdAt}",
-                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 10.5),
+                    "${AppTheme.tr('Ngày gửi', 'Submitted')}: ${ticket.createdAt}",
+                    style: TextStyle(color: subCol, fontSize: 10.5),
                   ),
                 ],
               ),
               IconButton(
-                icon: const Icon(Icons.close, color: Colors.white70),
+                icon: Icon(Icons.close, color: subCol),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
-          const Divider(color: AppTheme.cardBorder, height: 20),
+          Divider(color: borderCol, height: 20),
 
-          // Scrollable Body
           Expanded(
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Info Box
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppTheme.surface,
+                      color: boxBg,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.cardBorder),
+                      border: Border.all(color: borderCol),
                     ),
                     child: Column(
                       children: [
-                        _buildRow("Thiết bị liên quan:", ticket.deviceName ?? "Thiết bị Austec"),
+                        _buildRow(
+                          AppTheme.tr("Thiết bị liên quan:", "Device:"),
+                          ticket.deviceName ?? "Austec Device",
+                          textCol,
+                          subCol,
+                        ),
                         if (ticket.hardwareId != null && ticket.hardwareId!.isNotEmpty)
-                          _buildRow("Hardware ID:", ticket.hardwareId!),
-                        _buildRow("Kênh nhận phản hồi:", "Thông báo đẩy qua ứng dụng (Push App)"),
-                        _buildRow("Người gửi:", ticket.customerName),
-                        _buildRow("Số điện thoại:", ticket.customerPhone),
+                          _buildRow("Hardware ID:", ticket.hardwareId!, textCol, subCol),
+                        _buildRow(
+                          AppTheme.tr("Kênh nhận phản hồi:", "Reply Channel:"),
+                          ticket.replyChannel,
+                          textCol,
+                          subCol,
+                        ),
+                        _buildRow(
+                          AppTheme.tr("Người gửi:", "Submitted By:"),
+                          ticket.customerName.isNotEmpty ? ticket.customerName : '-',
+                          textCol,
+                          subCol,
+                        ),
+                        _buildRow(
+                          AppTheme.tr("Số điện thoại:", "Phone:"),
+                          ticket.customerPhone.isNotEmpty ? ticket.customerPhone : '-',
+                          textCol,
+                          subCol,
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Customer Description
-                  const Text(
-                    "NỘI DUNG YÊU CẦU CỦA BẠN",
-                    style: TextStyle(color: AppTheme.cyanAccent, fontSize: 10.5, fontWeight: FontWeight.bold),
+                  Text(
+                    AppTheme.tr("NỘI DUNG YÊU CẦU CỦA BẠN", "YOUR REQUEST DETAILS"),
+                    style: const TextStyle(color: AppTheme.brandBlue, fontSize: 10.5, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppTheme.surfaceGlass,
+                      color: boxBg,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.cardBorder),
+                      border: Border.all(color: borderCol),
                     ),
                     child: Text(
                       ticket.description,
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.5),
+                      style: TextStyle(color: textCol, fontSize: 12.5, height: 1.5),
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Attached Images (if any)
                   if (ticket.images.isNotEmpty) ...[
                     Text(
-                      "HÌNH ẢNH HIỆN TRƯỜNG ĐÍNH KÈM (${ticket.images.length})",
-                      style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 10.5, fontWeight: FontWeight.bold),
+                      AppTheme.tr(
+                        "HÌNH ẢNH HIỆN TRƯỜNG ĐÍNH KÈM (${ticket.images.length})",
+                        "ATTACHED IMAGES (${ticket.images.length})",
+                      ),
+                      style: const TextStyle(color: AppTheme.brandBlue, fontSize: 10.5, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
                     Wrap(
@@ -589,8 +701,12 @@ class _TicketDetailSheet extends StatelessWidget {
                           child: Container(
                             width: 100,
                             height: 80,
-                            color: Colors.black26,
-                            child: Image.network(img, fit: BoxFit.cover),
+                            color: boxBg,
+                            child: Image.network(
+                              img,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Icon(Icons.broken_image, color: subCol),
+                            ),
                           ),
                         );
                       }).toList(),
@@ -598,17 +714,16 @@ class _TicketDetailSheet extends StatelessWidget {
                     const SizedBox(height: 16),
                   ],
 
-                  // CSKH / Admin Response Box
-                  const Text(
-                    "PHẢN HỒI TỪ TRUNG TÂM CSKH AUSTEC",
-                    style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 10.5, fontWeight: FontWeight.bold),
+                  Text(
+                    AppTheme.tr("PHẢN HỒI TỪ TRUNG TÂM CSKH AUSTEC", "AUSTEC SUPPORT RESPONSE"),
+                    style: const TextStyle(color: AppTheme.emeraldSuccess, fontSize: 10.5, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppTheme.emeraldSuccess.withValues(alpha: 0.1),
+                      color: AppTheme.emeraldSuccess.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: AppTheme.emeraldSuccess.withValues(alpha: 0.3)),
                     ),
@@ -620,33 +735,40 @@ class _TicketDetailSheet extends StatelessWidget {
                                 children: [
                                   const Icon(Icons.support_agent, color: AppTheme.emeraldSuccess, size: 16),
                                   const SizedBox(width: 6),
-                                  const Text(
-                                    "Kỹ thuật viên CSKH Austec",
-                                    style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 11.5, fontWeight: FontWeight.bold),
+                                  Text(
+                                    AppTheme.tr("Kỹ thuật viên CSKH Austec", "Austec Support Engineer"),
+                                    style: const TextStyle(
+                                      color: AppTheme.emeraldSuccess,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                   const Spacer(),
                                   if (ticket.respondedAt != null)
                                     Text(
                                       ticket.respondedAt!,
-                                      style: const TextStyle(color: AppTheme.textMuted, fontSize: 9.5, fontFamily: 'monospace'),
+                                      style: TextStyle(color: subCol, fontSize: 9.5, fontFamily: 'monospace'),
                                     ),
                                 ],
                               ),
                               const SizedBox(height: 8),
                               Text(
                                 ticket.adminResponse!,
-                                style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.45),
+                                style: TextStyle(color: textCol, fontSize: 12.5, height: 1.45),
                               ),
                             ],
                           )
-                        : const Row(
+                        : Row(
                             children: [
-                              Icon(Icons.hourglass_top, color: AppTheme.amberWarning, size: 16),
-                              SizedBox(width: 8),
+                              const Icon(Icons.hourglass_top, color: AppTheme.amberWarning, size: 16),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  "Kỹ thuật viên Austec đã tiếp nhận phiếu và đang xử lý. Chúng tôi sẽ phản hồi sớm nhất qua thông báo ứng dụng.",
-                                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
+                                  AppTheme.tr(
+                                    "Kỹ thuật viên Austec đã tiếp nhận phiếu và đang xử lý. Chúng tôi sẽ phản hồi sớm nhất.",
+                                    "Austec Support has received your ticket and is reviewing it. We will respond shortly.",
+                                  ),
+                                  style: TextStyle(color: subCol, fontSize: 11.5),
                                 ),
                               ),
                             ],
@@ -662,16 +784,20 @@ class _TicketDetailSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildRow(String label, String value) {
+  Widget _buildRow(String label, String value, Color textCol, Color subCol) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
-          Text(
-            value,
-            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+          Text(label, style: TextStyle(color: subCol, fontSize: 11.5)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(color: textCol, fontSize: 11.5, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

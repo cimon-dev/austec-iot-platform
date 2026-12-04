@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 4px Spacing Scale (unslop Pass 1)
 class AppSpacing {
@@ -28,14 +29,19 @@ class AppMotion {
 }
 
 class AppTheme {
-  // Reactive ThemeMode notifier so all 22 screens rebuild cleanly on Dark/Light toggle
+  static const String _prefThemeKey = 'app_theme_mode';
+  static const String _prefLangKey = 'app_language';
+
+  // Reactive ThemeMode & Language notifiers so all screens rebuild cleanly on toggle
   static final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+  static final ValueNotifier<String> langNotifier = ValueNotifier<String>('vi');
 
   static bool get isDarkMode => themeNotifier.value == ThemeMode.dark;
   static set isDarkMode(bool value) {
     final next = value ? ThemeMode.dark : ThemeMode.light;
     if (themeNotifier.value != next) {
       themeNotifier.value = next;
+      _persistTheme(value ? 'dark' : 'light');
     }
   }
 
@@ -43,7 +49,52 @@ class AppTheme {
     isDarkMode = !isDarkMode;
   }
 
-  static String currentLang = 'vi'; // 'vi' or 'en'
+  static String get currentLang => langNotifier.value;
+  static set currentLang(String value) {
+    final normalized = value.toLowerCase() == 'en' ? 'en' : 'vi';
+    if (langNotifier.value != normalized) {
+      langNotifier.value = normalized;
+      _persistLang(normalized);
+    }
+  }
+
+  static bool get isEnglish => currentLang == 'en';
+
+  static void toggleLanguage() {
+    currentLang = currentLang == 'vi' ? 'en' : 'vi';
+  }
+
+  static String tr(String vi, String en) => currentLang == 'en' ? en : vi;
+
+  static Future<void> loadPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedTheme = prefs.getString(_prefThemeKey);
+      if (savedTheme == 'light') {
+        themeNotifier.value = ThemeMode.light;
+      } else if (savedTheme == 'dark') {
+        themeNotifier.value = ThemeMode.dark;
+      }
+      final savedLang = prefs.getString(_prefLangKey);
+      if (savedLang == 'en' || savedLang == 'vi') {
+        langNotifier.value = savedLang!;
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _persistTheme(String mode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefThemeKey, mode);
+    } catch (_) {}
+  }
+
+  static Future<void> _persistLang(String lang) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefLangKey, lang);
+    } catch (_) {}
+  }
 
   // =========================================================================
   // GRAPHITE NEUTRAL RAMP — DARK (Industrial instrument panel, zero color wash)

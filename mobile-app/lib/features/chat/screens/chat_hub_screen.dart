@@ -78,9 +78,12 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
       orElse: () => ConversationItem(
         id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
         type: 'CSKH',
-        title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-        avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-        lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+        title: AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7', 'AUSTEC 24/7 TECHNICAL SUPPORT'),
+        avatarUrl: '',
+        lastMessage: AppTheme.tr(
+          'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+          'Hello! Austec technical support is ready to help you 24/7.',
+        ),
       ),
     );
     _openChatRoom(cskh, device: initialDevice, prompt: prompt);
@@ -121,7 +124,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
               children: [
                 Icon(Icons.person_search_rounded, color: textCol, size: 20),
                 const SizedBox(width: 8),
-                Text("Tìm người dùng để nhắn tin", style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
+                Text(AppTheme.tr("Tìm người dùng để nhắn tin", "Find user to message"), style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
               ],
             ),
             content: SizedBox(
@@ -133,7 +136,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                     controller: searchCtrl,
                     style: TextStyle(color: textCol, fontSize: 12),
                     decoration: InputDecoration(
-                      hintText: "Nhập Số điện thoại hoặc Email...",
+                      hintText: AppTheme.tr("Nhập Số điện thoại hoặc Email...", "Enter Phone or Email..."),
                       hintStyle: TextStyle(color: subTextCol, fontSize: 11.5),
                       suffixIcon: IconButton(
                         icon: Icon(Icons.search, color: textCol),
@@ -182,7 +185,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                                 );
                                 _openChatRoom(draftConv);
                               },
-                              child: const Text("Nhắn tin", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              child: Text(AppTheme.tr("Nhắn tin", "Chat"), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             ),
                           );
                         },
@@ -204,6 +207,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
     List<Map<String, dynamic>> searchResults = [];
     final List<Map<String, dynamic>> selectedMembers = [];
     bool searching = false;
+    bool creatingGroup = false;
 
     final isDark = AppTheme.isDarkMode;
     final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
@@ -235,7 +239,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
               children: [
                 Icon(Icons.group_add_rounded, color: textCol, size: 20),
                 const SizedBox(width: 8),
-                Text("Tạo nhóm trò chuyện mới", style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
+                Text(AppTheme.tr("Tạo nhóm trò chuyện mới", "Create New Group Chat"), style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold)),
               ],
             ),
             content: SizedBox(
@@ -249,7 +253,10 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                       controller: titleCtrl,
                       style: TextStyle(color: textCol, fontSize: 12),
                       decoration: InputDecoration(
-                        hintText: "Đặt tên nhóm (VD: Gia đình, Kỹ thuật công trình...)",
+                        hintText: AppTheme.tr(
+                          "Đặt tên nhóm (VD: Gia đình, Kỹ thuật công trình...)",
+                          "Group name (e.g., Family, Technicians...)",
+                        ),
                         hintStyle: TextStyle(color: subTextCol, fontSize: 11),
                         filled: true,
                         fillColor: isDark ? const Color(0xFF1E2024) : const Color(0xFFF4F4F5),
@@ -286,7 +293,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                       controller: searchCtrl,
                       style: TextStyle(color: textCol, fontSize: 12),
                       decoration: InputDecoration(
-                        hintText: "Tìm thành viên theo SĐT hoặc Email...",
+                        hintText: AppTheme.tr("Tìm thành viên theo SĐT hoặc Email...", "Search member by phone or email..."),
                         hintStyle: TextStyle(color: subTextCol, fontSize: 11),
                         suffixIcon: IconButton(
                           icon: Icon(Icons.search, color: textCol),
@@ -343,36 +350,55 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dlgCtx).pop(),
-                child: Text("Hủy", style: TextStyle(color: subTextCol)),
+                onPressed: creatingGroup ? null : () => Navigator.of(dlgCtx).pop(),
+                child: Text(AppTheme.tr("Hủy", "Cancel"), style: TextStyle(color: subTextCol)),
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.brandBlue,
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () async {
-                  final title = titleCtrl.text.trim();
-                  if (title.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Vui lòng đặt tên cho nhóm!")));
-                    return;
-                  }
-                  if (selectedMembers.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Vui lòng chọn ít nhất 1 thành viên!")));
-                    return;
-                  }
+                onPressed: creatingGroup
+                    ? null
+                    : () async {
+                        final title = titleCtrl.text.trim();
+                        if (title.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(AppTheme.tr("Vui lòng đặt tên cho nhóm!", "Please enter a group name!")),
+                          ));
+                          return;
+                        }
+                        if (selectedMembers.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(AppTheme.tr("Vui lòng chọn ít nhất 1 thành viên!", "Please select at least 1 member!")),
+                          ));
+                          return;
+                        }
 
-                  final memberIds = selectedMembers.map((m) => m['id'].toString()).toList();
-                  final convId = await _chatService.createGroupChat(title, memberIds);
-                  if (context.mounted && convId != null) {
-                    Navigator.of(dlgCtx).pop();
-                    final conv = await _chatService.fetchConversationById(convId);
-                    if (conv != null && mounted) {
-                      _openChatRoom(conv);
-                    }
-                  }
-                },
-                child: const Text("Tạo nhóm", style: TextStyle(fontWeight: FontWeight.bold)),
+                        setDlgState(() => creatingGroup = true);
+                        try {
+                          final memberIds = selectedMembers.map((m) => m['id'].toString()).toList();
+                          final convId = await _chatService.createGroupChat(title, memberIds);
+                          if (context.mounted && convId != null) {
+                            Navigator.of(dlgCtx).pop();
+                            final conv = await _chatService.fetchConversationById(convId);
+                            if (conv != null && mounted) {
+                              _openChatRoom(conv);
+                            }
+                          } else if (dlgCtx.mounted) {
+                            setDlgState(() => creatingGroup = false);
+                          }
+                        } catch (_) {
+                          if (dlgCtx.mounted) setDlgState(() => creatingGroup = false);
+                        }
+                      },
+                child: creatingGroup
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(AppTheme.tr("Tạo nhóm", "Create Group"), style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           );
@@ -396,9 +422,12 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
       orElse: () => ConversationItem(
         id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
         type: 'CSKH',
-        title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-        avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-        lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+        title: AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7', 'AUSTEC 24/7 TECHNICAL SUPPORT'),
+        avatarUrl: '',
+        lastMessage: AppTheme.tr(
+          'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+          'Hello! Austec technical support is ready to help you 24/7.',
+        ),
       ),
     );
 
@@ -443,11 +472,14 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    "Tin nhắn",
+                                    AppTheme.tr("Tin nhắn", "Messages"),
                                     style: TextStyle(color: textCol, fontSize: 16.5, fontWeight: FontWeight.w700),
                                   ),
                                   Text(
-                                    "Hỗ trợ kỹ thuật & nhóm trò chuyện",
+                                    AppTheme.tr(
+                                      "Hỗ trợ kỹ thuật & nhóm trò chuyện",
+                                      "Technical support & group chats",
+                                    ),
                                     style: TextStyle(color: subTextCol, fontSize: 11),
                                   ),
                                 ],
@@ -471,12 +503,12 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                                   color: const Color(0xFF0068FF),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(Icons.person_add_rounded, color: Colors.white, size: 16),
-                                    SizedBox(width: 6),
-                                    Text("Nhắn tin mới", style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                                    const Icon(Icons.person_add_rounded, color: Colors.white, size: 16),
+                                    const SizedBox(width: 6),
+                                    Text(AppTheme.tr("Nhắn tin mới", "New Chat"), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
                                   ],
                                 ),
                               ),
@@ -499,7 +531,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                                   children: [
                                     Icon(Icons.group_add_rounded, color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068FF), size: 16),
                                     const SizedBox(width: 6),
-                                    Text("Tạo nhóm mới", style: TextStyle(color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068FF), fontSize: 12, fontWeight: FontWeight.w600)),
+                                    Text(AppTheme.tr("Tạo nhóm mới", "New Group"), style: TextStyle(color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068FF), fontSize: 12, fontWeight: FontWeight.w600)),
                                   ],
                                 ),
                               ),
@@ -551,7 +583,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                                   children: [
                                     Flexible(
                                       child: Text(
-                                        "Hỗ trợ kỹ thuật & CSKH Austec",
+                                        AppTheme.tr("Hỗ trợ kỹ thuật & CSKH Austec", "Austec Technical Support"),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w700),
@@ -598,7 +630,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
                   child: Text(
-                    "Cuộc trò chuyện gần đây",
+                    AppTheme.tr("Cuộc trò chuyện gần đây", "Recent Conversations"),
                     style: TextStyle(
                       color: subTextCol,
                       fontSize: 11.5,
@@ -629,12 +661,15 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                         Icon(Icons.chat_bubble_outline_rounded, color: subTextCol, size: 40),
                         const SizedBox(height: 10),
                         Text(
-                          "Chưa có cuộc trò chuyện riêng nào",
+                          AppTheme.tr("Chưa có cuộc trò chuyện riêng nào", "No private conversations yet"),
                           style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          "Nhấn 'Nhắn tin mới' hoặc 'Tạo nhóm mới' ở trên để kết nối bạn bè & đồng nghiệp!",
+                          AppTheme.tr(
+                            "Nhấn 'Nhắn tin mới' hoặc 'Tạo nhóm mới' ở trên để kết nối bạn bè & đồng nghiệp!",
+                            "Tap 'New Chat' or 'New Group' above to message friends & family!",
+                          ),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: subTextCol, fontSize: 11),
                         ),

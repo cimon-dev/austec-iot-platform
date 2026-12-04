@@ -216,7 +216,7 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Phân Quyền Thành Viên Mới",
+                      AppTheme.tr("Phân Quyền Thành Viên Mới", "Invite New Member"),
                       style: TextStyle(
                           color: textCol,
                           fontSize: 16,
@@ -224,7 +224,7 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "Thiết bị: ${widget.device.name}",
+                      "${AppTheme.tr('Thiết bị', 'Device')}: ${widget.device.name}",
                       style: const TextStyle(
                           color: AppTheme.brandBlue,
                           fontSize: 12,
@@ -249,7 +249,7 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                   // 1. COMBOBOX GỢI Ý TỪ THIẾT BỊ KHÁC
                   if (widget.suggestions.isNotEmpty) ...[
                     Text(
-                      "GỢI Ý TỪ CÁC THIẾT BỊ KHÁC",
+                      AppTheme.tr("GỢI Ý TỪ CÁC THIẾT BỊ KHÁC", "SUGGESTED FROM OTHER DEVICES"),
                       style: TextStyle(
                         color: isDark ? AppTheme.cyanAccent : AppTheme.brandBlue,
                         fontSize: 11,
@@ -269,9 +269,9 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         child: DropdownButton<SuggestedMember>(
                           value: _selectedSuggestion,
                           isExpanded: true,
-                          hint: const Text(
-                            "Chọn nhanh thành viên đã có...",
-                            style: TextStyle(
+                          hint: Text(
+                            AppTheme.tr("Chọn nhanh thành viên đã có...", "Quick select existing member..."),
+                            style: const TextStyle(
                                 color: AppTheme.textMuted, fontSize: 13),
                           ),
                           dropdownColor:
@@ -331,7 +331,7 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
 
                   // 2. Ô TÌM KIẾM THEO TÊN, EMAIL, SỐ ĐIỆN THOẠI
                   Text(
-                    "TÌM KIẾM NGƯỜI DÙNG",
+                    AppTheme.tr("TÌM KIẾM NGƯỜI DÙNG", "SEARCH USERS"),
                     style: TextStyle(
                       color: textCol,
                       fontSize: 11,
@@ -345,7 +345,10 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                     onChanged: _onSearchChanged,
                     style: TextStyle(color: textCol, fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: "Tìm theo tên, email hoặc số điện thoại...",
+                      hintText: AppTheme.tr(
+                        "Tìm theo tên, email hoặc số điện thoại...",
+                        "Search by name, email or phone...",
+                      ),
                       hintStyle:
                           const TextStyle(color: AppTheme.textMuted, fontSize: 12),
                       filled: true,
@@ -480,7 +483,10 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        "NGƯỜI ĐƯỢC CHỌN (${_selectedUsers.length})",
+                        AppTheme.tr(
+                          "NGƯỜI ĐƯỢC CHỌN (${_selectedUsers.length})",
+                          "SELECTED USERS (${_selectedUsers.length})",
+                        ),
                         style: TextStyle(
                           color: textCol,
                           fontSize: 11,
@@ -500,9 +506,9 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                             padding: EdgeInsets.zero,
                             minimumSize: const Size(0, 24),
                           ),
-                          child: const Text(
-                            "Xóa hết",
-                            style: TextStyle(
+                          child: Text(
+                            AppTheme.tr("Xóa hết", "Clear all"),
+                            style: const TextStyle(
                                 color: AppTheme.roseDanger, fontSize: 11),
                           ),
                         ),
@@ -518,10 +524,10 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: cardBorder),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Text(
-                          "Chưa có người dùng nào được chọn",
-                          style: TextStyle(
+                          AppTheme.tr("Chưa có người dùng nào được chọn", "No users selected yet"),
+                          style: const TextStyle(
                               color: AppTheme.textMuted, fontSize: 12),
                         ),
                       ),
@@ -581,7 +587,7 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
 
                   // 4. MA TRẬN QUYỀN HẠN
                   Text(
-                    "QUYỀN HẠN ÁP DỤNG",
+                    AppTheme.tr("QUYỀN HẠN ÁP DỤNG", "PERMISSIONS"),
                     style: TextStyle(
                       color: textCol,
                       fontSize: 11,
@@ -601,9 +607,9 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         SwitchListTile(
                           dense: true,
                           activeThumbColor: AppTheme.brandBlue,
-                          title: const Text(
-                              "Điều khiển từ xa (Mở / Đóng / Dừng)",
-                              style: TextStyle(fontSize: 12.5)),
+                          title: Text(
+                              AppTheme.tr("Điều khiển từ xa (Mở / Đóng / Dừng)", "Remote Control (Open / Close / Stop)"),
+                              style: const TextStyle(fontSize: 12.5)),
                           value: _canControl,
                           onChanged: (val) => setState(() => _canControl = val),
                         ),
@@ -613,8 +619,8 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         SwitchListTile(
                           dense: true,
                           activeThumbColor: AppTheme.brandBlue,
-                          title: const Text("Xem nhật ký & lịch sử",
-                              style: TextStyle(fontSize: 12.5)),
+                          title: Text(AppTheme.tr("Xem nhật ký & lịch sử", "View Activity & History"),
+                              style: const TextStyle(fontSize: 12.5)),
                           value: _canViewHistory,
                           onChanged: (val) =>
                               setState(() => _canViewHistory = val),
@@ -625,8 +631,8 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         SwitchListTile(
                           dense: true,
                           activeThumbColor: AppTheme.brandBlue,
-                          title: const Text("Khóa an toàn trẻ em",
-                              style: TextStyle(fontSize: 12.5)),
+                          title: Text(AppTheme.tr("Khóa an toàn trẻ em", "Safety Child Lock"),
+                              style: const TextStyle(fontSize: 12.5)),
                           value: _canChildLock,
                           onChanged: (val) =>
                               setState(() => _canChildLock = val),
@@ -637,8 +643,8 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         SwitchListTile(
                           dense: true,
                           activeThumbColor: AppTheme.brandBlue,
-                          title: const Text("Đổi tên & cấu hình thiết bị",
-                              style: TextStyle(fontSize: 12.5)),
+                          title: Text(AppTheme.tr("Đổi tên & cấu hình thiết bị", "Rename & Configure Device"),
+                              style: const TextStyle(fontSize: 12.5)),
                           value: _canConfig,
                           onChanged: (val) => setState(() => _canConfig = val),
                         ),
@@ -648,11 +654,14 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
                         SwitchListTile(
                           dense: true,
                           activeThumbColor: AppTheme.amberWarning,
-                          title: const Text("Giới hạn khung giờ truy cập",
-                              style: TextStyle(fontSize: 12.5)),
+                          title: Text(AppTheme.tr("Giới hạn khung giờ truy cập", "Restrict Access Hours"),
+                              style: const TextStyle(fontSize: 12.5)),
                           subtitle: _scheduleLimitActive
                               ? Text(
-                                  "Cho phép điều khiển từ $_accessStartTime đến $_accessEndTime",
+                                  AppTheme.tr(
+                                    "Cho phép điều khiển từ $_accessStartTime đến $_accessEndTime",
+                                    "Allowed from $_accessStartTime to $_accessEndTime",
+                                  ),
                                   style: const TextStyle(
                                       fontSize: 10.5,
                                       color: AppTheme.amberWarning))
@@ -684,8 +693,8 @@ class _AddMemberBottomSheetState extends State<AddMemberBottomSheet> {
               icon: const Icon(Icons.check, size: 18),
               label: Text(
                 activeCount > 0
-                    ? "LƯU PHÂN QUYỀN ($activeCount NGƯỜI)"
-                    : "LƯU PHÂN QUYỀN",
+                    ? AppTheme.tr("LƯU PHÂN QUYỀN ($activeCount NGƯỜI)", "SAVE ACCESS ($activeCount USERS)")
+                    : AppTheme.tr("LƯU PHÂN QUYỀN", "SAVE ACCESS"),
                 style:
                     const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),

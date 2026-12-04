@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import '../../../core/constants/api_config.dart';
 import '../../../core/constants/app_theme.dart';
@@ -537,8 +538,18 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
       return;
     }
 
+    late final PlatformWebViewControllerCreationParams creationParams;
+    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
+      creationParams = WebKitWebViewControllerCreationParams(
+        allowsInlineMediaPlayback: true,
+        mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
+      );
+    } else {
+      creationParams = const PlatformWebViewControllerCreationParams();
+    }
+
     late final WebViewController controller;
-    controller = WebViewController()
+    controller = WebViewController.fromPlatformCreationParams(creationParams)
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
       ..addJavaScriptChannel(

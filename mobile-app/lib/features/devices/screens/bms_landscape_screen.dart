@@ -134,7 +134,7 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                 children: [
                   Icon(Icons.arrow_back_ios_new, color: textCol, size: 14),
                   const SizedBox(width: 4),
-                  Text("Quay lại",
+                  Text(AppTheme.tr("Quay lại", "Back"),
                       style: TextStyle(
                           color: textCol,
                           fontSize: 11,
@@ -161,9 +161,11 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                   widget.device.currentProperties['packCurrent'];
               final statusLabel = cur is num
                   ? (cur.toDouble() > 0.3
-                      ? "Đang nạp"
-                      : (cur.toDouble() < -0.3 ? "Đang xả" : "Chờ"))
-                  : "Chưa có dữ liệu";
+                      ? AppTheme.tr("Đang nạp", "Charging")
+                      : (cur.toDouble() < -0.3
+                          ? AppTheme.tr("Đang xả", "Discharging")
+                          : AppTheme.tr("Chờ", "Standby")))
+                  : AppTheme.tr("Chưa có dữ liệu", "No data");
               return Text(
                 statusLabel,
                 style: const TextStyle(
@@ -182,13 +184,13 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
   String _getTabTitle() {
     switch (_activeTab) {
       case 0:
-        return "GIÁM SÁT 16 CELL PIN (LFP)";
+        return AppTheme.tr("GIÁM SÁT 16 CELL PIN (LFP)", "16-CELL MONITOR (LFP)");
       case 1:
-        return "BIỂU ĐỒ ĐIỆN ÁP CELL";
+        return AppTheme.tr("BIỂU ĐỒ ĐIỆN ÁP CELL", "CELL VOLTAGE CHART");
       case 2:
-        return "CẢNH BÁO & SỰ CỐ HỆ THỐNG";
+        return AppTheme.tr("CẢNH BÁO & SỰ CỐ HỆ THỐNG", "ALERTS & SYSTEM FAULTS");
       case 3:
-        return "CÀI ĐẶT THÔNG SỐ BẢO VỆ";
+        return AppTheme.tr("CÀI ĐẶT THÔNG SỐ BẢO VỆ", "PROTECTION PARAMETERS");
       default:
         return "BMS SYSTEM";
     }
@@ -254,32 +256,34 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       _buildCenterParamBox(
-                        "ĐIỆN ÁP TỔNG",
+                        AppTheme.tr("ĐIỆN ÁP TỔNG", "TOTAL VOLTAGE"),
                         totalV != null ? "${totalV.toStringAsFixed(1)} V" : "--",
                         avgCellV != null
-                            ? "${cellCount}S | TB: ${avgCellV.toStringAsFixed(2)}V"
-                            : "Chưa có telemetry",
+                            ? "${cellCount}S | ${AppTheme.tr("TB", "Avg")}: ${avgCellV.toStringAsFixed(2)}V"
+                            : AppTheme.tr("Chưa có telemetry", "No telemetry"),
                         AppTheme.cyanAccent,
                       ),
                       Divider(color: AppTheme.dynamicCardBorder, height: 1),
                       _buildCenterParamBox(
-                        "DÒNG ĐIỆN",
+                        AppTheme.tr("DÒNG ĐIỆN", "CURRENT"),
                         currentA != null ? "${currentA.toStringAsFixed(1)} A" : "--",
-                        limitA != null ? "Giới hạn: ${limitA.toStringAsFixed(0)}A" : "Giới hạn: --",
+                        limitA != null
+                            ? "${AppTheme.tr("Giới hạn", "Limit")}: ${limitA.toStringAsFixed(0)}A"
+                            : "${AppTheme.tr("Giới hạn", "Limit")}: --",
                         AppTheme.amberWarning,
                       ),
                       Divider(color: AppTheme.dynamicCardBorder, height: 1),
                       _buildCenterParamBox(
-                        "NHIỆT ĐỘ CELL TB",
+                        AppTheme.tr("NHIỆT ĐỘ CELL TB", "AVG CELL TEMP"),
                         tempC != null ? "${tempC.toStringAsFixed(1)}°C" : "--",
-                        "Cảm biến nhiệt",
+                        AppTheme.tr("Cảm biến nhiệt", "Thermal sensor"),
                         AppTheme.emeraldSuccess,
                       ),
                       Divider(color: AppTheme.dynamicCardBorder, height: 1),
                       _buildCenterParamBox(
-                        "LỆCH ÁP ΔV",
+                        AppTheme.tr("LỆCH ÁP ΔV", "CELL DELTA ΔV"),
                         deltaV != null ? "${deltaV.toStringAsFixed(3)} V" : "--",
-                        "Ngưỡng: 0.050V",
+                        "${AppTheme.tr("Ngưỡng", "Threshold")}: 0.050V",
                         AppTheme.dynamicTextPrimary,
                       ),
                     ],
@@ -939,13 +943,14 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                     _dischargeOcpRms = 150.0;
                   });
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content:
-                            Text("Đã khôi phục thông số mặc định của nhà máy")),
+                    SnackBar(
+                        content: Text(AppTheme.tr(
+                            "Đã khôi phục thông số mặc định của nhà máy",
+                            "Factory default parameters restored"))),
                   );
                 },
-                child: const Text("Khôi phục mặc định",
-                    style: TextStyle(fontSize: 11)),
+                child: Text(AppTheme.tr("Khôi phục mặc định", "Restore Defaults"),
+                    style: const TextStyle(fontSize: 11)),
               ),
               const SizedBox(width: 10),
               ElevatedButton.icon(
@@ -962,9 +967,9 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.save_rounded, size: 16),
-                label: const Text("Lưu Cài Đặt BMS",
+                label: Text(AppTheme.tr("Lưu Cài Đặt BMS", "Save BMS Settings"),
                     style:
-                        TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 onPressed: _isSaving
                     ? null
                     : () async {
@@ -1121,12 +1126,12 @@ class _BmsLandscapeScreenState extends State<BmsLandscapeScreen> {
         children: [
           _buildNavTabButton(0, "16 Cell"),
           const SizedBox(width: 10),
-          _buildNavTabButton(1, "Biểu đồ"),
+          _buildNavTabButton(1, AppTheme.tr("Biểu đồ", "Charts")),
           const SizedBox(width: 10),
-          _buildNavTabButton(2, "Sự cố"),
+          _buildNavTabButton(2, AppTheme.tr("Sự cố", "Faults")),
           if (widget.device.canConfig) ...[
             const SizedBox(width: 10),
-            _buildNavTabButton(3, "Cài đặt"),
+            _buildNavTabButton(3, AppTheme.t("settings")),
           ],
         ],
       ),

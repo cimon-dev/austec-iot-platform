@@ -20,7 +20,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Map<String, dynamic>? _channels;
   String _selectedChannel = 'EMAIL';
   String? _challengeId;
-  bool _isLoading = false;
+  bool _isLookingUp = false;
+  bool _isSendingOtp = false;
+  bool _isResetting = false;
   bool _obscurePwd = true;
   String? _infoMsg;
   String? _errorMsg;
@@ -43,18 +45,21 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Future<void> _lookupAccount() async {
     final id = _identifierController.text.trim();
     if (id.isEmpty) {
-      setState(() => _errorMsg = 'Vui lòng nhập Email hoặc Số điện thoại đã đăng ký.');
+      setState(() => _errorMsg = AppTheme.tr(
+            'Vui lòng nhập Email hoặc Số điện thoại đã đăng ký.',
+            'Please enter your registered Email or Phone number.',
+          ));
       return;
     }
     setState(() {
-      _isLoading = true;
+      _isLookingUp = true;
       _errorMsg = null;
       _infoMsg = null;
     });
 
     final res = await AuthService().forgotPasswordOptions(id);
     if (!mounted) return;
-    setState(() => _isLoading = false);
+    setState(() => _isLookingUp = false);
 
     if (res['success'] == true && res['channels'] is Map) {
       setState(() {
@@ -63,13 +68,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _stepVerify = true;
       });
     } else {
-      setState(() => _errorMsg = res['error']?.toString() ?? 'Không tìm thấy tài khoản.');
+      setState(() => _errorMsg = res['error']?.toString() ??
+          AppTheme.tr('Không tìm thấy tài khoản.', 'Account not found.'));
     }
   }
 
   Future<void> _sendOtp() async {
+    if (_isSendingOtp) return;
     setState(() {
-      _isLoading = true;
+      _isSendingOtp = true;
       _errorMsg = null;
       _infoMsg = null;
     });
@@ -79,38 +86,50 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       channel: _selectedChannel,
     );
     if (!mounted) return;
-    setState(() => _isLoading = false);
+    setState(() => _isSendingOtp = false);
 
     if (res['success'] == true) {
       setState(() {
         _challengeId = res['challengeId']?.toString();
-        _infoMsg = res['message']?.toString() ?? 'Đã gửi mã OTP khôi phục!';
+        _infoMsg = res['message']?.toString() ??
+            AppTheme.tr('Đã gửi mã OTP khôi phục!', 'Recovery OTP sent!');
       });
     } else {
-      setState(() => _errorMsg = res['error']?.toString() ?? 'Không thể gửi mã OTP.');
+      setState(() => _errorMsg = res['error']?.toString() ??
+          AppTheme.tr('Không thể gửi mã OTP.', 'Failed to send OTP.'));
     }
   }
 
   Future<void> _submitReset() async {
+    if (_isResetting) return;
     final code = _otpController.text.trim();
     final newPwd = _newPwdController.text;
     final confPwd = _confirmPwdController.text;
 
     if (code.length != 6) {
-      setState(() => _errorMsg = 'Vui lòng nhập đủ mã OTP 6 chữ số.');
+      setState(() => _errorMsg = AppTheme.tr(
+            'Vui lòng nhập đủ mã OTP 6 chữ số.',
+            'Please enter the 6-digit OTP code.',
+          ));
       return;
     }
     if (newPwd.length < 8) {
-      setState(() => _errorMsg = 'Mật khẩu mới phải có tối thiểu 8 ký tự.');
+      setState(() => _errorMsg = AppTheme.tr(
+            'Mật khẩu mới phải có tối thiểu 8 ký tự.',
+            'New password must be at least 8 characters.',
+          ));
       return;
     }
     if (newPwd != confPwd) {
-      setState(() => _errorMsg = 'Xác nhận mật khẩu mới không khớp.');
+      setState(() => _errorMsg = AppTheme.tr(
+            'Xác nhận mật khẩu mới không khớp.',
+            'Password confirmation does not match.',
+          ));
       return;
     }
 
     setState(() {
-      _isLoading = true;
+      _isResetting = true;
       _errorMsg = null;
     });
 
@@ -123,19 +142,23 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     );
 
     if (!mounted) return;
-    setState(() => _isLoading = false);
+    setState(() => _isResetting = false);
 
     if (res['success'] == true) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res['message']?.toString() ?? 'Đặt lại mật khẩu thành công!'),
+          content: Text(
+            res['message']?.toString() ??
+                AppTheme.tr('Đặt lại mật khẩu thành công!', 'Password reset successfully!'),
+          ),
           backgroundColor: AppTheme.emeraldSuccess,
           behavior: SnackBarBehavior.floating,
         ),
       );
       Navigator.of(context).pop();
     } else {
-      setState(() => _errorMsg = res['error']?.toString() ?? 'Không thể đặt lại mật khẩu.');
+      setState(() => _errorMsg = res['error']?.toString() ??
+          AppTheme.tr('Không thể đặt lại mật khẩu.', 'Failed to reset password.'));
     }
   }
 
@@ -162,7 +185,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          'Khôi phục mật khẩu',
+          AppTheme.tr('Khôi phục mật khẩu', 'Reset Password'),
           style: TextStyle(color: textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
         ),
         centerTitle: true,
@@ -177,14 +200,22 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  _stepVerify ? 'Chọn kênh nhận OTP & Đặt mật khẩu mới' : 'Tìm tài khoản của bạn',
+                  _stepVerify
+                      ? AppTheme.tr('Chọn kênh nhận OTP & Đặt mật khẩu mới', 'Verify OTP & Set New Password')
+                      : AppTheme.tr('Tìm tài khoản của bạn', 'Find your account'),
                   style: TextStyle(color: textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   _stepVerify
-                      ? 'Chọn kênh nhận mã xác thực (Gmail hoặc Zalo) để đặt mật khẩu mới.'
-                      : 'Nhập Email hoặc Số điện thoại bạn đã dùng để đăng ký Austec Green Technology.',
+                      ? AppTheme.tr(
+                          'Chọn kênh nhận mã xác thực (Gmail hoặc Zalo) để đặt mật khẩu mới.',
+                          'Choose a verification channel (Gmail or Zalo) to reset your password.',
+                        )
+                      : AppTheme.tr(
+                          'Nhập Email hoặc Số điện thoại bạn đã dùng để đăng ký Austec Green Technology.',
+                          'Enter the Email or Phone number registered with Austec Green Technology.',
+                        ),
                   style: TextStyle(color: textSecondary, fontSize: 12.5, height: 1.4),
                 ),
                 const SizedBox(height: 16),
@@ -218,7 +249,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     style: TextStyle(color: textPrimary, fontSize: 14),
                     keyboardType: TextInputType.emailAddress,
                     decoration: InputDecoration(
-                      labelText: 'Email hoặc số điện thoại',
+                      labelText: AppTheme.tr('Email hoặc số điện thoại', 'Email or phone number'),
                       filled: true,
                       fillColor: raised,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
@@ -237,14 +268,24 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                       ),
-                      onPressed: _isLoading ? null : _lookupAccount,
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      onPressed: _isLookingUp ? null : _lookupAccount,
+                      child: _isLookingUp
+                          ? Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(AppTheme.tr('Đang tìm...', 'Searching...')),
+                              ],
                             )
-                          : const Text('Tiếp tục', style: TextStyle(fontWeight: FontWeight.bold)),
+                          : Text(
+                              AppTheme.tr('Tiếp tục', 'Continue'),
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
                     ),
                   ),
                 ] else ...[
@@ -268,8 +309,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Gmail (Mặc định)',
-                                    style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
+                                Text(
+                                  AppTheme.tr('Gmail (Mặc định)', 'Gmail (Default)'),
+                                  style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
                                 const SizedBox(height: 2),
                                 Text(
                                   emailMap?['maskedTarget']?.toString() ?? 'Gmail',
@@ -305,13 +348,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Zalo',
-                                      style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  Text(
+                                    'Zalo',
+                                    style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
                                   const SizedBox(height: 2),
                                   Text(
                                     zaloAvailable
                                         ? (zaloMap?['maskedTarget']?.toString() ?? 'Zalo')
-                                        : 'Chưa kích hoạt',
+                                        : AppTheme.tr('Chưa kích hoạt', 'Not enabled'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(color: textSecondary, fontSize: 11),
@@ -326,9 +371,22 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
-                    onPressed: _isLoading ? null : _sendOtp,
-                    icon: const Icon(Icons.send_rounded, size: 16),
-                    label: Text('Gửi mã OTP qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}'),
+                    onPressed: _isSendingOtp ? null : _sendOtp,
+                    icon: _isSendingOtp
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send_rounded, size: 16),
+                    label: Text(
+                      _isSendingOtp
+                          ? AppTheme.tr('Đang gửi mã OTP...', 'Sending OTP...')
+                          : AppTheme.tr(
+                              'Gửi mã OTP qua ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                              'Send OTP via ${_selectedChannel == 'EMAIL' ? 'Gmail' : 'Zalo'}',
+                            ),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -337,7 +395,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     maxLength: 6,
                     style: TextStyle(color: textPrimary, fontSize: 16, letterSpacing: 6),
                     decoration: InputDecoration(
-                      labelText: 'Mã OTP 6 chữ số',
+                      labelText: AppTheme.tr('Mã OTP 6 chữ số', '6-digit OTP code'),
                       counterText: '',
                       filled: true,
                       fillColor: raised,
@@ -350,7 +408,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     obscureText: _obscurePwd,
                     style: TextStyle(color: textPrimary, fontSize: 14),
                     decoration: InputDecoration(
-                      labelText: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+                      labelText: AppTheme.tr(
+                        'Mật khẩu mới (tối thiểu 8 ký tự)',
+                        'New password (min 8 characters)',
+                      ),
                       filled: true,
                       fillColor: raised,
                       suffixIcon: IconButton(
@@ -366,7 +427,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     obscureText: _obscurePwd,
                     style: TextStyle(color: textPrimary, fontSize: 14),
                     decoration: InputDecoration(
-                      labelText: 'Xác nhận mật khẩu mới',
+                      labelText: AppTheme.tr('Xác nhận mật khẩu mới', 'Confirm new password'),
                       filled: true,
                       fillColor: raised,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
@@ -381,14 +442,24 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                       ),
-                      onPressed: _isLoading ? null : _submitReset,
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      onPressed: _isResetting ? null : _submitReset,
+                      child: _isResetting
+                          ? Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(AppTheme.tr('Đang đặt lại...', 'Resetting...')),
+                              ],
                             )
-                          : const Text('Đặt lại mật khẩu', style: TextStyle(fontWeight: FontWeight.bold)),
+                          : Text(
+                              AppTheme.tr('Đặt lại mật khẩu', 'Reset Password'),
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
                     ),
                   ),
                 ],
@@ -400,4 +471,3 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     );
   }
 }
-

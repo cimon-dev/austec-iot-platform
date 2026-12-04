@@ -59,21 +59,21 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UISupportedInterfaceOrientations~ipad</key>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
 	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
+		<string>tel</string>
+		<string>mailto</string>
+		<string>https</string>
+		<string>http</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Ứng dụng cần quyền Bluetooth để tự động dò tìm và kết nối bo mạch cửa cuốn Austec.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Ứng dụng cần quyền Bluetooth để cấu hình thiết bị phần cứng Austec.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ứng dụng cần quyền Vị trí để tự động định vị tọa độ GPS chính xác của thiết bị cửa cuốn Austec khi ghép nối.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Ứng dụng cần quyền Vị trí để tự động định vị tọa độ GPS chính xác của thiết bị cửa cuốn Austec khi ghép nối.</string>
+	<string>Ứng dụng cần quyền Vị trí khi đang sử dụng để đọc tên mạng Wi-Fi và định vị vị trí lắp đặt thiết bị Austec trong lúc ghép nối.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ứng dụng cần quyền mạng cục bộ để kết nối và cài đặt WiFi cho cửa cuốn Austec qua WiFi trực tiếp.</string>
 	<key>NSCameraUsageDescription</key>

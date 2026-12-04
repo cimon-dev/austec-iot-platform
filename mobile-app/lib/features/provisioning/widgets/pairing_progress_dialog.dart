@@ -94,9 +94,9 @@ class PairingProgressDialog extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Text(
-                    "KÍCH HOẠT THÀNH CÔNG!",
-                    style: TextStyle(
+                  Text(
+                    AppTheme.tr("KÍCH HOẠT THÀNH CÔNG!", "ACTIVATED SUCCESSFULLY!"),
+                    style: const TextStyle(
                       color: AppTheme.emeraldSuccess,
                       fontSize: 17,
                       fontWeight: FontWeight.w900,
@@ -107,8 +107,14 @@ class PairingProgressDialog extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     pairingResult!.isOnlineWifi
-                        ? "Bo mạch đã kết nối Wi-Fi [$wifiSsid], đồng bộ MQTT trực tuyến và kích hoạt bảo hành."
-                        : "Đã nạp thông số Wi-Fi sang bo mạch & kích hoạt bảo hành thành công (Sẵn sàng điều khiển qua BLE).",
+                        ? AppTheme.tr(
+                            "Bo mạch đã kết nối Wi-Fi [$wifiSsid], đồng bộ MQTT trực tuyến và kích hoạt bảo hành.",
+                            "Device connected to Wi-Fi [$wifiSsid], synced online via MQTT, and activated warranty.",
+                          )
+                        : AppTheme.tr(
+                            "Đã nạp thông số Wi-Fi sang bo mạch & kích hoạt bảo hành thành công (Sẵn sàng điều khiển qua BLE).",
+                            "Wi-Fi credentials configured & warranty activated (ready for BLE control).",
+                          ),
                     style: TextStyle(color: subCol, fontSize: 11),
                     textAlign: TextAlign.center,
                   ),
@@ -122,26 +128,26 @@ class PairingProgressDialog extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        _buildInfoRow("Tên thiết bị:", pairingResult!.modelName, textColor: textCol, isBold: true),
+                        _buildInfoRow(AppTheme.tr("Tên thiết bị:", "Device:"), pairingResult!.modelName, textColor: textCol, isBold: true),
                         const SizedBox(height: 8),
-                        _buildInfoRow("Mã phần cứng (ID):", pairingResult!.hardwareId, textColor: AppTheme.cyanAccent, isMonospace: true),
+                        _buildInfoRow(AppTheme.tr("Mã phần cứng (ID):", "Hardware ID:"), pairingResult!.hardwareId, textColor: AppTheme.cyanAccent, isMonospace: true),
                         const SizedBox(height: 8),
                         _buildInfoRow(
-                          "Trạng thái:",
+                          AppTheme.tr("Trạng thái:", "Status:"),
                           pairingResult!.isOnlineWifi
-                              ? "🟢 ON (Wi-Fi Trực tuyến)"
-                              : "🔵 BLE (Sẵn sàng / Chờ mạng)",
+                              ? AppTheme.tr("🟢 ON (Wi-Fi Trực tuyến)", "🟢 ON (Wi-Fi Online)")
+                              : AppTheme.tr("🔵 BLE (Sẵn sàng / Chờ mạng)", "🔵 BLE (Ready / Connecting)"),
                           textColor: pairingResult!.isOnlineWifi
                               ? AppTheme.emeraldSuccess
                               : AppTheme.cyanAccent,
                           isBold: true,
                         ),
                         const SizedBox(height: 8),
-                        _buildInfoRow("Chủ sở hữu:", pairingResult!.ownerName, textColor: textCol, isBold: true),
+                        _buildInfoRow(AppTheme.tr("Chủ sở hữu:", "Owner:"), pairingResult!.ownerName, textColor: textCol, isBold: true),
                         const SizedBox(height: 8),
-                        _buildInfoRow("Hạn dịch vụ / BH:", "${pairingResult!.warrantyUntil} (24 tháng)", textColor: AppTheme.amberWarning, isBold: true),
+                        _buildInfoRow(AppTheme.tr("Hạn dịch vụ / BH:", "Warranty Until:"), "${pairingResult!.warrantyUntil} (${AppTheme.tr("24 tháng", "24 mos")})", textColor: AppTheme.amberWarning, isBold: true),
                         const SizedBox(height: 8),
-                        _buildInfoRow("Mã E-Warranty:", pairingResult!.warrantyCode, textColor: AppTheme.purpleAccent, isMonospace: true),
+                        _buildInfoRow(AppTheme.tr("Mã E-Warranty:", "E-Warranty Code:"), pairingResult!.warrantyCode, textColor: AppTheme.purpleAccent, isMonospace: true),
                       ],
                     ),
                   ),
@@ -159,7 +165,7 @@ class PairingProgressDialog extends StatelessWidget {
                             Navigator.of(context).pop();
                             onDone?.call();
                           },
-                          child: const Text("Quay lại", style: TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                          child: Text(AppTheme.tr("Quay lại", "Back"), style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -176,9 +182,9 @@ class PairingProgressDialog extends StatelessWidget {
                             final handler = onControlDevice ?? onControlDoor;
                             handler?.call(pairingResult!.hardwareId);
                           },
-                          child: const Text(
-                            "Điều khiển thiết bị",
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          child: Text(
+                            AppTheme.tr("Điều khiển thiết bị", "Control Device"),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ),
                       ),
@@ -204,9 +210,9 @@ class PairingProgressDialog extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      const Text(
-                        "GHÉP NỐI THẤT BẠI!",
-                        style: TextStyle(
+                      Text(
+                        AppTheme.tr("GHÉP NỐI THẤT BẠI!", "PAIRING FAILED!"),
+                        style: const TextStyle(
                           color: AppTheme.roseDanger,
                           fontSize: 18,
                           fontWeight: FontWeight.w900,
@@ -244,7 +250,7 @@ class PairingProgressDialog extends StatelessWidget {
                             Navigator.of(context).pop();
                             onCancel();
                           },
-                          child: const Text("Đóng & Thử Lại", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          child: Text(AppTheme.tr("Đóng & Thử Lại", "Close & Retry"), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ],
@@ -256,13 +262,13 @@ class PairingProgressDialog extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const SizedBox(width: 24),
-                          const Row(
+                          Row(
                             children: [
-                              Icon(Icons.wifi_tethering_rounded, color: AppTheme.cyanAccent, size: 18),
-                              SizedBox(width: 8),
+                              const Icon(Icons.wifi_tethering_rounded, color: AppTheme.cyanAccent, size: 18),
+                              const SizedBox(width: 8),
                               Text(
-                                "TIẾN TRÌNH GHÉP NỐI THỰC TẾ",
-                                style: TextStyle(
+                                AppTheme.tr("TIẾN TRÌNH GHÉP NỐI THỰC TẾ", "PAIRING IN PROGRESS"),
+                                style: const TextStyle(
                                   color: AppTheme.cyanAccent,
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.bold,
@@ -301,7 +307,7 @@ class PairingProgressDialog extends StatelessWidget {
                                   "$pctInt%",
                                   style: TextStyle(color: textCol, fontSize: 24, fontWeight: FontWeight.bold),
                                 ),
-                                const Text("Hoàn thành", style: TextStyle(color: AppTheme.textMuted, fontSize: 10)),
+                                Text(AppTheme.tr("Hoàn thành", "Completed"), style: const TextStyle(color: AppTheme.textMuted, fontSize: 10)),
                               ],
                             ),
                           ],
@@ -316,7 +322,7 @@ class PairingProgressDialog extends StatelessWidget {
                       const SizedBox(height: 12),
                       TextButton(
                         onPressed: onCancel,
-                        child: const Text("Hủy tiến trình", style: TextStyle(color: AppTheme.roseDanger, fontSize: 11)),
+                        child: Text(AppTheme.tr("Hủy tiến trình", "Cancel pairing"), style: const TextStyle(color: AppTheme.roseDanger, fontSize: 11)),
                       ),
                     ],
                   ),

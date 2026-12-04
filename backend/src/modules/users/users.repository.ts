@@ -8,6 +8,22 @@ export class UsersRepository {
   private usersStore: UserEntity[];
   private permissionsStore: DeviceMemberPermission[];
   private onPersist?: () => void;
+  private appleColumnEnsured = false;
+
+  private async ensureAppleIdColumn(): Promise<void> {
+    if (this.appleColumnEnsured) return;
+    try {
+      await this.client.query(
+        'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS apple_id VARCHAR(255)'
+      );
+      await this.client.query(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_apple_id ON public.users(apple_id) WHERE apple_id IS NOT NULL'
+      );
+      this.appleColumnEnsured = true;
+    } catch (e: any) {
+      console.warn('[UsersRepository] ensureAppleIdColumn warning:', e.message);
+    }
+  }
 
   constructor(
     usersStore: UserEntity[] = [],
@@ -203,6 +219,25 @@ export class UsersRepository {
     return this.usersStore.find(u => u.googleId === googleId) || null;
   }
 
+  public async findByAppleIdAsync(appleId: string): Promise<UserEntity | null> {
+    if (!appleId) return null;
+    await this.ensureAppleIdColumn();
+    try {
+      const res = await this.client.query(
+        'SELECT * FROM public.users WHERE apple_id = $1 LIMIT 1',
+        [appleId]
+      );
+      if (res.rows.length > 0) {
+        const entity = this.mapRowToEntity(res.rows[0]);
+        this.syncMemoryUser(entity);
+        return entity;
+      }
+    } catch (e: any) {
+      console.warn('[UsersRepository] findByAppleIdAsync DB error:', e.message);
+    }
+    return this.usersStore.find(u => u.appleId === appleId) || null;
+  }
+
   public findByEmailOrPhone(email?: string, phone?: string): UserEntity | undefined {
     const cleanEmail = (email || '').toLowerCase().trim();
     const cleanPhone = (phone || '').replace(/[\s.-]/g, '');
@@ -278,15 +313,16 @@ export class UsersRepository {
   }
 
   public async add(user: UserEntity): Promise<void> {
+    await this.ensureAppleIdColumn();
     try {
       const res = await this.client.query(
         `INSERT INTO public.users (
            id, emp_id, full_name, email, phone_number, company, department, role, role_title,
-           password, google_id, auth_provider, has_password, email_verified, phone_verified,
+           password, google_id, apple_id, auth_provider, has_password, email_verified, phone_verified,
            approval_status, admin_portal_status,
            address, province, avatar_url, is_active, token_version, registered_at, updated_at, updated_by, devices
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, $22, $23, $24, $25)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 0, $23, $24, $25, $26)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
@@ -301,7 +337,8 @@ export class UsersRepository {
           user.roleTitle || null,
           user.password ?? null,
           user.googleId || null,
-          user.authProvider || (user.googleId ? 'google' : 'local'),
+          user.appleId || null,
+          user.authProvider || (user.appleId ? 'apple' : user.googleId ? 'google' : 'local'),
           user.hasPassword !== undefined ? user.hasPassword : Boolean(user.password),
           Boolean(user.emailVerified),
           Boolean(user.phoneVerified),
@@ -452,6 +489,32 @@ export class UsersRepository {
        WHERE id = $3
        RETURNING *`,
       [googleId, avatarUrl || null, userId]
+    );
+    if (res.rows.length === 0) return null;
+    const entity = this.mapRowToEntity(res.rows[0]);
+    this.syncMemoryUser(entity);
+    this.onPersist?.();
+    return entity;
+  }
+
+  public async linkAppleAccount(
+    userId: string,
+    appleId: string
+  ): Promise<UserEntity | null> {
+    await this.ensureAppleIdColumn();
+    const res = await this.client.query(
+      `UPDATE public.users SET
+         apple_id = $1,
+         email_verified = true,
+         auth_provider = CASE
+           WHEN has_password THEN 'local+apple'
+           WHEN google_id IS NOT NULL AND google_id != '' THEN 'google+apple'
+           ELSE 'apple'
+         END,
+         updated_at = NOW()::text
+       WHERE id = $2
+       RETURNING *`,
+      [appleId, userId]
     );
     if (res.rows.length === 0) return null;
     const entity = this.mapRowToEntity(res.rows[0]);
@@ -860,7 +923,8 @@ export class UsersRepository {
       department: r.department || undefined,
       password: r.password || undefined,
       googleId: r.google_id || undefined,
-      authProvider: r.auth_provider || (r.google_id ? 'google' : 'local'),
+      appleId: r.apple_id || undefined,
+      authProvider: r.auth_provider || (r.apple_id ? 'apple' : r.google_id ? 'google' : 'local'),
       hasPassword:
         r.has_password !== undefined && r.has_password !== null
           ? Boolean(r.has_password)

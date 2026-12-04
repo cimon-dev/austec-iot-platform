@@ -40,6 +40,15 @@ export class SettingsController {
     const hlsBaseUrl = (process.env.MEDIAMTX_PUBLIC_HLS_BASE_URL || '').trim().replace(/\/+$/, '') ||
       (mediaHost ? `http://${mediaHost}:${hlsPort}` : '');
 
+    const webBaseUrl = (
+      process.env.WEB_PUBLIC_URL ||
+      process.env.WEB_ADMIN_URL ||
+      process.env.FRONTEND_URL ||
+      'https://austec-iot-platform.vercel.app'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
       success: true,
@@ -56,16 +65,18 @@ export class SettingsController {
         rtspPort,
       },
       support: {
-        hotline: (process.env.SUPPORT_HOTLINE || '').trim(),
-        email: (process.env.SUPPORT_EMAIL || 'support@austec.vn').trim(),
-        privacyUrl: (process.env.PRIVACY_POLICY_URL || '').trim(),
-        deleteAccountUrl: (process.env.DELETE_ACCOUNT_URL || '').trim(),
+        hotline: (process.env.SUPPORT_HOTLINE || '0984806086').trim(),
+        email: (process.env.SUPPORT_EMAIL || 'austecgreentechnology@gmail.com').trim(),
+        privacyUrl: (process.env.PRIVACY_POLICY_URL || `${webBaseUrl}/privacy`).trim(),
+        termsUrl: (process.env.TERMS_OF_SERVICE_URL || `${webBaseUrl}/terms`).trim(),
+        deleteAccountUrl: (process.env.DELETE_ACCOUNT_URL || `${webBaseUrl}/delete-account`).trim(),
+        guideUrl: (process.env.USER_GUIDE_URL || `${webBaseUrl}/guides`).trim(),
       },
       store: {
-        androidUrl: (process.env.PLAY_STORE_URL || '').trim(),
+        androidUrl: (process.env.PLAY_STORE_URL || 'https://play.google.com/store/apps/details?id=vn.austec.smarthome.app').trim(),
         iosUrl: (process.env.APP_STORE_URL || '').trim(),
         minSupportedVersion: (process.env.APP_MIN_VERSION || '2.0.0').trim(),
-        latestVersion: (process.env.APP_LATEST_VERSION || '2.17.4').trim(),
+        latestVersion: (process.env.APP_LATEST_VERSION || '2.18.0').trim(),
       },
     });
   }
@@ -118,8 +129,8 @@ export class SettingsController {
   @Get('/app/version')
   public async getAppVersion(req: Request, res: Response) {
     try {
-      const latestVersion = (process.env.APP_LATEST_VERSION || '2.17.4').trim();
-      const buildCode = parseInt(process.env.APP_BUILD_CODE || '50', 10);
+      const latestVersion = (process.env.APP_LATEST_VERSION || '2.18.0').trim();
+      const buildCode = parseInt(process.env.APP_BUILD_CODE || '52', 10);
       const minRequiredVersion = (process.env.APP_MIN_VERSION || '2.0.0').trim();
       const minRequiredBuild = parseInt(process.env.APP_MIN_BUILD || '10', 10);
       const forceUpdate = process.env.APP_FORCE_UPDATE === 'true';

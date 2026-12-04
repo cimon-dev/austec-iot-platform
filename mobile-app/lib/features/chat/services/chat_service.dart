@@ -16,6 +16,9 @@ class ChatService {
 
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSubscription;
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+  bool _manualDisconnect = false;
   String? _activeConversationId;
   bool _isConnected = false;
 
@@ -176,12 +179,36 @@ class ChatService {
     // Ngắt kết nối phòng cũ nếu có
     disconnect();
 
+    _manualDisconnect = false;
+    _reconnectAttempts = 0;
     _activeConversationId = conversationId;
     _onMessageReceived = onMessageReceived;
     _onMessageAck = onMessageAck;
     _onConnectionChanged = onStatusChanged;
 
+    _openWebSocket(conversationId);
+  }
+
+  void _scheduleReconnect() {
+    if (_manualDisconnect || _activeConversationId == null) return;
+    _reconnectTimer?.cancel();
+    final delaySec = _reconnectAttempts == 0 ? 2 : (_reconnectAttempts == 1 ? 5 : 10);
+    _reconnectAttempts = (_reconnectAttempts + 1).clamp(0, 5);
+    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+      final convId = _activeConversationId;
+      if (!_manualDisconnect && convId != null && !_isConnected) {
+        _openWebSocket(convId);
+      }
+    });
+  }
+
+  void _openWebSocket(String conversationId) {
     try {
+      _wsSubscription?.cancel();
+      try {
+        _wsChannel?.sink.close();
+      } catch (_) {}
+
       final token = AuthService().token ?? '';
       final user = AuthService().currentUser;
       if (token.isEmpty || user == null || user.id.isEmpty) {
@@ -214,6 +241,7 @@ class ChatService {
       }));
 
       _isConnected = true;
+      _reconnectAttempts = 0;
       _onConnectionChanged?.call(true);
 
       _wsSubscription = _wsChannel?.stream.listen(
@@ -228,16 +256,19 @@ class ChatService {
         onDone: () {
           _isConnected = false;
           _onConnectionChanged?.call(false);
+          _scheduleReconnect();
         },
         onError: (e) {
           _isConnected = false;
           _onConnectionChanged?.call(false);
+          _scheduleReconnect();
         },
       );
     } catch (e) {
       debugPrint('[ChatService] Connect error: $e');
       _isConnected = false;
       _onConnectionChanged?.call(false);
+      _scheduleReconnect();
     }
   }
 
@@ -299,18 +330,28 @@ class ChatService {
     if (_isConnected && _wsChannel != null) {
       _wsChannel?.sink.add(jsonEncode(payload));
     } else {
-      // Fallback qua REST endpoint
-      await ApiClient().post('/api/chat/conversations/$conversationId/messages', body: {
+      // Fallback qua REST endpoint & gửi ACK lại để tắt vòng xoay đang gửi
+      final res = await ApiClient().post('/api/chat/conversations/$conversationId/messages', body: {
         'content': content,
         'messageType': messageType,
         'attachments': attachments.map((a) => a.toJson()).toList(),
         'clientTempId': clientTempId,
         'metadata': metadata,
       });
+      if (res.success && res.data != null && res.data['message'] is Map) {
+        final msg = ChatMessageModel.fromJson(
+          Map<String, dynamic>.from(res.data['message'] as Map),
+          currentUserId: userId,
+        );
+        _onMessageAck?.call(msg);
+      }
     }
   }
 
   void disconnect() {
+    _manualDisconnect = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     if (_activeConversationId != null && _isConnected && _wsChannel != null) {
       try {
         _wsChannel?.sink.add(jsonEncode({

@@ -327,8 +327,11 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
   void _toggleLock() async {
     if (!_device.isOwner) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị"),
+        SnackBar(
+          content: Text(AppTheme.tr(
+            "Chỉ chủ sở hữu thiết bị mới có quyền khóa hoặc mở khóa thiết bị",
+            "Only the device owner can lock or unlock this device",
+          )),
           backgroundColor: AppTheme.amberWarning,
           behavior: SnackBarBehavior.floating,
         ),
@@ -393,8 +396,11 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
   void _showLockedWarning() {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text("Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển."),
+      SnackBar(
+        content: Text(AppTheme.tr(
+          "Cửa đang KHÓA AN TOÀN! Vui lòng mở khóa trước khi điều khiển.",
+          "Door is SAFETY LOCKED! Please unlock before operating.",
+        )),
         backgroundColor: AppTheme.amberWarning,
         behavior: SnackBarBehavior.floating,
       ),
@@ -435,7 +441,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           if (_device.canViewHistory)
             IconButton(
               icon: Icon(Icons.history_rounded, color: textCol, size: 22),
-              tooltip: "Lịch sử điều khiển",
+              tooltip: AppTheme.tr("Lịch sử điều khiển", "Control history"),
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(builder: (context) => DeviceHistoryScreen(device: _device)),
@@ -445,7 +451,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           // Icon CSKH hỗ trợ trực tuyến (Mở màn chat CSKH thật)
           IconButton(
             icon: const Icon(Icons.support_agent_rounded, color: AppTheme.cyanAccent, size: 22),
-            tooltip: "Hỗ trợ CSKH",
+            tooltip: AppTheme.tr("Hỗ trợ CSKH", "Support"),
             onPressed: () {
               final chatDev = ChatDeviceItem(
                 isOwned: true,
@@ -458,7 +464,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
                 type: 'CSKH',
                 title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-                avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+                avatarUrl: '',
                 lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
               );
               Navigator.of(context).push(
@@ -476,7 +482,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
           if (_device.canConfig)
             IconButton(
               icon: Icon(Icons.settings_outlined, color: textCol, size: 22),
-              tooltip: "Cài đặt thiết bị",
+              tooltip: AppTheme.tr("Cài đặt thiết bị", "Device settings"),
               onPressed: () async {
                 final deleted = await Navigator.of(context).push(
                   MaterialPageRoute(builder: (context) => DeviceSettingsScreen(device: _device)),
@@ -549,16 +555,19 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                               borderRadius: BorderRadius.circular(9),
                               border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.35)),
                             ),
-                            child: const Row(
+                            child: Row(
                               children: [
-                                Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 14),
-                                SizedBox(width: 6),
+                                const Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 14),
+                                const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    "Ngoại tuyến Wi-Fi · Điều khiển qua Bluetooth tầm gần",
+                                    AppTheme.tr(
+                                      "Ngoại tuyến Wi-Fi · Điều khiển qua Bluetooth tầm gần",
+                                      "Wi-Fi Offline · Direct Bluetooth control available",
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: AppTheme.amberWarning, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                    style: const TextStyle(color: AppTheme.amberWarning, fontSize: 10.5, fontWeight: FontWeight.w600),
                                   ),
                                 ),
                               ],
@@ -588,8 +597,14 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                                 Expanded(
                                   child: Text(
                                     _device.isOwner
-                                        ? "Thiết bị đang KHÓA — Bấm nút khóa màu đỏ để mở khóa."
-                                        : "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
+                                        ? AppTheme.tr(
+                                            "Thiết bị đang KHÓA — Bấm nút khóa màu đỏ để mở khóa.",
+                                            "Device is LOCKED — Tap the red lock button to unlock.",
+                                          )
+                                        : AppTheme.tr(
+                                            "Thiết bị đang được chủ sở hữu KHÓA — Hiện không thể điều khiển.",
+                                            "Device is LOCKED by the owner — Control is currently disabled.",
+                                          ),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 11,
@@ -805,7 +820,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                       icon: isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
                       isActive: isLocked,
                       actionColor: const Color(0xFFDC2626),
-                      tooltip: isLocked ? "Mở khóa thiết bị" : "Khóa thiết bị",
+                      tooltip: isLocked ? AppTheme.tr("Mở khóa thiết bị", "Unlock device") : AppTheme.tr("Khóa thiết bị", "Lock device"),
                       onTap: _toggleLock,
                     ),
 
@@ -818,7 +833,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         icon: Icons.arrow_upward_rounded,
                         isActive: !isLocked && _isOpening,
                         actionColor: const Color(0xFF10B981),
-                        tooltip: "Mở cửa",
+                        tooltip: AppTheme.tr("Mở cửa", "Open door"),
                         onTap: _startOpenDoor,
                       ),
                     ),
@@ -833,7 +848,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         icon: Icons.stop_rounded,
                         isActive: !isLocked && _device.isStopHighlighted && !_isOpening && !_isClosing,
                         actionColor: const Color(0xFFF59E0B),
-                        tooltip: "Dừng cửa",
+                        tooltip: AppTheme.tr("Dừng cửa", "Stop door"),
                         onTap: _stopDoor,
                       ),
                     ),
@@ -848,7 +863,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         icon: Icons.arrow_downward_rounded,
                         isActive: !isLocked && _isClosing,
                         actionColor: const Color(0xFF2563EB),
-                        tooltip: "Đóng cửa",
+                        tooltip: AppTheme.tr("Đóng cửa", "Close door"),
                         onTap: _startCloseDoor,
                       ),
                     ),
@@ -1073,9 +1088,9 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          const Text(
-                            "Góc quan sát cửa cuốn",
-                            style: TextStyle(color: AppTheme.textSecondary, fontSize: 10),
+                          Text(
+                            AppTheme.tr("Góc quan sát cửa cuốn", "Roller door view"),
+                            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10),
                           ),
                         ],
                       ),
@@ -1174,16 +1189,16 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         color: Colors.black.withValues(alpha: 0.65),
-                        child: const Row(
+                        child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              "Góc chiếu cửa cuốn",
-                              style: TextStyle(color: Colors.white70, fontSize: 10),
+                              AppTheme.tr("Góc chiếu cửa cuốn", "Door angle"),
+                              style: const TextStyle(color: Colors.white70, fontSize: 10),
                             ),
                             Text(
-                              "Chạm để phóng to xem khóa",
-                              style: TextStyle(color: Colors.white70, fontSize: 9.5),
+                              AppTheme.tr("Chạm để phóng to xem khóa", "Tap to zoom"),
+                              style: const TextStyle(color: Colors.white70, fontSize: 9.5),
                             ),
                           ],
                         ),
@@ -1208,9 +1223,9 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
               ),
               icon: const Icon(Icons.link_off_rounded, size: 15),
-              label: const Text(
-                "Gỡ camera khỏi cửa cuốn",
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+              label: Text(
+                AppTheme.tr("Gỡ camera khỏi cửa cuốn", "Unlink camera from door"),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
               ),
               onPressed: () => _showUnlinkConfirmationDialog(camName),
             ),
@@ -1261,13 +1276,16 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "Thêm camera giám sát",
+                    AppTheme.tr("Thêm camera giám sát", "Link Monitoring Camera"),
                     style: TextStyle(color: textCol, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 3),
-                  const Text(
-                    "Chiếu vào cửa cuốn để check xem đã khóa & đóng kín chưa",
-                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                  Text(
+                    AppTheme.tr(
+                      "Chiếu vào cửa cuốn để check xem đã khóa & đóng kín chưa",
+                      "Monitor your roller door live to verify lock & closure status",
+                    ),
+                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
                   ),
                 ],
               ),
@@ -1278,14 +1296,14 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 color: AppTheme.brandBlue,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.add, color: Colors.white, size: 16),
-                  SizedBox(width: 4),
+                  const Icon(Icons.add, color: Colors.white, size: 16),
+                  const SizedBox(width: 4),
                   Text(
-                    "Thêm cam",
-                    style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                    AppTheme.tr("Thêm cam", "Link Cam"),
+                    style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
@@ -1333,15 +1351,18 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 Icon(Icons.videocam_outlined, color: textCol, size: 22),
                 const SizedBox(width: 8),
                 Text(
-                  "Chọn Camera Giám Sát Cửa Cuốn",
+                  AppTheme.tr("Chọn Camera Giám Sát Cửa Cuốn", "Select Monitoring Camera"),
                   style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
-              "Chọn camera đang chiếu vào cửa cuốn này để kiểm tra khóa an toàn",
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
+            Text(
+              AppTheme.tr(
+                "Chọn camera đang chiếu vào cửa cuốn này để kiểm tra khóa an toàn",
+                "Select the camera facing this roller door to monitor its status",
+              ),
+              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
             ),
             const SizedBox(height: 16),
             if (cameras.isEmpty) ...[
@@ -1355,7 +1376,10 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                 child: Column(
                   children: [
                     Text(
-                      "Bạn chưa có thiết bị camera nào trong tài khoản",
+                      AppTheme.tr(
+                        "Bạn chưa có thiết bị camera nào trong tài khoản",
+                        "You have no cameras in your account yet",
+                      ),
                       style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontSize: 12),
                     ),
                     const SizedBox(height: 10),
@@ -1365,7 +1389,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                         foregroundColor: Colors.white,
                       ),
                       icon: const Icon(Icons.add),
-                      label: const Text("Ghép nối camera mới"),
+                      label: Text(AppTheme.tr("Ghép nối camera mới", "Pair New Camera")),
                       onPressed: () async {
                         Navigator.of(ctx).pop();
                         await Navigator.of(context).push(
@@ -1415,7 +1439,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
                             Navigator.of(ctx).pop();
                             _linkCamera(cam);
                           },
-                          child: const Text("Liên kết", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                          child: Text(AppTheme.tr("Liên kết", "Link"), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
                         ),
                       ),
                     );
@@ -1439,7 +1463,10 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
     _gateway.updateDeviceProperties(_device.hardwareId, {'linked_camera_id': cam.hardwareId});
     _gateway.sendCommand(hardwareId: cam.hardwareId, action: "STREAM_START");
 
-    AppToast.showSuccess("Đã liên kết camera '${cam.name}' với cửa cuốn này thành công!");
+    AppToast.showSuccess(AppTheme.tr(
+      "Đã liên kết camera '${cam.name}' với cửa cuốn này thành công!",
+      "Linked camera '${cam.name}' to this roller door!",
+    ));
   }
 
   // Dialog xác nhận hỏi lại trước khi gỡ camera
@@ -1448,21 +1475,24 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.isDarkMode ? AppTheme.surfaceDark : Colors.white,
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger),
-            SizedBox(width: 8),
-            Text("Gỡ camera giám sát?"),
+            const Icon(Icons.warning_amber_rounded, color: AppTheme.crimsonDanger),
+            const SizedBox(width: 8),
+            Expanded(child: Text(AppTheme.tr("Gỡ camera giám sát?", "Unlink camera?"))),
           ],
         ),
         content: Text(
-          "Bạn có chắc chắn muốn gỡ camera '$camName' khỏi cửa cuốn này không? Bạn có thể thêm lại camera bất cứ lúc nào.",
+          AppTheme.tr(
+            "Bạn có chắc chắn muốn gỡ camera '$camName' khỏi cửa cuốn này không? Bạn có thể thêm lại camera bất cứ lúc nào.",
+            "Are you sure you want to unlink '$camName' from this door? You can link it again anytime.",
+          ),
           style: TextStyle(color: AppTheme.isDarkMode ? AppTheme.textSecondary : Colors.grey[700]),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text("Hủy"),
+            child: Text(AppTheme.t("cancel")),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.crimsonDanger, foregroundColor: Colors.white),
@@ -1470,7 +1500,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
               Navigator.of(ctx).pop();
               _unlinkCamera();
             },
-            child: const Text("Gỡ camera"),
+            child: Text(AppTheme.tr("Gỡ camera", "Unlink")),
           ),
         ],
       ),
@@ -1489,7 +1519,7 @@ class _RollerDoorControlScreenState extends State<RollerDoorControlScreen> with 
 
     _gateway.updateDeviceProperties(_device.hardwareId, {'linked_camera_id': null});
 
-    AppToast.showInfo("Đã gỡ camera khỏi cửa cuốn.");
+    AppToast.showInfo(AppTheme.tr("Đã gỡ camera khỏi cửa cuốn.", "Camera unlinked from roller door."));
   }
 
   // Phóng to camera giám sát cửa cuốn theo chuẩn xoay ngang toàn màn hình

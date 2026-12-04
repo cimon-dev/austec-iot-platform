@@ -213,11 +213,17 @@ class _DeviceSelectionSheetState extends State<DeviceSelectionSheet> with Single
                     width: 48,
                     height: 48,
                     color: Colors.black26,
-                    child: Image.network(
-                      item.imageUrl ?? 'https://images.unsplash.com/photo-1558002038-1055907df827?w=600&auto=format&fit=crop&q=80',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(Icons.devices, color: Colors.white54),
-                    ),
+                    child: (item.imageUrl != null && item.imageUrl!.startsWith('http'))
+                        ? Image.network(
+                            item.imageUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(Icons.devices, color: Colors.white54),
+                          )
+                        : Image.asset(
+                            item.imageUrl ?? 'assets/doors.png',
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Icon(Icons.devices, color: Colors.white54),
+                          ),
                   ),
                 ),
                 const SizedBox(width: 10),

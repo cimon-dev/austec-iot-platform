@@ -5,6 +5,10 @@ import '../../../core/constants/app_theme.dart';
 import '../../../core/models/device_model.dart';
 import '../../../core/services/iot_gateway_client.dart';
 import 'category_device_list_sheet.dart';
+import 'roller_door_control_screen.dart';
+import 'bms_landscape_screen.dart';
+import 'smartmetter_detail_screen.dart';
+import 'device_detail_screen.dart';
 import '../../shop/screens/native_shop_screen.dart';
 import '../../cskh/cskh.dart';
 import '../../chat/screens/chat_hub_screen.dart';
@@ -45,8 +49,10 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
     );
     setState(() {
       _cskhPrefilledDevice = chatDev;
-      _cskhPrefilledPrompt =
-          "Xin chào CSKH Austec! Tôi cần tư vấn và báo giá chi tiết về sản phẩm ${product.name}.";
+      _cskhPrefilledPrompt = AppTheme.tr(
+        "Xin chào CSKH Austec! Tôi cần tư vấn và báo giá chi tiết về sản phẩm ${product.name}.",
+        "Hello Austec Support! I would like consultation and pricing details for ${product.name}.",
+      );
       _selectedBottomNavIndex =
           2; // Chuyển sang Tab CSKH Chat (Navbar giữ nguyên)
     });
@@ -175,9 +181,265 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   }
 
   void _toggleLanguage() {
-    setState(() {
-      AppTheme.currentLang = AppTheme.currentLang == "vi" ? "en" : "vi";
-    });
+    AppTheme.toggleLanguage();
+    setState(() {});
+  }
+
+  void _openDeviceFromSearch(DeviceItem device) {
+    Widget targetScreen;
+    final upperHw = device.hardwareId.toUpperCase();
+    if (device.category == DeviceCategory.rollerDoor) {
+      targetScreen = RollerDoorControlScreen(device: device);
+    } else if (device.category == DeviceCategory.dataAnalytics ||
+        device.modelCode.toUpperCase().contains('BMS') ||
+        upperHw.contains('BMS')) {
+      targetScreen = BmsLandscapeScreen(device: device);
+    } else if (device.category == DeviceCategory.energyManage ||
+        device.modelCode.contains('SmartMetter') ||
+        device.hardwareId.contains('SmartMetter')) {
+      targetScreen = SmartMetterDetailScreen(device: device);
+    } else {
+      targetScreen = DeviceDetailScreen(device: device);
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => targetScreen));
+  }
+
+  void _openSearchDialog() {
+    final isDark = AppTheme.isDarkMode;
+    final controller = TextEditingController();
+    final bgCol = AppTheme.dynamicSurface;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final borderCol = AppTheme.dynamicCardBorder;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final q = controller.text.trim().toLowerCase();
+          final allDevices = _gateway.devices;
+          final filtered = q.isEmpty
+              ? allDevices
+              : allDevices
+                  .where((d) =>
+                      d.name.toLowerCase().contains(q) ||
+                      d.hardwareId.toLowerCase().contains(q) ||
+                      d.roomName.toLowerCase().contains(q) ||
+                      d.modelName.toLowerCase().contains(q))
+                  .toList();
+
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.78,
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              decoration: BoxDecoration(
+                color: bgCol,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                border: Border(top: BorderSide(color: borderCol, width: 1.2)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: subCol.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        AppTheme.tr('Tìm kiếm thiết bị', 'Search Devices'),
+                        style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: subCol, size: 20),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    onChanged: (_) => setSheetState(() {}),
+                    style: TextStyle(color: textCol, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: AppTheme.tr(
+                        'Nhập tên, mã phần cứng hoặc phòng...',
+                        'Search by name, hardware ID or room...',
+                      ),
+                      hintStyle: TextStyle(color: subCol, fontSize: 13),
+                      prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.brandBlue),
+                      suffixIcon: q.isNotEmpty
+                          ? IconButton(
+                              icon: Icon(Icons.clear_rounded, color: subCol, size: 18),
+                              onPressed: () {
+                                controller.clear();
+                                setSheetState(() {});
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: AppTheme.dynamicSurfaceRaised,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: borderCol),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: borderCol),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppTheme.brandBlue, width: 1.4),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    AppTheme.tr(
+                      '${filtered.length} thiết bị phù hợp',
+                      '${filtered.length} matching device(s)',
+                    ),
+                    style: TextStyle(color: subCol, fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  if (filtered.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(Icons.devices_other_rounded, size: 36, color: subCol.withValues(alpha: 0.6)),
+                            const SizedBox(height: 8),
+                            Text(
+                              allDevices.isEmpty
+                                  ? AppTheme.tr(
+                                      'Bạn chưa có thiết bị nào được ghép nối',
+                                      'No paired devices yet',
+                                    )
+                                  : AppTheme.tr(
+                                      'Không tìm thấy thiết bị phù hợp với "$q"',
+                                      'No devices matched "$q"',
+                                    ),
+                              style: TextStyle(color: subCol, fontSize: 13),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final dev = filtered[idx];
+                          return InkWell(
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _openDeviceFromSearch(dev);
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: borderCol),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.brandBlue.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(
+                                      _getCategoryFallbackIcon(dev.category),
+                                      color: AppTheme.brandBlue,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          dev.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: textCol,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${dev.hardwareId} • ${dev.roomName}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(color: subCol, fontSize: 11),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: (dev.isOnline
+                                              ? AppTheme.emeraldSuccess
+                                              : AppTheme.textMuted)
+                                          .withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      dev.isOnline
+                                          ? AppTheme.tr('Trực tuyến', 'Online')
+                                          : AppTheme.tr('Ngoại tuyến', 'Offline'),
+                                      style: TextStyle(
+                                        color: dev.isOnline
+                                            ? AppTheme.emeraldSuccess
+                                            : subCol,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _openCategoryDevices(CategoryMeta categoryMeta) {
@@ -186,71 +448,6 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => CategoryDeviceListSheet(categoryMeta: categoryMeta),
-    );
-  }
-
-  void _openSearchDialog() {
-    final isDark = AppTheme.isDarkMode;
-    final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppTheme.surfaceDark : Colors.white,
-        title: Text(AppTheme.t("search_device"),
-            style: TextStyle(
-                color: isDark ? Colors.white : Colors.black, fontSize: 16)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black),
-          decoration: InputDecoration(
-            hintText: "Nhập tên hoặc mã thiết bị...",
-            hintStyle:
-                TextStyle(color: isDark ? AppTheme.textMuted : Colors.grey),
-            prefixIcon: const Icon(Icons.search, color: AppTheme.cyanAccent),
-            enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(
-                    color: isDark ? AppTheme.cardBorder : Colors.grey[300]!)),
-            focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: AppTheme.cyanAccent)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(AppTheme.t("cancel")),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.cyanAccent,
-                foregroundColor: Colors.black),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              final q = controller.text.trim().toLowerCase();
-              if (q.isNotEmpty) {
-                final found = _gateway.devices
-                    .where((d) =>
-                        d.name.toLowerCase().contains(q) ||
-                        d.hardwareId.toLowerCase().contains(q))
-                    .toList();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                        "Tìm thấy ${found.length} thiết bị phù hợp với '$q'"),
-                    backgroundColor: isDark
-                        ? const Color(0xFF1E1E22)
-                        : const Color(0xFF0F172A),
-                    behavior: SnackBarBehavior.floating,
-                    dismissDirection: DismissDirection.horizontal,
-                    duration: const Duration(milliseconds: 2500),
-                  ),
-                );
-              }
-            },
-            child: Text(AppTheme.t("search_device")),
-          ),
-        ],
-      ),
     );
   }
 
@@ -302,11 +499,11 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
     }
     switch (noti['campaignType']?.toString()) {
       case 'NEW_DEVICE':
-        return 'Thiết bị mới';
+        return AppTheme.tr('Thiết bị mới', 'New Device');
       case 'PROMO_BANNER':
-        return 'Quảng cáo';
+        return AppTheme.tr('Quảng cáo', 'Promo');
       case 'CAMPAIGN':
-        return 'Chiến dịch';
+        return AppTheme.tr('Chiến dịch', 'Campaign');
       default:
         return '';
     }
@@ -482,7 +679,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
                         TextButton(
                           onPressed: () => Navigator.of(dlgCtx).pop(),
                           child: Text(
-                            'Đóng',
+                            AppTheme.tr('Đóng', 'Close'),
                             style: TextStyle(color: isDark ? AppTheme.textMuted : AppTheme.lightTextSecondary),
                           ),
                         ),
@@ -587,7 +784,10 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        "${_realNotifications.length} thông báo",
+                        AppTheme.tr(
+                          "${_realNotifications.length} thông báo",
+                          "${_realNotifications.length} items",
+                        ),
                         style: TextStyle(
                           color: isDark ? const Color(0xFF60A5FA) : AppTheme.brandBlue,
                           fontSize: 11,
@@ -614,7 +814,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          "Không có thông báo mới",
+                          AppTheme.tr("Không có thông báo mới", "No new notifications"),
                           style: TextStyle(
                             color: isDark
                                 ? Colors.white
@@ -1024,7 +1224,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
   // Khối thông tin người dùng, lời chào & thời gian dạng trong suốt trên nền app
   Widget _buildUserProfileAndControlCard(bool isDark) {
     final user = AuthService().currentUser;
-    final userName = user?.fullName ?? "Chủ nhà";
+    final userName = user?.fullName ?? AppTheme.tr("Chủ nhà", "Homeowner");
     final userProvince = user?.province ?? "Hà Nội";
     final cardBorder = Colors.white.withValues(alpha: isDark ? 0.16 : 0.26);
     final cardBg = isDark
@@ -1495,7 +1695,7 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    _formatCategoryTitle(cat.title),
+                    cat.localizedTitle(multiline: true),
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     softWrap: false,
@@ -1550,25 +1750,6 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
         ],
       ),
     );
-  }
-
-  // Định dạng tên danh mục để ngắt dòng đẹp mắt
-  String _formatCategoryTitle(String rawTitle) {
-    switch (rawTitle.toUpperCase().trim()) {
-      case "ENERGY MANAGE":
-        return "ENERGY\nMANAGE";
-      case "LIGHT & SWITCH":
-        return "LIGHT &\nSWITCH";
-      case "OTHERS CONTROL":
-        return "OTHERS\nCONTROL";
-      case "DATA ANALYTICS":
-        return "DATA\nANALYTICS";
-      case "CAMERA":
-      case "AI CAMERA":
-        return "CAMERA";
-      default:
-        return rawTitle;
-    }
   }
 
   IconData _getCategoryFallbackIcon(DeviceCategory category) {
@@ -1629,14 +1810,14 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
               ),
             ],
           ),
-          child: const Row(
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.close_rounded, color: Colors.white, size: 18),
-              SizedBox(width: 6),
+              const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
               Text(
-                "Thả để đóng",
-                style: TextStyle(
+                AppTheme.tr("Thả để đóng", "Drop to hide"),
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 11.5,
                   fontWeight: FontWeight.bold,
@@ -1690,7 +1871,10 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
               _isDraggingChat = false;
               _chatDragDistance = 0.0;
             });
-            AppToast.showInfo("Đã ẩn nút CSKH. Bạn có thể mở lại tại tab Tin nhắn.");
+            AppToast.showInfo(AppTheme.tr(
+              "Đã ẩn nút CSKH. Bạn có thể mở lại tại tab Tin nhắn.",
+              "Support shortcut hidden. You can reopen it in the Chat tab.",
+            ));
           } else {
             // Snap to nearest side edge (left or right)
             final snapX = (currentOffset.dx + 26 < screenSize.width / 2)

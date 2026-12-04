@@ -297,6 +297,58 @@ export class StoreRepository {
     }
   }
 
+  public async getOrdersByCustomer(userId: string, userPhone?: string): Promise<any[]> {
+    try {
+      await this.ensureTable();
+      const cleanPhone = (userPhone || '').replace(/[\s.-]/g, '');
+      const ordersRes = await this.client.query(
+        `SELECT * FROM orders
+         WHERE customer_id = $1
+            OR ($2 != '' AND REPLACE(REPLACE(REPLACE(COALESCE(customer_phone, ''), ' ', ''), '-', ''), '.', '') = $2)
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [userId, cleanPhone]
+      );
+      const orders = ordersRes.rows || [];
+      if (orders.length === 0) return [];
+
+      const orderIds = orders.map((o: any) => o.id);
+      const itemsRes = await this.client.query(
+        `SELECT * FROM order_items WHERE order_id = ANY($1::text[]) ORDER BY id ASC`,
+        [orderIds]
+      );
+      const itemsByOrder = new Map<string, any[]>();
+      for (const row of itemsRes.rows || []) {
+        const list = itemsByOrder.get(row.order_id) || [];
+        list.push({
+          productId: row.product_id,
+          productName: row.product_name,
+          unitPrice: Number(row.unit_price) || 0,
+          quantity: Number(row.quantity) || 1,
+          imageUrl: row.image_url || '',
+        });
+        itemsByOrder.set(row.order_id, list);
+      }
+
+      return orders.map((o: any) => ({
+        id: o.id,
+        customerId: o.customer_id,
+        customerName: o.customer_name,
+        customerPhone: o.customer_phone,
+        shippingAddress: o.shipping_address,
+        totalAmount: Number(o.total_amount) || 0,
+        status: o.status || 'PENDING',
+        notes: o.notes || '',
+        createdAt: o.created_at ? new Date(o.created_at).toISOString() : new Date().toISOString(),
+        updatedAt: o.updated_at ? new Date(o.updated_at).toISOString() : undefined,
+        items: itemsByOrder.get(o.id) || [],
+      }));
+    } catch (e: any) {
+      console.warn('[StoreRepository] getOrdersByCustomer error:', e.message);
+      return [];
+    }
+  }
+
   public async updateOrderStatus(id: string, status: string): Promise<boolean> {
     try {
       await this.client.query('UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2', [status, id]);

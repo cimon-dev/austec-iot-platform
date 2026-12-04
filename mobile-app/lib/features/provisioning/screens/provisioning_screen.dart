@@ -1083,7 +1083,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               color: textCol, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: Text("Ghép Nối Thiết Bị IoT",
+        title: Text(AppTheme.tr("Ghép Nối Thiết Bị IoT", "Pair IoT Device"),
             style: TextStyle(
                 color: textCol,
                 fontSize: 16,
@@ -1101,8 +1101,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text("THIẾT BỊ TÌM THẤY",
-                      style: TextStyle(
+                  Text(AppTheme.tr("THIẾT BỊ TÌM THẤY", "DISCOVERED DEVICES"),
+                      style: const TextStyle(
                           color: AppTheme.cyanAccent,
                           fontSize: 12,
                           fontWeight: FontWeight.bold)),
@@ -1127,7 +1127,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                         : const Icon(Icons.refresh,
                             size: 14, color: AppTheme.cyanAccent),
                     label: Text(
-                      _isScanning ? "Đang quét..." : "Quét lại",
+                      _isScanning
+                          ? AppTheme.tr("Đang quét...", "Scanning...")
+                          : AppTheme.tr("Quét lại", "Rescan"),
                       style: const TextStyle(
                           color: AppTheme.cyanAccent,
                           fontSize: 11,
@@ -1157,8 +1159,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                         child: Text(
                           _bleErrorMessage ??
                               (_isScanning
-                                  ? "Đang tìm thiết bị gần bạn..."
-                                  : "Chưa tìm thấy thiết bị nào. Hãy kiểm tra nguồn điện thiết bị."),
+                                  ? AppTheme.tr(
+                                      "Đang tìm thiết bị gần bạn...",
+                                      "Searching for nearby devices...",
+                                    )
+                                  : AppTheme.tr(
+                                      "Chưa tìm thấy thiết bị nào. Hãy kiểm tra nguồn điện thiết bị.",
+                                      "No devices found yet. Please check device power.",
+                                    )),
                           style: TextStyle(
                               color: _bleErrorMessage != null
                                   ? AppTheme.roseDanger
@@ -1224,8 +1232,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text("CẤU HÌNH MẠNG WI-FI",
-                      style: TextStyle(
+                  Text(AppTheme.tr("CẤU HÌNH MẠNG WI-FI", "WI-FI CONFIGURATION"),
+                      style: const TextStyle(
                           color: AppTheme.cyanAccent,
                           fontSize: 12,
                           fontWeight: FontWeight.bold)),
@@ -1241,14 +1249,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                             color: AppTheme.cyanAccent.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.qr_code_scanner_rounded,
+                              const Icon(Icons.qr_code_scanner_rounded,
                                   color: AppTheme.cyanAccent, size: 14),
-                              SizedBox(width: 4),
-                              Text("Quét QR Wi-Fi",
-                                  style: TextStyle(
+                              const SizedBox(width: 4),
+                              Text(AppTheme.tr("Quét QR Wi-Fi", "Scan QR"),
+                                  style: const TextStyle(
                                       color: AppTheme.cyanAccent,
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.bold)),
@@ -1274,8 +1282,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                                 : const Icon(Icons.wifi_find_rounded,
                                     color: AppTheme.cyanAccent, size: 14),
                             const SizedBox(width: 4),
-                            const Text("Lấy Wi-Fi máy",
-                                style: TextStyle(
+                            Text(AppTheme.tr("Lấy Wi-Fi máy", "Current Wi-Fi"),
+                                style: const TextStyle(
                                     color: AppTheme.cyanAccent,
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.bold)),
@@ -1301,7 +1309,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       controller: _ssidController,
                       style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
-                        labelText: "Tên mạng Wi-Fi (SSID)",
+                        labelText: AppTheme.tr("Tên mạng Wi-Fi (SSID)", "Wi-Fi Name (SSID)"),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 12),
@@ -1311,13 +1319,13 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              tooltip: "Quét mã QR Wi-Fi",
+                              tooltip: AppTheme.tr("Quét mã QR Wi-Fi", "Scan Wi-Fi QR"),
                               icon: const Icon(Icons.qr_code_scanner_rounded,
                                   color: AppTheme.cyanAccent, size: 19),
                               onPressed: _openWifiQrScanner,
                             ),
                             IconButton(
-                              tooltip: "Chọn mạng Wi-Fi",
+                              tooltip: AppTheme.tr("Chọn mạng Wi-Fi", "Select Wi-Fi network"),
                               icon: const Icon(Icons.arrow_drop_down,
                                   color: AppTheme.cyanAccent, size: 22),
                               onPressed: _openWifiPickerSheet,
@@ -1334,7 +1342,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       obscureText: _obscurePassword,
                       style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
-                        labelText: "Mật khẩu Wi-Fi",
+                        labelText: AppTheme.tr("Mật khẩu Wi-Fi", "Wi-Fi Password"),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 12),
@@ -1364,8 +1372,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text("VỊ TRÍ & TỌA ĐỘ LẮP ĐẶT",
-                      style: TextStyle(
+                  Text(AppTheme.tr("VỊ TRÍ & TỌA ĐỘ LẮP ĐẶT", "INSTALLATION LOCATION & GPS"),
+                      style: const TextStyle(
                           color: AppTheme.cyanAccent,
                           fontSize: 12,
                           fontWeight: FontWeight.bold)),
@@ -1387,8 +1395,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                             : const Icon(Icons.my_location,
                                 color: AppTheme.cyanAccent, size: 14),
                         const SizedBox(width: 4),
-                        const Text("Lấy GPS",
-                            style: TextStyle(
+                        Text(AppTheme.tr("Lấy GPS", "Get GPS"),
+                            style: const TextStyle(
                                 color: AppTheme.cyanAccent,
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.bold)),
@@ -1412,8 +1420,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       controller: _locationController,
                       style: TextStyle(color: textCol, fontSize: 13),
                       decoration: InputDecoration(
-                        labelText:
+                        labelText: AppTheme.tr(
                             "Khu vực lắp đặt (Tùy chọn - ví dụ: Cửa chính, Phòng khách)",
+                            "Room / Area (Optional - e.g., Main Gate, Living Room)"),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 12),
@@ -1430,7 +1439,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       style: TextStyle(
                           color: subCol, fontSize: 11.5),
                       decoration: InputDecoration(
-                        labelText: "Địa chỉ GPS tự động",
+                        labelText: AppTheme.tr("Địa chỉ GPS tự động", "Auto GPS Address"),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 12),
@@ -1460,9 +1469,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                   ),
                   onPressed: _runProvisioningPipeline,
                   icon: const Icon(Icons.bolt, size: 20),
-                  label: const Text("BẮT ĐẦU GHÉP NỐI THIẾT BỊ",
+                  label: Text(AppTheme.tr("BẮT ĐẦU GHÉP NỐI THIẾT BỊ", "START DEVICE PAIRING"),
                       style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                          const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                 ),
               ),
 
@@ -1485,7 +1494,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        "Đảm bảo thiết bị đã được cấp nguồn, điện thoại bật sẵn Bluetooth và ở gần thiết bị (< 5m). Mạng Wi-Fi cần hỗ trợ băng tần 2.4GHz.",
+                        AppTheme.tr(
+                          "Đảm bảo thiết bị đã được cấp nguồn, điện thoại bật sẵn Bluetooth và ở gần thiết bị (< 5m). Mạng Wi-Fi cần hỗ trợ băng tần 2.4GHz.",
+                          "Make sure the device is powered on, Bluetooth is enabled on your phone (< 5m away), and your Wi-Fi network supports 2.4GHz.",
+                        ),
                         style: TextStyle(
                           color: subCol,
                           fontSize: 11.5,

@@ -23,7 +23,7 @@ class CskhChatScreen extends StatelessWidget {
       id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
       type: 'CSKH',
       title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+      avatarUrl: '',
       lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
     );
 

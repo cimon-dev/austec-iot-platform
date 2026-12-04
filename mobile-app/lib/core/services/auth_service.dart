@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../models/user_model.dart';
 import '../constants/api_config.dart';
 import 'biometric_auth_service.dart';
@@ -349,6 +352,96 @@ class AuthService {
       );
     } catch (e) {
       return AuthResult(success: false, error: 'Lỗi đăng nhập Google: $e');
+    }
+  }
+
+  String _generateRandomNonce([int length = 32]) {
+    const charset = '0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._';
+    final random = Random.secure();
+    return List.generate(length, (_) => charset[random.nextInt(charset.length)]).join();
+  }
+
+  /// Đăng nhập / Đăng ký bằng Apple ID (Bắt buộc trên iOS theo Apple App Store Guideline 4.8)
+  Future<AuthResult> signInWithApple() async {
+    try {
+      final isAvailable = await SignInWithApple.isAvailable();
+      if (!isAvailable) {
+        return AuthResult(
+          success: false,
+          error: 'Thiết bị này không hỗ trợ Đăng nhập bằng Apple.',
+        );
+      }
+
+      final rawNonce = _generateRandomNonce();
+      final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
+
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+        nonce: hashedNonce,
+      );
+
+      final identityToken = credential.identityToken;
+      if (identityToken == null || identityToken.isEmpty) {
+        return AuthResult(
+          success: false,
+          error: 'Không lấy được mã xác thực từ Apple (identityToken).',
+        );
+      }
+
+      final fullNameParts = [
+        credential.givenName?.trim() ?? '',
+        credential.familyName?.trim() ?? '',
+      ].where((p) => p.isNotEmpty).toList();
+      final fullName = fullNameParts.join(' ');
+
+      final res = await http.post(
+        Uri.parse('$_baseUrl/api/auth/apple'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'identityToken': identityToken,
+          'rawNonce': rawNonce,
+          if (fullName.isNotEmpty) 'fullName': fullName,
+          if (credential.email != null && credential.email!.isNotEmpty)
+            'email': credential.email,
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data['success'] == true && data['token'] != null) {
+        final tokenStr = data['token'].toString();
+        final userObj = UserModel.fromJson(
+          Map<String, dynamic>.from(data['user'] as Map),
+          token: tokenStr,
+        );
+        IoTGatewayClient().clearAllDevices();
+        await _saveSession(tokenStr, userObj);
+        await BiometricAuthService().syncTokenIfEnabled(
+          token: tokenStr,
+          identifier: userObj.email,
+          displayName: userObj.fullName,
+        );
+        return AuthResult(
+          success: true,
+          message: data['isNewUser'] == true
+              ? 'Đăng ký & đăng nhập bằng Apple thành công!'
+              : (data['message']?.toString() ?? 'Đăng nhập bằng Apple thành công!'),
+          user: userObj,
+        );
+      }
+      return AuthResult(
+        success: false,
+        error: data['error']?.toString() ?? 'Xác thực Apple thất bại.',
+      );
+    } on SignInWithAppleAuthorizationException catch (e) {
+      if (e.code == AuthorizationErrorCode.canceled) {
+        return AuthResult(success: false, error: 'Bạn đã hủy đăng nhập bằng Apple.');
+      }
+      return AuthResult(success: false, error: 'Lỗi xác thực Apple: ${e.message}');
+    } catch (e) {
+      return AuthResult(success: false, error: 'Lỗi đăng nhập Apple: $e');
     }
   }
 

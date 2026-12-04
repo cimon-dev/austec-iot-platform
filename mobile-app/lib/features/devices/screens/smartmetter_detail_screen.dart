@@ -176,8 +176,11 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
     if (_isAckingFault) return;
     if (!_device.canPerformControl) {
       AppToast.showWarning(!_device.canControl
-          ? "Tài khoản của bạn chưa được cấp quyền thao tác"
-          : "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})");
+          ? AppTheme.tr("Tài khoản của bạn chưa được cấp quyền thao tác", "Your account does not have control permission")
+          : AppTheme.tr(
+              "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})",
+              "Outside control hours (${_device.accessStartTime} - ${_device.accessEndTime})",
+            ));
       return;
     }
 
@@ -191,21 +194,27 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
     if (!res.success) {
       AppToast.showError(res.message.isNotEmpty
           ? res.message
-          : "Không thể xác nhận lỗi. Thiết bị không phản hồi.");
+          : AppTheme.tr(
+              "Không thể xác nhận lỗi. Thiết bị không phản hồi.",
+              "Unable to acknowledge fault. Device did not respond.",
+            ));
       return;
     }
     setState(() {
       _syncProperties();
     });
-    AppToast.showSuccess("Đã xác nhận đã xem cảnh báo lỗi");
+    AppToast.showSuccess(AppTheme.tr("Đã xác nhận đã xem cảnh báo lỗi", "Fault alert acknowledged"));
   }
 
   Future<void> _setMeterPower(bool turnOn) async {
     if (_isBusy) return;
     if (!_device.canPerformControl) {
       AppToast.showWarning(!_device.canControl
-          ? "Tài khoản của bạn chưa được cấp quyền điều khiển"
-          : "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})");
+          ? AppTheme.tr("Tài khoản của bạn chưa được cấp quyền điều khiển", "Your account does not have control permission")
+          : AppTheme.tr(
+              "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})",
+              "Outside control hours (${_device.accessStartTime} - ${_device.accessEndTime})",
+            ));
       return;
     }
 
@@ -221,8 +230,8 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
       AppToast.showError(res.message.isNotEmpty
           ? res.message
           : (turnOn
-              ? "Không thể bật nguồn công tơ. Thiết bị không phản hồi."
-              : "Không thể ngắt nguồn công tơ. Thiết bị không phản hồi."));
+              ? AppTheme.tr("Không thể bật nguồn công tơ. Thiết bị không phản hồi.", "Failed to turn meter ON. Device did not respond.")
+              : AppTheme.tr("Không thể ngắt nguồn công tơ. Thiết bị không phản hồi.", "Failed to turn meter OFF. Device did not respond.")));
       return;
     }
 
@@ -232,9 +241,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
       _device.currentProperties['relay_status'] = turnOn ? 'ON' : 'OFF';
     });
     if (turnOn) {
-      AppToast.showSuccess("Đã bật nguồn công tơ điện");
+      AppToast.showSuccess(AppTheme.tr("Đã bật nguồn công tơ điện", "Meter power turned ON"));
     } else {
-      AppToast.showInfo("Đã ngắt nguồn công tơ điện");
+      AppToast.showInfo(AppTheme.tr("Đã ngắt nguồn công tơ điện", "Meter power turned OFF"));
     }
   }
 
@@ -291,7 +300,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
           if (_device.canViewHistory)
             IconButton(
               icon: const Icon(Icons.bar_chart_rounded, color: AppTheme.brandBlue, size: 22),
-              tooltip: "Biểu đồ tiêu thụ điện",
+              tooltip: AppTheme.tr("Biểu đồ tiêu thụ điện", "Energy chart"),
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -303,7 +312,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
           if (_device.canViewHistory)
             IconButton(
               icon: Icon(Icons.history_rounded, color: textCol, size: 21),
-              tooltip: "Lịch sử sự cố",
+              tooltip: AppTheme.tr("Lịch sử sự cố", "Fault history"),
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -315,12 +324,12 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
           if (_device.canConfig)
             IconButton(
               icon: Icon(Icons.settings_outlined, color: textCol, size: 20),
-              tooltip: "Cài đặt thông số",
+              tooltip: AppTheme.tr("Cài đặt thông số", "Settings"),
               onPressed: _openSettings,
             ),
           IconButton(
             icon: const Icon(Icons.headset_mic_outlined, color: AppTheme.cyanAccent, size: 20),
-            tooltip: "Hỗ trợ CSKH",
+            tooltip: AppTheme.tr("Hỗ trợ CSKH", "Support"),
             onPressed: _openSupportChat,
           ),
           const SizedBox(width: 4),
@@ -376,22 +385,24 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
   Widget _buildFaultAlertCard(bool isDark) {
     final List<String> faultChips = [];
     if (_hasLeakCurrent) {
-      faultChips.add("Rò điện chống giật");
+      faultChips.add(AppTheme.tr("Rò điện chống giật", "Earth Leakage Detected"));
     }
     if (_errVoltage >= 0) {
       final tag = _errVoltage > _maxVoltage
-          ? "Quá áp"
-          : (_errVoltage < _minVoltage ? "Thấp áp" : "Lỗi điện áp");
+          ? AppTheme.tr("Quá áp", "Over-voltage")
+          : (_errVoltage < _minVoltage
+              ? AppTheme.tr("Thấp áp", "Under-voltage")
+              : AppTheme.tr("Lỗi điện áp", "Voltage Fault"));
       faultChips.add("$tag: ${_errVoltage.toStringAsFixed(1)} V");
     }
     if (_errCurrent >= 0) {
-      faultChips.add("Quá dòng tải: ${_errCurrent.toStringAsFixed(2)} A");
+      faultChips.add("${AppTheme.tr("Quá dòng tải", "Over-current")}: ${_errCurrent.toStringAsFixed(2)} A");
     }
     if (_errPower >= 0) {
-      faultChips.add("Quá công suất: ${_errPower.toStringAsFixed(0)} W");
+      faultChips.add("${AppTheme.tr("Quá công suất", "Over-power")}: ${_errPower.toStringAsFixed(0)} W");
     }
     if (faultChips.isEmpty) {
-      faultChips.add("Sự cố bảo vệ điện");
+      faultChips.add(AppTheme.tr("Sự cố bảo vệ điện", "Electrical Protection Fault"));
     }
 
     return Container(
@@ -432,9 +443,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "CẢNH BÁO SỰ CỐ AN TOÀN ĐIỆN",
-                      style: TextStyle(
+                    Text(
+                      AppTheme.tr("CẢNH BÁO SỰ CỐ AN TOÀN ĐIỆN", "ELECTRICAL SAFETY ALERT"),
+                      style: const TextStyle(
                         color: AppTheme.crimsonDanger,
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
@@ -443,7 +454,10 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "Công tơ đã tự động ngắt nguồn điện để bảo vệ phụ tải.",
+                      AppTheme.tr(
+                        "Công tơ đã tự động ngắt nguồn điện để bảo vệ phụ tải.",
+                        "The meter automatically cut power to protect your load.",
+                      ),
                       style: TextStyle(
                         color: isDark ? Colors.white70 : const Color(0xFF7F1D1D),
                         fontSize: 11.5,
@@ -497,7 +511,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     )
                   : const Icon(Icons.verified_outlined, size: 18),
               label: Text(
-                _isAckingFault ? "ĐANG GỬI XÁC NHẬN..." : "XÁC NHẬN ĐÃ XEM LỖI",
+                _isAckingFault
+                    ? AppTheme.tr("ĐANG GỬI XÁC NHẬN...", "ACKNOWLEDGING...")
+                    : AppTheme.tr("XÁC NHẬN ĐÃ XEM LỖI", "ACKNOWLEDGE FAULT"),
                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 0.4),
               ),
             ),
@@ -569,8 +585,8 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     const SizedBox(width: 6),
                     Text(
                       _device.isOnline
-                          ? (_isStreaming ? "TRỰC TIẾP" : "TRỰC TUYẾN")
-                          : "BLE NGOẠI TUYẾN",
+                          ? (_isStreaming ? AppTheme.tr("TRỰC TIẾP", "LIVE") : AppTheme.tr("TRỰC TUYẾN", "ONLINE"))
+                          : AppTheme.tr("BLE NGOẠI TUYẾN", "BLE OFFLINE"),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 10,
@@ -602,7 +618,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      _hasLeakCurrent ? "PHÁT HIỆN RÒ ĐIỆN" : "AN TOÀN CHỐNG GIẬT",
+                      _hasLeakCurrent
+                          ? AppTheme.tr("PHÁT HIỆN RÒ ĐIỆN", "LEAKAGE DETECTED")
+                          : AppTheme.tr("AN TOÀN CHỐNG GIẬT", "ELCB PROTECTED"),
                       style: TextStyle(
                         color: _hasLeakCurrent ? const Color(0xFFFCA5A5) : const Color(0xFF6EE7B7),
                         fontSize: 10,
@@ -616,9 +634,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
           ),
 
           const SizedBox(height: 18),
-          const Text(
-            "TỔNG ĐIỆN NĂNG TIÊU THỤ",
-            style: TextStyle(
+          Text(
+            AppTheme.tr("TỔNG ĐIỆN NĂNG TIÊU THỤ", "TOTAL ENERGY CONSUMPTION"),
+            style: const TextStyle(
               color: Color(0xFF93C5FD),
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -667,9 +685,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        "Tiêu thụ hôm nay",
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                      Text(
+                        AppTheme.tr("Tiêu thụ hôm nay", "Today's usage"),
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -691,9 +709,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        "Trạng thái rơ-le",
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                      Text(
+                        AppTheme.tr("Trạng thái rơ-le", "Relay status"),
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                       ),
                       const SizedBox(height: 3),
                       Row(
@@ -706,7 +724,9 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              _isMeterOn ? "ĐANG CẤP ĐIỆN" : "ĐÃ NGẮT NGUỒN",
+                              _isMeterOn
+                                  ? AppTheme.tr("ĐANG CẤP ĐIỆN", "POWER ON")
+                                  : AppTheme.tr("ĐÃ NGẮT NGUỒN", "POWER OFF"),
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: _isMeterOn ? const Color(0xFF34D399) : const Color(0xFFF87171),
@@ -774,7 +794,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Nguồn điện công tơ",
+                        AppTheme.tr("Nguồn điện công tơ", "Meter Power Control"),
                         style: TextStyle(
                           color: textCol,
                           fontSize: 14,
@@ -784,8 +804,8 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                       const SizedBox(height: 2),
                       Text(
                         _isMeterOn
-                            ? "Đang cấp điện ổn định cho phụ tải"
-                            : "Rơ-le đã ngắt toàn bộ phụ tải an toàn",
+                            ? AppTheme.tr("Đang cấp điện ổn định cho phụ tải", "Supplying stable power to load")
+                            : AppTheme.tr("Rơ-le đã ngắt toàn bộ phụ tải an toàn", "Relay safely disconnected all load"),
                         style: TextStyle(color: subCol, fontSize: 11.5),
                       ),
                     ],
@@ -815,8 +835,14 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                 Expanded(
                   child: Text(
                     _device.isWithinAllowedSchedule
-                        ? "Tài khoản của bạn không có quyền bật/tắt nguồn công tơ"
-                        : "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})",
+                        ? AppTheme.tr(
+                            "Tài khoản của bạn không có quyền bật/tắt nguồn công tơ",
+                            "Your account cannot switch meter power",
+                          )
+                        : AppTheme.tr(
+                            "Ngoài khung giờ điều khiển (${_device.accessStartTime} - ${_device.accessEndTime})",
+                            "Outside control hours (${_device.accessStartTime} - ${_device.accessEndTime})",
+                          ),
                     style: const TextStyle(
                       color: AppTheme.amberWarning,
                       fontSize: 12,
@@ -852,7 +878,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 8),
           child: Text(
-            "THÔNG SỐ ĐO THỜI GIAN THỰC",
+            AppTheme.tr("THÔNG SỐ ĐO THỜI GIAN THỰC", "REAL-TIME TELEMETRY"),
             style: TextStyle(
               color: subCol,
               fontSize: 11.5,
@@ -866,7 +892,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
             Expanded(
               child: _buildMetricCard(
                 isDark: isDark,
-                title: "Điện áp",
+                title: AppTheme.tr("Điện áp", "Voltage"),
                 value: vVal.toStringAsFixed(1),
                 unit: "V",
                 subtitle: "${_minVoltage.toInt()} – ${_maxVoltage.toInt()} V",
@@ -881,10 +907,10 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
             Expanded(
               child: _buildMetricCard(
                 isDark: isDark,
-                title: "Dòng tải",
+                title: AppTheme.tr("Dòng tải", "Load Current"),
                 value: iVal.toStringAsFixed(2),
                 unit: "A",
-                subtitle: "Tối đa ${_maxCurrent.toStringAsFixed(1)} A",
+                subtitle: "${AppTheme.tr("Tối đa", "Max")} ${_maxCurrent.toStringAsFixed(1)} A",
                 icon: Icons.speed_rounded,
                 accentColor: barColorFor(iRatio, const Color(0xFFF59E0B)),
                 ratio: iRatio,
@@ -1061,11 +1087,11 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Công suất tức thời",
+                        AppTheme.tr("Công suất tức thời", "Instantaneous Power"),
                         style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.w700),
                       ),
                       Text(
-                        "Giới hạn bảo vệ: ${maxPowerW.toInt()} W",
+                        "${AppTheme.tr("Giới hạn bảo vệ", "Protection limit")}: ${maxPowerW.toInt()} W",
                         style: TextStyle(color: subCol, fontSize: 11),
                       ),
                     ],
@@ -1093,7 +1119,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
                     ],
                   ),
                   Text(
-                    "${(powerW / 1000).toStringAsFixed(2)} kW • $pct% tải",
+                    "${(powerW / 1000).toStringAsFixed(2)} kW • $pct% ${AppTheme.tr("tải", "load")}",
                     style: TextStyle(color: subCol, fontSize: 10.5, fontWeight: FontWeight.w600),
                   ),
                 ],
@@ -1127,7 +1153,7 @@ class _SmartMetterDetailScreenState extends State<SmartMetterDetailScreen>
       id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
       type: 'CSKH',
       title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+      avatarUrl: '',
       lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
     );
     Navigator.of(context).push(

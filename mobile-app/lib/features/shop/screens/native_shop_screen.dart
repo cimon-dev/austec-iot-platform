@@ -41,12 +41,44 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
     "Phụ Kiện",
   ];
 
-  final List<Map<String, String>> _ratingOptions = [
-    {"value": "ALL", "label": "Tất cả sao"},
-    {"value": "5", "label": "5 ★ Tuyệt đối"},
-    {"value": "4", "label": "Từ 4 ★ trở lên"},
-    {"value": "3", "label": "Từ 3 ★ trở lên"},
-  ];
+  String _localizedCategoryLabel(String cat) {
+    switch (cat) {
+      case "Tất cả danh mục":
+        return AppTheme.tr("Tất cả danh mục", "All Categories");
+      case "Cửa Cuốn":
+        return AppTheme.tr("Cửa Cuốn", "Roller Doors");
+      case "Khóa Masaru":
+        return AppTheme.tr("Khóa Masaru", "Masaru Locks");
+      case "Lưu Điện UPS":
+        return AppTheme.tr("Lưu Điện UPS", "UPS Backup");
+      case "Động Cơ & Bo Mạch":
+        return AppTheme.tr("Động Cơ & Bo Mạch", "Motors & Boards");
+      case "Cảm Biến & Camera":
+        return AppTheme.tr("Cảm Biến & Camera", "Sensors & Cameras");
+      case "Phụ Kiện":
+        return AppTheme.tr("Phụ Kiện", "Accessories");
+      default:
+        return cat;
+    }
+  }
+
+  List<Map<String, String>> get _ratingOptions => [
+        {"value": "ALL", "label": AppTheme.tr("Tất cả sao", "All ratings")},
+        {"value": "5", "label": AppTheme.tr("5 ★ Tuyệt đối", "5 ★ Perfect")},
+        {"value": "4", "label": AppTheme.tr("Từ 4 ★ trở lên", "4 ★ & up")},
+        {"value": "3", "label": AppTheme.tr("Từ 3 ★ trở lên", "3 ★ & up")},
+      ];
+
+  String _formatVnd(num amount) {
+    final s = amount.toInt().toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final revIdx = s.length - i;
+      buf.write(s[i]);
+      if (revIdx > 1 && revIdx % 3 == 1) buf.write('.');
+    }
+    return '${buf.toString()} đ';
+  }
 
   @override
   void initState() {
@@ -71,7 +103,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/shop/products'),
         headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 5));
+      ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -140,7 +172,10 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
         setState(() {
           _backendProducts = [];
           _isLoading = false;
-          _errorMessage = "Không thể tải danh sách sản phẩm từ máy chủ";
+          _errorMessage = AppTheme.tr(
+            "Không thể tải danh sách sản phẩm từ máy chủ",
+            "Unable to load products from server",
+          );
         });
       }
     } catch (e) {
@@ -148,7 +183,10 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
         setState(() {
           _backendProducts = [];
           _isLoading = false;
-          _errorMessage = "Lỗi kết nối máy chủ: $e";
+          _errorMessage = AppTheme.tr(
+            "Lỗi kết nối máy chủ. Vui lòng thử lại.",
+            "Server connection error. Please try again.",
+          );
         });
       }
     }
@@ -192,16 +230,22 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
       final cskhConv = ConversationItem(
         id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
         type: 'CSKH',
-        title: 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7',
-        avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-        lastMessage: 'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+        title: AppTheme.tr('HỖ TRỢ KỸ THUẬT & CSKH AUSTEC 24/7', 'AUSTEC 24/7 TECHNICAL SUPPORT'),
+        avatarUrl: '',
+        lastMessage: AppTheme.tr(
+          'Dạ em chào Quý khách! Kỹ thuật viên Austec đã sẵn sàng hỗ trợ trực tuyến 24/7.',
+          'Hello! Austec technical support is ready to assist you 24/7.',
+        ),
       );
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => ChatRoomScreen(
             conversation: cskhConv,
             initialDevice: chatDev,
-            initialPrompt: "Xin chào CSKH Austec! Tôi cần tư vấn và báo giá chi tiết về sản phẩm ${product.name}.",
+            initialPrompt: AppTheme.tr(
+              "Xin chào CSKH Austec! Tôi cần tư vấn và báo giá chi tiết về sản phẩm ${product.name}.",
+              "Hello Austec Support! I would like consultation and pricing details for ${product.name}.",
+            ),
           ),
         ),
       );
@@ -209,83 +253,407 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
   }
 
   Future<void> _handlePlaceOrder(ProductItem product) async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(
-        child: CircularProgressIndicator(color: AppTheme.cyanAccent),
-      ),
-    );
-
     final curUser = AuthService().currentUser;
-    final authToken = AuthService().token ?? '';
-    try {
-      final res = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/api/shop/orders'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $authToken',
-        },
-        body: jsonEncode({
-          'customerName': curUser?.fullName ?? 'Khách hàng',
-          'customerPhone': curUser?.phoneNumber ?? '0944 102 588',
-          'shippingAddress': curUser?.address ?? 'Hà Nội, Việt Nam',
-          'totalAmount': product.price,
-          'notes': 'Đặt mua từ Mobile App Austec Smart Life',
-          'items': [
-            {
-              'productId': product.id,
-              'productName': product.name,
-              'unitPrice': product.price,
-              'quantity': 1,
-              'imageUrl': product.imagePath,
-            }
-          ]
-        }),
-      ).timeout(const Duration(seconds: 4));
+    final nameCtrl = TextEditingController(text: curUser?.fullName ?? '');
+    final phoneCtrl = TextEditingController(text: curUser?.phoneNumber ?? '');
+    final addressCtrl = TextEditingController(
+      text: [
+        if (curUser?.address.trim().isNotEmpty == true) curUser!.address.trim(),
+        if (curUser?.province.trim().isNotEmpty == true) curUser!.province.trim(),
+      ].join(', '),
+    );
+    final noteCtrl = TextEditingController();
+    int quantity = 1;
+    bool isSubmitting = false;
+    String? formError;
 
-      if (mounted) Navigator.of(context).pop();
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (modalCtx, setModalState) {
+          final isDark = AppTheme.isDarkMode;
+          final bgCol = AppTheme.dynamicSurface;
+          final textCol = AppTheme.dynamicTextPrimary;
+          final subCol = AppTheme.dynamicTextSecondary;
+          final raisedCol = AppTheme.dynamicSurfaceRaised;
+          final borderCol = AppTheme.dynamicCardBorder;
+          final totalAmount = product.price * quantity;
 
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data['success'] == true && mounted) {
-          final orderId = data['order']?['id'] ?? 'ORD-${DateTime.now().millisecondsSinceEpoch}';
-          showDialog(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              backgroundColor: AppTheme.surface,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
-                children: [
-                  Icon(Icons.check_circle, color: AppTheme.emeraldSuccess),
-                  SizedBox(width: 8),
-                  Text("Đặt Hàng Thành Công", style: TextStyle(color: Colors.white, fontSize: 16)),
-                ],
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(modalCtx).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(modalCtx).size.height * 0.88,
               ),
-              content: Text(
-                "Đơn hàng mã $orderId đã được lưu vào hệ thống. Bạn có thể đánh giá thiết bị này sau khi nhận hàng!",
-                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+              decoration: BoxDecoration(
+                color: bgCol,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                border: Border(top: BorderSide(color: borderCol, width: 1.2)),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text("Xác Nhận", style: TextStyle(color: AppTheme.brandBlue, fontWeight: FontWeight.bold)),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: subCol.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          const Icon(Icons.shopping_bag_rounded, color: AppTheme.brandBlue, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              AppTheme.tr('Xác nhận thông tin đặt hàng', 'Confirm Order Details'),
+                              style: TextStyle(color: textCol, fontSize: 15.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.close_rounded, color: subCol, size: 20),
+                            onPressed: isSubmitting ? null : () => Navigator.of(modalCtx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: raisedCol,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: borderCol),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    product.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    product.formattedPrice,
+                                    style: const TextStyle(
+                                      color: AppTheme.brandBlue,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                IconButton(
+                                  icon: Icon(Icons.remove_circle_outline, color: subCol, size: 22),
+                                  onPressed: (isSubmitting || quantity <= 1)
+                                      ? null
+                                      : () => setModalState(() => quantity--),
+                                ),
+                                Text(
+                                  '$quantity',
+                                  style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.add_circle_outline, color: AppTheme.brandBlue, size: 22),
+                                  onPressed: (isSubmitting || quantity >= 99)
+                                      ? null
+                                      : () => setModalState(() => quantity++),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (formError != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.roseDanger.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            formError!,
+                            style: const TextStyle(color: AppTheme.roseDanger, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                      TextField(
+                        controller: nameCtrl,
+                        enabled: !isSubmitting,
+                        style: TextStyle(color: textCol, fontSize: 13.5),
+                        decoration: InputDecoration(
+                          labelText: AppTheme.tr('Họ và tên người nhận *', 'Recipient Name *'),
+                          prefixIcon: const Icon(Icons.person_outline, size: 18),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: phoneCtrl,
+                        enabled: !isSubmitting,
+                        keyboardType: TextInputType.phone,
+                        style: TextStyle(color: textCol, fontSize: 13.5),
+                        decoration: InputDecoration(
+                          labelText: AppTheme.tr('Số điện thoại liên hệ *', 'Contact Phone *'),
+                          prefixIcon: const Icon(Icons.phone_outlined, size: 18),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: addressCtrl,
+                        enabled: !isSubmitting,
+                        style: TextStyle(color: textCol, fontSize: 13.5),
+                        decoration: InputDecoration(
+                          labelText: AppTheme.tr('Địa chỉ giao hàng / lắp đặt *', 'Delivery / Installation Address *'),
+                          prefixIcon: const Icon(Icons.location_on_outlined, size: 18),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: noteCtrl,
+                        enabled: !isSubmitting,
+                        maxLines: 2,
+                        style: TextStyle(color: textCol, fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: AppTheme.tr('Ghi chú (tùy chọn)', 'Notes (optional)'),
+                          hintText: AppTheme.tr('Thời gian giao hàng, yêu cầu lắp đặt...', 'Preferred time, installation note...'),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            AppTheme.tr('Tổng tạm tính:', 'Estimated Total:'),
+                            style: TextStyle(color: subCol, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            _formatVnd(totalAmount),
+                            style: TextStyle(
+                              color: isDark ? const Color(0xFF60A5FA) : AppTheme.brandBlue,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        height: 46,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.brandBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: isSubmitting
+                              ? null
+                              : () async {
+                                  final cName = nameCtrl.text.trim();
+                                  final cPhone = phoneCtrl.text.trim();
+                                  final cAddr = addressCtrl.text.trim();
+                                  if (cName.isEmpty) {
+                                    setModalState(() => formError = AppTheme.tr(
+                                          'Vui lòng nhập họ tên người nhận.',
+                                          'Please enter recipient name.',
+                                        ));
+                                    return;
+                                  }
+                                  if (cPhone.replaceAll(RegExp(r'\D'), '').length < 9) {
+                                    setModalState(() => formError = AppTheme.tr(
+                                          'Vui lòng nhập số điện thoại hợp lệ (tối thiểu 9 số).',
+                                          'Please enter a valid phone number.',
+                                        ));
+                                    return;
+                                  }
+                                  if (cAddr.isEmpty) {
+                                    setModalState(() => formError = AppTheme.tr(
+                                          'Vui lòng nhập địa chỉ giao hàng / lắp đặt.',
+                                          'Please enter delivery address.',
+                                        ));
+                                    return;
+                                  }
+
+                                  setModalState(() {
+                                    isSubmitting = true;
+                                    formError = null;
+                                  });
+
+                                  final authToken = AuthService().token ?? '';
+                                  try {
+                                    final res = await http.post(
+                                      Uri.parse('${ApiConfig.baseUrl}/api/shop/orders'),
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                        'Authorization': 'Bearer $authToken',
+                                      },
+                                      body: jsonEncode({
+                                        'customerName': cName,
+                                        'customerPhone': cPhone,
+                                        'shippingAddress': cAddr,
+                                        'totalAmount': totalAmount,
+                                        'notes': noteCtrl.text.trim().isNotEmpty
+                                            ? noteCtrl.text.trim()
+                                            : 'Đặt mua từ ứng dụng Austec Green Technology',
+                                        'items': [
+                                          {
+                                            'productId': product.id,
+                                            'productName': product.name,
+                                            'unitPrice': product.price,
+                                            'quantity': quantity,
+                                            'imageUrl': product.imagePath,
+                                          }
+                                        ]
+                                      }),
+                                    ).timeout(const Duration(seconds: 20));
+
+                                    final data = res.body.isNotEmpty ? jsonDecode(res.body) : {};
+                                    if (res.statusCode >= 200 &&
+                                        res.statusCode < 300 &&
+                                        data is Map &&
+                                        data['success'] == true) {
+                                      final orderId = data['order']?['id']?.toString() ?? '';
+                                      if (modalCtx.mounted) Navigator.of(modalCtx).pop();
+                                      if (mounted) {
+                                        showDialog(
+                                          context: context,
+                                          builder: (dlgCtx) => AlertDialog(
+                                            backgroundColor: AppTheme.dynamicSurface,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(16),
+                                              side: BorderSide(color: AppTheme.dynamicCardBorder),
+                                            ),
+                                            title: Row(
+                                              children: [
+                                                const Icon(Icons.check_circle, color: AppTheme.emeraldSuccess),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: Text(
+                                                    AppTheme.tr('Đặt hàng thành công', 'Order Placed'),
+                                                    style: TextStyle(
+                                                      color: AppTheme.dynamicTextPrimary,
+                                                      fontSize: 16,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            content: Text(
+                                              AppTheme.tr(
+                                                'Đơn hàng mã $orderId đã được tiếp nhận. Nhân viên Austec sẽ liên hệ qua số $cPhone để xác nhận giao hàng & lắp đặt!',
+                                                'Order $orderId has been received. Austec staff will contact $cPhone to confirm delivery and installation!',
+                                              ),
+                                              style: TextStyle(
+                                                color: AppTheme.dynamicTextSecondary,
+                                                fontSize: 13,
+                                                height: 1.45,
+                                              ),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () {
+                                                  Navigator.of(dlgCtx).pop();
+                                                  _openMyOrdersSheet();
+                                                },
+                                                child: Text(
+                                                  AppTheme.tr('Xem đơn của tôi', 'View My Orders'),
+                                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                                ),
+                                              ),
+                                              ElevatedButton(
+                                                onPressed: () => Navigator.of(dlgCtx).pop(),
+                                                child: Text(AppTheme.tr('Đóng', 'Close')),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }
+                                      return;
+                                    }
+
+                                    final errMsg = (data is Map ? data['error']?.toString() : null) ??
+                                        AppTheme.tr(
+                                          'Không thể đặt hàng (HTTP ${res.statusCode}). Vui lòng thử lại.',
+                                          'Could not place order (HTTP ${res.statusCode}). Please try again.',
+                                        );
+                                    if (modalCtx.mounted) {
+                                      setModalState(() {
+                                        isSubmitting = false;
+                                        formError = errMsg;
+                                      });
+                                    }
+                                  } catch (_) {
+                                    if (modalCtx.mounted) {
+                                      setModalState(() {
+                                        isSubmitting = false;
+                                        formError = AppTheme.tr(
+                                          'Mất kết nối máy chủ khi gửi đơn hàng. Vui lòng kiểm tra mạng và thử lại.',
+                                          'Connection lost while placing order. Please check your network and retry.',
+                                        );
+                                      });
+                                    }
+                                  }
+                                },
+                          child: isSubmitting
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      AppTheme.tr('Đang gửi đơn hàng...', 'Submitting order...'),
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                    ),
+                                  ],
+                                )
+                              : Text(
+                                  AppTheme.tr('Xác nhận Đặt hàng', 'Place Order'),
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
           );
-          return;
-        }
-      }
-    } catch (_) {
-      if (mounted) Navigator.of(context).pop();
-    }
+        },
+      ),
+    );
+  }
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Đã lưu đơn hàng vào hệ thống Austec!")),
-      );
-    }
+  void _openMyOrdersSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MyOrdersBottomSheet(formatVnd: _formatVnd),
+    );
   }
 
   @override
@@ -342,7 +710,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            "Gian hàng thiết bị",
+                            AppTheme.tr("Gian hàng thiết bị", "Device Store"),
                             style: TextStyle(
                               color: textCol,
                               fontSize: 16,
@@ -350,19 +718,44 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                             ),
                           ),
                           Text(
-                            "Chính hãng Austec · Bảo hành điện tử",
+                            AppTheme.tr(
+                              "Chính hãng Austec · Bảo hành điện tử",
+                              "Genuine Austec · E-Warranty",
+                            ),
                             style: TextStyle(color: subTextCol, fontSize: 11),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh_rounded, color: AppTheme.brandBlue, size: 20),
-                    onPressed: _fetchProductsFromBackend,
-                    tooltip: "Làm mới",
-                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                    padding: EdgeInsets.zero,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        onPressed: _openMyOrdersSheet,
+                        icon: const Icon(Icons.receipt_long_rounded, size: 16, color: AppTheme.brandBlue),
+                        label: Text(
+                          AppTheme.tr("Đơn hàng", "Orders"),
+                          style: const TextStyle(
+                            color: AppTheme.brandBlue,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.refresh_rounded, color: AppTheme.brandBlue, size: 20),
+                        onPressed: _fetchProductsFromBackend,
+                        tooltip: AppTheme.tr("Làm mới", "Refresh"),
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        padding: EdgeInsets.zero,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -383,7 +776,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                   style: TextStyle(color: textCol, fontSize: 13),
                   onChanged: (val) => setState(() => _searchQuery = val),
                   decoration: InputDecoration(
-                    hintText: "Tìm sản phẩm, thiết bị...",
+                    hintText: AppTheme.tr("Tìm sản phẩm, thiết bị...", "Search products, devices..."),
                     hintStyle: TextStyle(color: subTextCol, fontSize: 12.5),
                     prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.brandBlue, size: 18),
                     prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
@@ -433,7 +826,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                           items: _categoryOptions.map((cat) {
                             return DropdownMenuItem<String>(
                               value: cat,
-                              child: Text(cat, overflow: TextOverflow.ellipsis),
+                              child: Text(_localizedCategoryLabel(cat), overflow: TextOverflow.ellipsis),
                             );
                           }).toList(),
                         ),
@@ -517,7 +910,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            "Đang tải sản phẩm từ hệ thống...",
+            AppTheme.tr("Đang tải sản phẩm từ hệ thống...", "Loading products..."),
             style: TextStyle(color: subTextCol, fontSize: 12),
           ),
         ],
@@ -535,7 +928,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
             Icon(Icons.wifi_off_rounded, color: subTextCol, size: 36),
             const SizedBox(height: 10),
             Text(
-              _errorMessage ?? "Không thể tải danh sách sản phẩm",
+              _errorMessage ?? AppTheme.tr("Không thể tải danh sách sản phẩm", "Could not load products"),
               textAlign: TextAlign.center,
               style: TextStyle(color: textCol, fontSize: 13),
             ),
@@ -547,7 +940,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               onPressed: _fetchProductsFromBackend,
-              child: const Text("Thử lại", style: TextStyle(fontSize: 12)),
+              child: Text(AppTheme.tr("Thử lại", "Retry"), style: const TextStyle(fontSize: 12)),
             ),
           ],
         ),
@@ -565,12 +958,12 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
             Icon(Icons.inventory_2_outlined, color: subTextCol, size: 36),
             const SizedBox(height: 10),
             Text(
-              "Không tìm thấy sản phẩm nào phù hợp",
+              AppTheme.tr("Không tìm thấy sản phẩm nào phù hợp", "No matching products found"),
               style: TextStyle(color: textCol, fontSize: 13, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
-              "Thử đổi từ khóa hoặc bộ lọc tìm kiếm",
+              AppTheme.tr("Thử đổi từ khóa hoặc bộ lọc tìm kiếm", "Try a different keyword or filter"),
               style: TextStyle(color: subTextCol, fontSize: 11),
             ),
             const SizedBox(height: 12),
@@ -583,7 +976,10 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                   _selectedRatingFilter = "ALL";
                 });
               },
-              child: const Text("Đặt lại bộ lọc", style: TextStyle(color: AppTheme.cyanAccent, fontSize: 12)),
+              child: Text(
+                AppTheme.tr("Đặt lại bộ lọc", "Reset Filters"),
+                style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12),
+              ),
             ),
           ],
         ),
@@ -709,7 +1105,7 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                         border: Border.all(color: AppTheme.brandBlue.withValues(alpha: 0.35)),
                       ),
                       child: Text(
-                        "Tư vấn",
+                        AppTheme.tr("Tư vấn", "Consult"),
                         style: TextStyle(
                           color: isDark ? const Color(0xFF93C5FD) : AppTheme.brandBlue,
                           fontSize: 11,
@@ -731,9 +1127,9 @@ class _NativeShopScreenState extends State<NativeShopScreen> {
                         color: AppTheme.brandBlue,
                         borderRadius: BorderRadius.circular(7),
                       ),
-                      child: const Text(
-                        "Chi tiết",
-                        style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      child: Text(
+                        AppTheme.t("details"),
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),
@@ -789,7 +1185,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/shop/products/${widget.product.id}/reviews?includeHidden=true'),
         headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -862,7 +1258,9 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  existing != null ? "Chỉnh Sửa Nhận Xét Của Bạn" : "Đánh Giá & Nhận Xét Thiết Bị",
+                  existing != null
+                      ? AppTheme.tr("Chỉnh Sửa Nhận Xét Của Bạn", "Edit Your Review")
+                      : AppTheme.tr("Đánh Giá & Nhận Xét Thiết Bị", "Rate & Review Product"),
                   style: TextStyle(color: textCol, fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 Text(
@@ -895,7 +1293,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                 ),
                 Center(
                   child: Text(
-                    "$rating / 5 sao",
+                    "$rating / 5 ${AppTheme.tr("sao", "stars")}",
                     style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -907,7 +1305,10 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                   maxLines: 3,
                   style: TextStyle(color: textCol, fontSize: 12.5),
                   decoration: InputDecoration(
-                    hintText: "Chia sẻ trải nghiệm vận hành thực tế của bạn...",
+                    hintText: AppTheme.tr(
+                      "Chia sẻ trải nghiệm vận hành thực tế của bạn...",
+                      "Share your real-world experience...",
+                    ),
                     hintStyle: TextStyle(color: subTextCol, fontSize: 11.5),
                     filled: true,
                     fillColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
@@ -923,7 +1324,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                   children: [
                     TextButton(
                       onPressed: isSubmitting ? null : () => Navigator.of(dialogCtx).pop(),
-                      child: Text("Hủy", style: TextStyle(color: subTextCol)),
+                      child: Text(AppTheme.t("cancel"), style: TextStyle(color: subTextCol)),
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton(
@@ -1006,7 +1407,12 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                             },
                       child: isSubmitting
                           ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : Text(existing != null ? "Lưu Cập Nhật" : "Gửi Đánh Giá", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                          : Text(
+                              existing != null
+                                  ? AppTheme.tr("Lưu Cập Nhật", "Save Update")
+                                  : AppTheme.tr("Gửi Đánh Giá", "Submit Review"),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                            ),
                     ),
                   ],
                 ),
@@ -1120,7 +1526,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
 
             // Highlights
             if (product.highlights.isNotEmpty) ...[
-              Text("Đặc điểm nổi bật:", style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(AppTheme.tr("Đặc điểm nổi bật:", "Highlights:"), style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               ...product.highlights.map(
                 (h) => Padding(
@@ -1140,7 +1546,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
 
             // Specs
             if (product.specs.isNotEmpty) ...[
-              Text("Thông số kỹ thuật:", style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(AppTheme.tr("Thông số kỹ thuật:", "Specifications:"), style: TextStyle(color: textCol, fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               ...product.specs.entries.map(
                 (entry) => Padding(
@@ -1171,7 +1577,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                       elevation: 0,
                     ),
                     icon: const Icon(Icons.shopping_bag_outlined, size: 16),
-                    label: const Text("Đặt Mua Ngay", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    label: Text(AppTheme.tr("Đặt Mua Ngay", "Order Now"), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                     onPressed: widget.onPlaceOrder,
                   ),
                 ),
@@ -1187,7 +1593,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: const Icon(Icons.support_agent_rounded, size: 16),
-                    label: const Text("Tư Vấn CSKH", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                    label: Text(AppTheme.tr("Tư Vấn CSKH", "Consult Support"), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
                     onPressed: widget.onConsult,
                   ),
                 ),
@@ -1214,7 +1620,10 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      "(${_stats?.totalReviews ?? _reviews.length} đánh giá)",
+                      AppTheme.tr(
+                        "(${_stats?.totalReviews ?? _reviews.length} đánh giá)",
+                        "(${_stats?.totalReviews ?? _reviews.length} reviews)",
+                      ),
                       style: TextStyle(color: subTextCol, fontSize: 11),
                     ),
                   ],
@@ -1242,7 +1651,9 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            _hasReviewed ? "Sửa nhận xét" : "Viết nhận xét",
+                            _hasReviewed
+                                ? AppTheme.tr("Sửa nhận xét", "Edit Review")
+                                : AppTheme.tr("Viết nhận xét", "Write Review"),
                             style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ],
@@ -1266,7 +1677,10 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        _reviewReason ?? "Chỉ người đã đặt mua hoặc sở hữu thiết bị mới được đánh giá.",
+                        _reviewReason ?? AppTheme.tr(
+                          "Chỉ người đã đặt mua hoặc sở hữu thiết bị mới được đánh giá.",
+                          "Only verified buyers or device owners can submit a review.",
+                        ),
                         style: TextStyle(color: subTextCol, fontSize: 10.5),
                       ),
                     ),
@@ -1294,7 +1708,10 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Text(
-                    "Chưa có nhận xét nào cho thiết bị này.",
+                    AppTheme.tr(
+                      "Chưa có nhận xét nào cho thiết bị này.",
+                      "No reviews yet for this product.",
+                    ),
                     style: TextStyle(color: subTextCol, fontSize: 11.5),
                   ),
                 ),
@@ -1335,7 +1752,7 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                isMyReview ? "${r.userName} (Bạn)" : r.userName,
+                                isMyReview ? "${r.userName}${AppTheme.tr(" (Bạn)", " (You)")}" : r.userName,
                                 style: TextStyle(color: textCol, fontSize: 11.5, fontWeight: FontWeight.bold),
                               ),
                               const SizedBox(width: 4),
@@ -1347,8 +1764,8 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    "✓ Đã mua",
-                                    style: TextStyle(color: AppTheme.emeraldSuccess, fontSize: 8.5, fontWeight: FontWeight.bold),
+                                    AppTheme.tr("✓ Đã mua", "✓ Verified"),
+                                    style: const TextStyle(color: AppTheme.emeraldSuccess, fontSize: 8.5, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                             ],
@@ -1364,9 +1781,9 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                                     child: Row(
                                       children: [
-                                        Icon(Icons.edit_outlined, size: 12, color: AppTheme.cyanAccent),
+                                        const Icon(Icons.edit_outlined, size: 12, color: AppTheme.cyanAccent),
                                         const SizedBox(width: 2),
-                                        Text("Sửa", style: TextStyle(color: AppTheme.cyanAccent, fontSize: 10)),
+                                        Text(AppTheme.tr("Sửa", "Edit"), style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 10)),
                                       ],
                                     ),
                                   ),
@@ -1436,6 +1853,269 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                   ),
                 );
               }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MyOrdersBottomSheet extends StatefulWidget {
+  final String Function(num amount) formatVnd;
+  const _MyOrdersBottomSheet({required this.formatVnd});
+
+  @override
+  State<_MyOrdersBottomSheet> createState() => _MyOrdersBottomSheetState();
+}
+
+class _MyOrdersBottomSheetState extends State<_MyOrdersBottomSheet> {
+  bool _isLoading = true;
+  String? _error;
+  List<Map<String, dynamic>> _orders = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrders();
+  }
+
+  Future<void> _loadOrders() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final token = AuthService().token ?? '';
+      final res = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/api/shop/orders/my'),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 15));
+
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data['success'] == true && data['orders'] is List) {
+          if (mounted) {
+            setState(() {
+              _orders = (data['orders'] as List)
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .toList();
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _error = AppTheme.tr('Không thể tải danh sách đơn hàng.', 'Unable to load orders.');
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _error = AppTheme.tr('Lỗi kết nối máy chủ.', 'Server connection error.');
+        });
+      }
+    }
+  }
+
+  (String, Color) _statusBadge(String raw) {
+    switch (raw.toUpperCase()) {
+      case 'CONFIRMED':
+      case 'PROCESSING':
+        return (AppTheme.tr('Đã xác nhận', 'Confirmed'), AppTheme.brandBlue);
+      case 'SHIPPING':
+      case 'SHIPPED':
+        return (AppTheme.tr('Đang giao', 'Shipping'), AppTheme.cyanAccent);
+      case 'COMPLETED':
+      case 'DELIVERED':
+        return (AppTheme.tr('Hoàn thành', 'Completed'), AppTheme.emeraldSuccess);
+      case 'CANCELLED':
+        return (AppTheme.tr('Đã hủy', 'Cancelled'), AppTheme.roseDanger);
+      default:
+        return (AppTheme.tr('Chờ xác nhận', 'Pending'), AppTheme.amberWarning);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bgCol = AppTheme.dynamicSurface;
+    final textCol = AppTheme.dynamicTextPrimary;
+    final subCol = AppTheme.dynamicTextSecondary;
+    final borderCol = AppTheme.dynamicCardBorder;
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.82),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      decoration: BoxDecoration(
+        color: bgCol,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: borderCol, width: 1.2)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: subCol.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.receipt_long_rounded, color: AppTheme.brandBlue, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    AppTheme.tr('Đơn hàng của tôi', 'My Orders'),
+                    style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded, color: AppTheme.brandBlue, size: 20),
+                  onPressed: _loadOrders,
+                ),
+                IconButton(
+                  icon: Icon(Icons.close_rounded, color: subCol, size: 20),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator(color: AppTheme.brandBlue))
+                  : _error != null
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_error!, style: TextStyle(color: subCol, fontSize: 13)),
+                              const SizedBox(height: 10),
+                              ElevatedButton(
+                                onPressed: _loadOrders,
+                                child: Text(AppTheme.tr('Thử lại', 'Retry')),
+                              ),
+                            ],
+                          ),
+                        )
+                      : _orders.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.shopping_bag_outlined,
+                                      size: 44, color: subCol.withValues(alpha: 0.5)),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    AppTheme.tr('Bạn chưa có đơn hàng nào', 'No orders yet'),
+                                    style: TextStyle(
+                                      color: textCol,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: _orders.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 10),
+                              itemBuilder: (_, idx) {
+                                final ord = _orders[idx];
+                                final badge = _statusBadge(ord['status']?.toString() ?? 'PENDING');
+                                final items = (ord['items'] is List) ? ord['items'] as List : [];
+                                final created = ord['createdAt']?.toString() ?? '';
+                                final dateStr = created.length >= 10 ? created.substring(0, 10) : created;
+
+                                return Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.dynamicSurfaceRaised,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: borderCol),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              ord['id']?.toString() ?? '',
+                                              style: const TextStyle(
+                                                color: AppTheme.brandBlue,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                                fontFamily: 'monospace',
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: badge.$2.withValues(alpha: 0.14),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              badge.$1,
+                                              style: TextStyle(
+                                                color: badge.$2,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      if (items.isNotEmpty)
+                                        ...items.map((it) => Padding(
+                                              padding: const EdgeInsets.only(bottom: 2),
+                                              child: Text(
+                                                '• ${it['productName'] ?? ''} × ${it['quantity'] ?? 1}',
+                                                style: TextStyle(
+                                                  color: textCol,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            )),
+                                      if (ord['shippingAddress']?.toString().isNotEmpty == true)
+                                        Text(
+                                          '${AppTheme.tr('Địa chỉ', 'Address')}: ${ord['shippingAddress']}',
+                                          style: TextStyle(color: subCol, fontSize: 11.5),
+                                        ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(dateStr, style: TextStyle(color: subCol, fontSize: 11)),
+                                          Text(
+                                            widget.formatVnd((ord['totalAmount'] as num?) ?? 0),
+                                            style: TextStyle(
+                                              color: textCol,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+            ),
           ],
         ),
       ),

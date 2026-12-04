@@ -34,6 +34,7 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
   List<MemberPermission> _currentMembers = [];
   List<SuggestedMember> _suggestedMembers = [];
   bool _isLoadingMembers = false;
+  bool _isGeneratingTransferOtp = false;
   String? _transferOtp;
 
   @override
@@ -198,31 +199,38 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
   }
 
   Future<void> _generateTransferOtp() async {
-    if (_selectedDevice == null) return;
+    if (_selectedDevice == null || _isGeneratingTransferOtp) return;
 
-    // Chức năng #6: Yêu cầu xác thực Step-up OTP (Gmail hoặc Zalo ZNS) của chủ sở hữu hiện tại
     final stepUpToken = await StepUpVerifySheet.show(
       context,
       purpose: 'TRANSFER_DEVICE',
-      title: 'Xác thực Chuyển giao quyền sở hữu',
-      warningDetail:
-          "Bạn đang tạo mã chuyển giao toàn bộ quyền Chủ sở hữu thiết bị '${_selectedDevice!.name}' (${_selectedDevice!.hardwareId}). Vui lòng xác thực OTP qua Gmail hoặc Zalo.",
+      title: AppTheme.tr('Xác thực Chuyển giao quyền sở hữu', 'Verify Ownership Transfer'),
+      warningDetail: AppTheme.tr(
+        "Bạn đang tạo mã chuyển giao toàn bộ quyền Chủ sở hữu thiết bị '${_selectedDevice!.name}' (${_selectedDevice!.hardwareId}). Vui lòng xác thực OTP qua Gmail hoặc Zalo.",
+        "You are creating an ownership transfer code for '${_selectedDevice!.name}' (${_selectedDevice!.hardwareId}). Verify via Gmail or Zalo OTP.",
+      ),
       isDanger: true,
     );
     if (stepUpToken == null || !mounted) return;
 
+    setState(() => _isGeneratingTransferOtp = true);
     final res = await _service.createTransferOtp(
       _selectedDevice!.hardwareId,
       stepUpToken: stepUpToken,
     );
     if (!mounted) return;
+    setState(() => _isGeneratingTransferOtp = false);
+
     if (res != null && res['otpCode'] != null) {
       setState(() => _transferOtp = res['otpCode'].toString());
       _showTransferOtpDialog();
     } else {
       AppToast.showWarning(
         res?['error']?.toString() ??
-            "Không thể tạo mã chuyển giao. Vui lòng kiểm tra lại quyền Chủ sở hữu.",
+            AppTheme.tr(
+              "Không thể tạo mã chuyển giao. Vui lòng kiểm tra lại quyền Chủ sở hữu.",
+              "Could not create transfer code. Please verify owner permission.",
+            ),
       );
     }
   }
@@ -284,52 +292,81 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
 
   void _openClaimDeviceDialog() {
     final controller = TextEditingController();
+    bool isClaiming = false;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.isDarkMode ? AppTheme.surface : Colors.white,
-        title: const Text("Tiếp Nhận Thiết Bị Bằng OTP", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text("Nhập mã OTP 6 chữ số do Chủ sở hữu cũ cung cấp để tiếp quản quyền sở hữu:"),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controller,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
-              decoration: const InputDecoration(
-                hintText: "000000",
-                counterText: "",
-                border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (dlgCtx, setDlgState) => AlertDialog(
+          backgroundColor: AppTheme.isDarkMode ? AppTheme.surface : Colors.white,
+          title: Text(
+            AppTheme.tr("Tiếp Nhận Thiết Bị Bằng OTP", "Claim Device via OTP"),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(AppTheme.tr(
+                "Nhập mã OTP 6 chữ số do Chủ sở hữu cũ cung cấp để tiếp quản quyền sở hữu:",
+                "Enter the 6-digit OTP provided by the previous owner to claim ownership:",
+              )),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                enabled: !isClaiming,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
+                decoration: const InputDecoration(
+                  hintText: "000000",
+                  counterText: "",
+                  border: OutlineInputBorder(),
+                ),
               ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isClaiming ? null : () => Navigator.of(dlgCtx).pop(),
+              child: Text(AppTheme.tr("Hủy", "Cancel")),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.emeraldSuccess, foregroundColor: Colors.white),
+              onPressed: isClaiming
+                  ? null
+                  : () async {
+                      final code = controller.text.trim();
+                      if (code.length < 6) return;
+                      setDlgState(() => isClaiming = true);
+                      final res = await _service.claimDeviceByOtp(code);
+                      if (dlgCtx.mounted) Navigator.of(dlgCtx).pop();
+                      if (mounted) {
+                        if (res != null && res['success'] == true) {
+                          AppToast.showSuccess(res['message'] ??
+                              AppTheme.tr(
+                                "Chúc mừng! Tiếp nhận quyền sở hữu thành công!",
+                                "Device ownership claimed successfully!",
+                              ));
+                          await _gateway.fetchDevicesFromBackend();
+                          _initDeviceList();
+                        } else {
+                          AppToast.showError(AppTheme.tr(
+                            "Mã OTP không hợp lệ hoặc đã hết hạn (15 phút)!",
+                            "Invalid or expired OTP code (15-min limit)!",
+                          ));
+                        }
+                      }
+                    },
+              child: isClaiming
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(AppTheme.tr("Xác nhận", "Confirm")),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text("Hủy")),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.emeraldSuccess, foregroundColor: Colors.white),
-            onPressed: () async {
-              final code = controller.text.trim();
-              if (code.length < 6) return;
-              Navigator.of(ctx).pop();
-              final res = await _service.claimDeviceByOtp(code);
-              if (mounted) {
-                if (res != null && res['success'] == true) {
-                  AppToast.showSuccess(res['message'] ?? "Chúc mừng! Tiếp nhận quyền sở hữu thành công!");
-                  await _gateway.fetchDevicesFromBackend();
-                  _initDeviceList();
-                } else {
-                  AppToast.showError("Mã OTP không hợp lệ hoặc đã hết hạn (15 phút)!");
-                }
-              }
-            },
-            child: const Text("Xác nhận"),
-          ),
-        ],
       ),
     );
   }
@@ -366,7 +403,10 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
               : const Border(
                   bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
                 ),
-          title: Text("Phân Quyền Thành Viên", style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold)),
+          title: Text(
+            AppTheme.tr("Phân Quyền Thành Viên", "Family Access Sharing"),
+            style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+          ),
           centerTitle: true,
         ),
         body: Center(
@@ -378,12 +418,15 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
                 Icon(Icons.family_restroom_rounded, size: 64, color: (isDark ? AppTheme.textMuted : Colors.grey).withValues(alpha: 0.5)),
                 const SizedBox(height: 16),
                 Text(
-                  "Chưa có thiết bị nào để chia sẻ",
+                  AppTheme.tr("Chưa có thiết bị nào để chia sẻ", "No devices available to share"),
                   style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  "Vui lòng kết nối hoặc thêm thiết bị trước khi phân quyền cho thành viên gia đình.",
+                  AppTheme.tr(
+                    "Vui lòng kết nối hoặc thêm thiết bị trước khi phân quyền cho thành viên gia đình.",
+                    "Please pair or add a device before sharing access with family members.",
+                  ),
                   style: TextStyle(color: isDark ? AppTheme.textMuted : AppTheme.lightTextSecondary, fontSize: 12),
                   textAlign: TextAlign.center,
                 ),
@@ -406,18 +449,21 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
             : const Border(
                 bottom: BorderSide(color: AppTheme.lightBorder, width: 1.0),
               ),
-        title: Text("Phân Quyền Thành Viên", style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text(
+          AppTheme.tr("Phân Quyền Thành Viên", "Family Access Sharing"),
+          style: TextStyle(color: textCol, fontSize: 16, fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
         actions: [
           IconButton(
             icon: const Icon(Icons.key_rounded, color: AppTheme.cyanAccent),
-            tooltip: "Tiếp nhận thiết bị bằng mã OTP",
+            tooltip: AppTheme.tr("Tiếp nhận thiết bị bằng mã OTP", "Claim device via OTP"),
             onPressed: _openClaimDeviceDialog,
           ),
           if (_selectedDevice?.isOwner == true)
             IconButton(
               icon: const Icon(Icons.person_add_alt_1_rounded, color: AppTheme.brandBlue),
-              tooltip: "Mời thành viên mới",
+              tooltip: AppTheme.tr("Mời thành viên mới", "Invite member"),
               onPressed: _openAddMemberModal,
             ),
         ],
@@ -429,7 +475,7 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
           children: [
             // Device Dropdown / Combobox
             Text(
-              "CHỌN THIẾT BỊ PHÂN QUYỀN",
+              AppTheme.tr("CHỌN THIẾT BỊ PHÂN QUYỀN", "SELECT DEVICE"),
               style: TextStyle(
                 color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
                 fontSize: 11,
@@ -490,7 +536,10 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text("THÀNH VIÊN CÓ QUYỀN", style: TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                Text(
+                  AppTheme.tr("THÀNH VIÊN CÓ QUYỀN", "AUTHORIZED MEMBERS"),
+                  style: const TextStyle(color: AppTheme.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
                 if (_isLoadingMembers)
                   const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyanAccent)),
               ],
@@ -498,7 +547,15 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
             const SizedBox(height: 10),
 
             if (_currentMembers.isEmpty && !_isLoadingMembers)
-              const Center(child: Padding(padding: EdgeInsets.all(20), child: Text("Chưa có thành viên nào", style: TextStyle(color: AppTheme.textMuted))))
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(
+                    AppTheme.tr("Chưa có thành viên nào", "No members yet"),
+                    style: const TextStyle(color: AppTheme.textMuted),
+                  ),
+                ),
+              )
             else
               ListView.separated(
                 shrinkWrap: true,
@@ -532,18 +589,40 @@ class _FamilySharingScreenState extends State<FamilySharingScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text("Chuyển Giao Quyền Sở Hữu", style: TextStyle(color: AppTheme.amberWarning, fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(
+                      AppTheme.tr("Chuyển Giao Quyền Sở Hữu", "Transfer Ownership"),
+                      style: const TextStyle(color: AppTheme.amberWarning, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
                     const SizedBox(height: 6),
-                    const Text("Tạo mã OTP chuyển nhượng thiết bị khi bán nhà hoặc bàn giao.", style: TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+                    Text(
+                      AppTheme.tr(
+                        "Tạo mã OTP chuyển nhượng thiết bị khi bán nhà hoặc bàn giao.",
+                        "Generate a transfer OTP when handing over this device to a new owner.",
+                      ),
+                      style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                    ),
                     const SizedBox(height: 10),
                     SizedBox(
                       width: double.infinity,
                       height: 38,
                       child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(foregroundColor: AppTheme.amberWarning, side: const BorderSide(color: AppTheme.amberWarning)),
-                        icon: const Icon(Icons.vpn_key_outlined, size: 15),
-                        label: const Text("Tạo Mã OTP Chuyển Nhượng"),
-                        onPressed: _generateTransferOtp,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.amberWarning,
+                          side: const BorderSide(color: AppTheme.amberWarning),
+                        ),
+                        icon: _isGeneratingTransferOtp
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.amberWarning),
+                              )
+                            : const Icon(Icons.vpn_key_outlined, size: 15),
+                        label: Text(
+                          _isGeneratingTransferOtp
+                              ? AppTheme.tr("Đang tạo mã...", "Generating...")
+                              : AppTheme.tr("Tạo Mã OTP Chuyển Nhượng", "Generate Transfer OTP"),
+                        ),
+                        onPressed: _isGeneratingTransferOtp ? null : _generateTransferOtp,
                       ),
                     ),
                   ],

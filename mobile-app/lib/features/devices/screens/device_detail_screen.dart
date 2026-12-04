@@ -64,7 +64,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
       final bytes = await _cameraPlayerKey.currentState?.captureFrameJpeg();
       if (!mounted) return;
       if (bytes == null || bytes.isEmpty) {
-        AppToast.showWarning("Luồng video chưa sẵn sàng. Vui lòng chờ camera hiển thị hình ảnh rồi chụp lại.");
+        AppToast.showWarning(AppTheme.tr(
+          "Luồng video chưa sẵn sàng. Vui lòng chờ camera hiển thị hình ảnh rồi chụp lại.",
+          "Video stream is not ready yet. Please wait for the frame to appear.",
+        ));
         return;
       }
 
@@ -87,7 +90,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
       if (!mounted) return;
 
       if (saveRes.success) {
-        AppToast.showSuccess("Đã lưu ảnh chụp vào kho ảnh thiết bị (${saveRes.savedPath ?? 'Pictures/Austec'})");
+        AppToast.showSuccess(AppTheme.tr(
+          "Đã lưu ảnh chụp vào kho ảnh thiết bị (${saveRes.savedPath ?? 'Pictures/Austec'})",
+          "Snapshot saved to photo library (${saveRes.savedPath ?? 'Austec'})",
+        ));
         // Ghi nhật ký chụp ảnh lên Backend (không ảnh hưởng luồng phát hiện tại)
         unawaited(
           _gateway.sendCommand(
@@ -97,7 +103,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           ),
         );
       } else {
-        AppToast.showError("Không thể lưu ảnh vào kho ảnh: ${saveRes.error ?? 'Lỗi hệ thống'}");
+        AppToast.showError(AppTheme.tr(
+          "Không thể lưu ảnh vào kho ảnh: ${saveRes.error ?? 'Lỗi hệ thống'}",
+          "Failed to save image to gallery: ${saveRes.error ?? 'System error'}",
+        ));
       }
     } finally {
       if (mounted) setState(() => _isCapturingPhoto = false);
@@ -189,7 +198,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           if (_device.canViewHistory)
             IconButton(
               icon: Icon(Icons.history_rounded, color: textCol, size: 20),
-              tooltip: "Xem lịch sử",
+              tooltip: AppTheme.tr("Xem lịch sử", "History"),
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(builder: (context) => DeviceHistoryScreen(device: _device)),
@@ -198,7 +207,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
           IconButton(
             icon: const Icon(Icons.support_agent_rounded, color: AppTheme.cyanAccent, size: 20),
-            tooltip: "Hỗ trợ CSKH",
+            tooltip: AppTheme.tr("Hỗ trợ CSKH", "Support"),
             onPressed: () {
               final chatDev = ChatDeviceItem(
                 isOwned: true,
@@ -211,7 +220,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 id: 'cskh-conv-${AuthService().currentUser?.id ?? "usr-default"}',
                 type: 'CSKH',
                 title: 'Hỗ trợ kỹ thuật Austec',
-                avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+                avatarUrl: '',
                 lastMessage: 'Kỹ thuật viên Austec sẵn sàng hỗ trợ.',
               );
               Navigator.of(context).push(
@@ -228,7 +237,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           if (_device.canConfig)
             IconButton(
               icon: Icon(Icons.settings_outlined, color: textCol, size: 20),
-              tooltip: "Cài đặt thiết bị",
+              tooltip: AppTheme.tr("Cài đặt thiết bị", "Device settings"),
               onPressed: () async {
                 final deleted = await Navigator.of(context).push(
                   MaterialPageRoute(builder: (context) => DeviceSettingsScreen(device: _device)),
@@ -340,7 +349,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isScheduleLimit ? "Ngoài khung giờ được phép điều khiển" : "Quyền điều khiển đã bị tạm khóa",
+                  isScheduleLimit
+                      ? AppTheme.tr("Ngoài khung giờ được phép điều khiển", "Outside allowed control hours")
+                      : AppTheme.tr("Quyền điều khiển đã bị tạm khóa", "Control permission paused"),
                   style: TextStyle(
                     color: isScheduleLimit ? AppTheme.amberWarning : const Color(0xFFEF4444),
                     fontWeight: FontWeight.bold,
@@ -350,8 +361,14 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 const SizedBox(height: 2),
                 Text(
                   isScheduleLimit
-                      ? "Chủ nhà chỉ cho phép điều khiển trong khung giờ ${_device.accessStartTime} - ${_device.accessEndTime}."
-                      : "Tài khoản của bạn là thành viên phụ và chưa được chủ nhà cấp quyền điều khiển thiết bị này.",
+                      ? AppTheme.tr(
+                          "Chủ nhà chỉ cho phép điều khiển trong khung giờ ${_device.accessStartTime} - ${_device.accessEndTime}.",
+                          "The owner allows control only between ${_device.accessStartTime} and ${_device.accessEndTime}.",
+                        )
+                      : AppTheme.tr(
+                          "Tài khoản của bạn là thành viên phụ và chưa được chủ nhà cấp quyền điều khiển thiết bị này.",
+                          "Your member account has not been granted control access for this device.",
+                        ),
                   style: TextStyle(
                     color: AppTheme.dynamicTextSecondary,
                     fontSize: 11.5,
@@ -396,7 +413,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "${_device.hardwareId} · BH: ${_device.warrantyUntil.length >= 10 ? _device.warrantyUntil.substring(0, 10) : _device.warrantyUntil}",
+                      "${_device.hardwareId} · ${AppTheme.tr("BH", "Warranty")}: ${_device.warrantyUntil.length >= 10 ? _device.warrantyUntil.substring(0, 10) : _device.warrantyUntil}",
                       style: AppTheme.tabular(
                         TextStyle(color: textSecondary, fontSize: 11, fontFamily: "monospace"),
                       ),
@@ -427,14 +444,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 borderRadius: BorderRadius.circular(AppRadius.inner),
                 border: Border.all(color: AppTheme.amberWarning.withValues(alpha: 0.3)),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 15),
-                  SizedBox(width: AppSpacing.sm),
+                  const Icon(Icons.bluetooth_audio_rounded, color: AppTheme.amberWarning, size: 15),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
-                      "Ngoại tuyến Wi-Fi · Điều khiển trực tiếp qua Bluetooth tầm gần",
-                      style: TextStyle(color: AppTheme.amberWarning, fontSize: 11.5, fontWeight: FontWeight.w500),
+                      AppTheme.tr(
+                        "Ngoại tuyến Wi-Fi · Điều khiển trực tiếp qua Bluetooth tầm gần",
+                        "Wi-Fi Offline · Direct Bluetooth control available",
+                      ),
+                      style: const TextStyle(color: AppTheme.amberWarning, fontSize: 11.5, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ],
@@ -977,7 +997,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
               const SizedBox(width: 8),
               Text(
-                isOn ? "ĐANG CẤP NGUỒN ĐIỆN (BẬT)" : "ĐÃ NGẮT NGUỒN ĐIỆN AN TOÀN (TẮT)",
+                isOn
+                    ? AppTheme.tr("ĐANG CẤP NGUỒN ĐIỆN (BẬT)", "POWER SUPPLY ACTIVE (ON)")
+                    : AppTheme.tr("ĐÃ NGẮT NGUỒN ĐIỆN AN TOÀN (TẮT)", "POWER SAFELY OFF"),
                 style: TextStyle(
                   color: switchColor,
                   fontSize: 12,
@@ -988,9 +1010,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
-            "Chạm vào công tắc gạt để Bật / Tắt nguồn điện",
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+          Text(
+            AppTheme.tr(
+              "Chạm vào công tắc gạt để Bật / Tắt nguồn điện",
+              "Tap the rocker switch to toggle power ON / OFF",
+            ),
+            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
           ),
         ],
       ),
@@ -1064,9 +1089,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        const Text(
-                          "NGOÀI KHUNG GIỜ ĐƯỢC PHÉP XEM",
-                          style: TextStyle(
+                        Text(
+                          AppTheme.tr(
+                            "NGOÀI KHUNG GIỜ ĐƯỢC PHÉP XEM",
+                            "OUTSIDE ALLOWED VIEWING HOURS",
+                          ),
+                          style: const TextStyle(
                             color: AppTheme.amberWarning,
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -1085,7 +1113,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          "Khung giờ cho phép: ${_device.accessStartTime} - ${_device.accessEndTime} (theo phân quyền của chủ nhà)",
+                          AppTheme.tr(
+                            "Khung giờ cho phép: ${_device.accessStartTime} - ${_device.accessEndTime} (theo phân quyền của chủ nhà)",
+                            "Allowed hours: ${_device.accessStartTime} - ${_device.accessEndTime} (set by owner)",
+                          ),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: AppTheme.textMuted,
@@ -1170,7 +1201,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     )
                   : const Icon(Icons.camera_alt_rounded, size: 20),
               label: Text(
-                _isCapturingPhoto ? "Đang chụp & lưu vào kho ảnh..." : "Chụp màn hình",
+                _isCapturingPhoto
+                    ? AppTheme.tr("Đang chụp & lưu vào kho ảnh...", "Capturing & saving to gallery...")
+                    : AppTheme.tr("Chụp màn hình", "Take Snapshot"),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ),
@@ -1279,15 +1312,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Đèn Flash chiếu sáng khi xem",
+                      AppTheme.tr("Đèn Flash chiếu sáng khi xem", "Flash LED When Viewing"),
                       style: TextStyle(color: textCol, fontSize: 12.5, fontWeight: FontWeight.bold),
                     ),
                     Text(
                       flashMode == 'ON'
-                          ? "Luôn bật khi mở xem"
+                          ? AppTheme.tr("Luôn bật khi mở xem", "Always ON while viewing")
                           : flashMode == 'OFF'
-                              ? "Luôn tắt khi mở xem"
-                              : (schedEnabled ? "Tự động mở: $scheduleSummary" : "Đã tắt lịch tự động"),
+                              ? AppTheme.tr("Luôn tắt khi mở xem", "Always OFF while viewing")
+                              : (schedEnabled
+                                  ? "${AppTheme.tr("Tự động mở", "Auto-on")}: $scheduleSummary"
+                                  : AppTheme.tr("Đã tắt lịch tự động", "Auto schedule disabled")),
                       style: TextStyle(color: subCol, fontSize: 11),
                     ),
                   ],
@@ -1295,7 +1330,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
               if (_device.canConfig)
                 IconButton(
-                  tooltip: "Quản lý khung giờ bật đèn",
+                  tooltip: AppTheme.tr("Quản lý khung giờ bật đèn", "Manage flash schedule"),
                   visualDensity: VisualDensity.compact,
                   icon: Icon(Icons.edit_calendar_rounded, color: AppTheme.brandBlue, size: 19),
                   onPressed: () async {
@@ -1313,11 +1348,11 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                modeChip('AUTO', 'Hẹn giờ'),
+                modeChip('AUTO', AppTheme.tr('Hẹn giờ', 'Scheduled')),
                 const SizedBox(width: 6),
-                modeChip('ON', 'Luôn bật'),
+                modeChip('ON', AppTheme.tr('Luôn bật', 'Always On')),
                 const SizedBox(width: 6),
-                modeChip('OFF', 'Luôn tắt'),
+                modeChip('OFF', AppTheme.tr('Luôn tắt', 'Always Off')),
               ],
             ),
           ],
@@ -1341,14 +1376,17 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildSensorBigMetric("Nhiệt Độ", "${_device.temperature.toStringAsFixed(1)}°C", Icons.thermostat, AppTheme.amberWarning),
-              _buildSensorBigMetric("Độ Ẩm", "${_device.humidity.toStringAsFixed(0)}%", Icons.water_drop, AppTheme.cyanAccent),
-              _buildSensorBigMetric("Không Khí", "AQI ${_device.airQualityAqi}", Icons.air, AppTheme.emeraldSuccess),
+              _buildSensorBigMetric(AppTheme.tr("Nhiệt Độ", "Temp"), "${_device.temperature.toStringAsFixed(1)}°C", Icons.thermostat, AppTheme.amberWarning),
+              _buildSensorBigMetric(AppTheme.tr("Độ Ẩm", "Humidity"), "${_device.humidity.toStringAsFixed(0)}%", Icons.water_drop, AppTheme.cyanAccent),
+              _buildSensorBigMetric(AppTheme.tr("Không Khí", "Air"), "AQI ${_device.airQualityAqi}", Icons.air, AppTheme.emeraldSuccess),
             ],
           ),
           const SizedBox(height: 14),
           Text(
-            "Mức pin trạm cảm biến: ${_device.batteryPercent}% • Tự động kích hoạt thông gió khi nồm ẩm",
+            AppTheme.tr(
+              "Mức pin trạm cảm biến: ${_device.batteryPercent}% • Tự động kích hoạt thông gió khi nồm ẩm",
+              "Sensor battery: ${_device.batteryPercent}% • Auto ventilation enabled",
+            ),
             style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11),
           ),
         ],
@@ -1500,7 +1538,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           ),
           const SizedBox(height: 12),
           Text(
-            _device.isLocked ? "CỬA ĐANG KHÓA AN TOÀN" : "CỬA ĐANG MỞ KHÓA",
+            _device.isLocked
+                ? AppTheme.tr("CỬA ĐANG KHÓA AN TOÀN", "DOOR SAFETY LOCKED")
+                : AppTheme.tr("CỬA ĐANG MỞ KHÓA", "DOOR UNLOCKED"),
             style: TextStyle(
               color: _device.isLocked ? const Color(0xFFEF4444) : const Color(0xFF10B981),
               fontSize: 13,
@@ -1509,7 +1549,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Text("Nhật ký: ${_device.lastUnlockUser}", style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
+          Text("${AppTheme.tr("Nhật ký", "Last event")}: ${_device.lastUnlockUser}", style: TextStyle(color: AppTheme.dynamicTextSecondary, fontSize: 11)),
         ],
       ),
     );

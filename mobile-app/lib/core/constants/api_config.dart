@@ -52,6 +52,15 @@ class ApiConfig {
   static int? runtimeMqttPort;
   static String? runtimeMediaMtxWebRtcBaseUrl;
   static String? runtimeMediaMtxHlsBaseUrl;
+  static String runtimeSupportHotline = '0984806086';
+  static String runtimeSupportEmail = 'austecgreentechnology@gmail.com';
+  static String runtimePrivacyUrl = 'https://austec-iot-platform.vercel.app/privacy';
+  static String runtimeTermsUrl = 'https://austec-iot-platform.vercel.app/terms';
+  static String runtimeDeleteAccountUrl = 'https://austec-iot-platform.vercel.app/delete-account';
+  static String runtimeGuideUrl = 'https://austec-iot-platform.vercel.app/guides';
+  static String runtimePlayStoreUrl =
+      'https://play.google.com/store/apps/details?id=vn.austec.smarthome.app';
+  static String runtimeAppStoreUrl = '';
   static DateTime? _runtimeFetchedAt;
 
   /// Nạp URL máy chủ & MediaMTX đã lưu từ SharedPreferences
@@ -100,6 +109,28 @@ class ApiConfig {
             if (hls.isNotEmpty) {
               runtimeMediaMtxHlsBaseUrl = hls.replaceAll(RegExp(r'/+$'), '');
             }
+          }
+          final support = data['support'];
+          if (support is Map) {
+            final hotline = support['hotline']?.toString().trim() ?? '';
+            final email = support['email']?.toString().trim() ?? '';
+            final privacy = support['privacyUrl']?.toString().trim() ?? '';
+            final terms = support['termsUrl']?.toString().trim() ?? '';
+            final deleteUrl = support['deleteAccountUrl']?.toString().trim() ?? '';
+            final guide = support['guideUrl']?.toString().trim() ?? '';
+            if (hotline.isNotEmpty) runtimeSupportHotline = hotline;
+            if (email.isNotEmpty) runtimeSupportEmail = email;
+            if (privacy.isNotEmpty) runtimePrivacyUrl = privacy;
+            if (terms.isNotEmpty) runtimeTermsUrl = terms;
+            if (deleteUrl.isNotEmpty) runtimeDeleteAccountUrl = deleteUrl;
+            if (guide.isNotEmpty) runtimeGuideUrl = guide;
+          }
+          final store = data['store'];
+          if (store is Map) {
+            final androidUrl = store['androidUrl']?.toString().trim() ?? '';
+            final iosUrl = store['iosUrl']?.toString().trim() ?? '';
+            if (androidUrl.isNotEmpty) runtimePlayStoreUrl = androidUrl;
+            if (iosUrl.isNotEmpty) runtimeAppStoreUrl = iosUrl;
           }
           _runtimeFetchedAt = DateTime.now();
         }
