@@ -1,4 +1,5 @@
 import { postgresClient, PostgresClient } from '../../core/database/postgres.client.js';
+import { computeHardwareExpiry, EXPIRING_SOON_DAYS } from '../../core/utils/hardware-expiry.js';
 import {
   DeviceGroupEntity,
   DeviceTypeEntity,
@@ -578,9 +579,24 @@ export class DevicesRepository {
         warranty: r.warranty_end_at || '12/2028',
         warrantyStartAt: r.warranty_start_at,
         warrantyEndAt: r.warranty_end_at || '12/2028',
-        subscriptionType: r.subscription_type || 'LIMITED',
-        subscriptionExpiresAt: r.subscription_expires_at || '2028-12-31T00:00:00.000Z',
-        subscriptionStatus: r.subscription_status || 'ACTIVE',
+        ...(() => {
+          const exp = computeHardwareExpiry({
+            subscriptionType: r.subscription_type,
+            subscriptionExpiresAt: r.subscription_expires_at,
+            subscriptionStatus: r.subscription_status,
+            warrantyEndAt: r.warranty_end_at,
+          });
+          return {
+            subscriptionType: exp.subscriptionType,
+            subscriptionExpiresAt: exp.subscriptionExpiresAt ?? undefined,
+            subscriptionStatus: exp.subscriptionStatus,
+            expiryState: exp.expiryState,
+            isPerpetual: exp.isPerpetual,
+            isExpired: exp.isExpired,
+            isExpiringSoon: exp.isExpiringSoon,
+            daysRemaining: exp.daysRemaining,
+          };
+        })(),
         address: r.address_display || 'Kho tổng Austec',
         addressDisplay: r.address_display || 'Kho tổng Austec',
         lat: r.location_lat != null ? parseFloat(r.location_lat) : 21.028511,
@@ -595,6 +611,175 @@ export class DevicesRepository {
       console.warn('[DevicesRepository] getDevices error:', e.message);
     }
     return { devices: [], total: 0 };
+  }
+
+  /**
+   * Danh sách thiết bị sắp hết hạn / đã hết hạn phần cứng kèm thông tin chi tiết chủ sở hữu cho CSKH
+   */
+  public async getExpiringDevicesForCskh(params: {
+    status?: string;
+    days?: number;
+    search?: string;
+  }): Promise<{
+    items: any[];
+    summary: {
+      expiredCount: number;
+      expiringSoonCount: number;
+      activeLimitedCount: number;
+      lifetimeCount: number;
+      totalAssigned: number;
+    };
+  }> {
+    const windowDays = Math.max(1, Number(params.days) || EXPIRING_SOON_DAYS);
+    const statusFilter = String(params.status || 'ATTENTION').toUpperCase();
+    const searchQ = String(params.search || '').trim().toLowerCase();
+
+    try {
+      const res = await this.client.query(`
+        SELECT di.id,
+               di.hardware_id,
+               di.custom_name,
+               di.device_type,
+               di.model_name,
+               di.is_online,
+               di.last_heartbeat,
+               di.address_display,
+               di.owner_id,
+               di.owner_name,
+               di.owner_phone,
+               di.warranty_start_at,
+               di.warranty_end_at,
+               di.subscription_type,
+               di.subscription_expires_at,
+               di.subscription_status,
+               di.created_at,
+               u.id AS user_id,
+               u.full_name AS user_full_name,
+               u.email AS user_email,
+               u.phone_number AS user_phone,
+               u.address AS user_address,
+               u.province AS user_province,
+               u.avatar_url AS user_avatar
+        FROM device_instances di
+        LEFT JOIN LATERAL (
+          SELECT id, full_name, email, phone_number, address, province, avatar_url
+          FROM users u
+          WHERE u.id = di.owner_id
+             OR (di.owner_id IS NOT NULL AND LOWER(u.email) = LOWER(di.owner_id))
+             OR (di.owner_phone IS NOT NULL AND di.owner_phone != '---' AND di.owner_phone != ''
+                 AND REPLACE(REPLACE(u.phone_number, ' ', ''), '.', '') = REPLACE(REPLACE(di.owner_phone, ' ', ''), '.', ''))
+          ORDER BY (u.id = di.owner_id) DESC,
+                   (di.owner_id IS NOT NULL AND LOWER(u.email) = LOWER(di.owner_id)) DESC
+          LIMIT 1
+        ) u ON TRUE
+        WHERE (di.owner_id IS NOT NULL AND di.owner_id != '')
+           OR (di.owner_name IS NOT NULL AND di.owner_name != 'Chưa gán' AND di.owner_name != '')
+        ORDER BY di.created_at DESC
+      `);
+
+      let expiredCount = 0;
+      let expiringSoonCount = 0;
+      let activeLimitedCount = 0;
+      let lifetimeCount = 0;
+
+      const allMapped = res.rows.map((r: any) => {
+        const exp = computeHardwareExpiry({
+          subscriptionType: r.subscription_type,
+          subscriptionExpiresAt: r.subscription_expires_at,
+          subscriptionStatus: r.subscription_status,
+          warrantyEndAt: r.warranty_end_at,
+        });
+        const isWithinCustomDays =
+          !exp.isPerpetual && !exp.isExpired && exp.daysRemaining !== null && exp.daysRemaining <= windowDays;
+        const effectiveState = exp.isPerpetual
+          ? 'LIFETIME'
+          : exp.isExpired
+            ? 'EXPIRED'
+            : isWithinCustomDays
+              ? 'EXPIRING_SOON'
+              : 'ACTIVE';
+
+        if (effectiveState === 'EXPIRED') expiredCount++;
+        else if (effectiveState === 'EXPIRING_SOON') expiringSoonCount++;
+        else if (effectiveState === 'LIFETIME') lifetimeCount++;
+        else activeLimitedCount++;
+
+        return {
+          id: r.id,
+          hardwareId: r.hardware_id,
+          deviceName: r.custom_name || r.model_name || r.hardware_id,
+          deviceType: r.device_type || 'Thiết bị Austec',
+          modelName: r.model_name || 'Austec Smart Device',
+          isOnline: Boolean(r.is_online),
+          lastHeartbeat: r.last_heartbeat || null,
+          addressDisplay: r.address_display || r.user_address || '',
+          ownerId: r.user_id || r.owner_id || null,
+          ownerName: r.user_full_name || r.owner_name || 'Khách hàng',
+          ownerPhone: r.user_phone || (r.owner_phone && r.owner_phone !== '---' ? r.owner_phone : '') || '',
+          ownerEmail: r.user_email || '',
+          ownerAddress: [r.user_address, r.user_province].filter(Boolean).join(', ') || r.address_display || '',
+          ownerAvatar: r.user_avatar || null,
+          warrantyEndAt: r.warranty_end_at || null,
+          subscriptionType: exp.subscriptionType,
+          subscriptionExpiresAt: exp.subscriptionExpiresAt,
+          subscriptionStatus: exp.subscriptionStatus,
+          expiryState: effectiveState,
+          isPerpetual: exp.isPerpetual,
+          isExpired: exp.isExpired,
+          isExpiringSoon: isWithinCustomDays,
+          daysRemaining: exp.daysRemaining,
+          createdAt: r.created_at || null,
+        };
+      });
+
+      let filtered = allMapped.filter((item: any) => {
+        if (statusFilter === 'EXPIRED') return item.expiryState === 'EXPIRED';
+        if (statusFilter === 'EXPIRING_SOON') return item.expiryState === 'EXPIRING_SOON';
+        if (statusFilter === 'ATTENTION') return item.expiryState === 'EXPIRED' || item.expiryState === 'EXPIRING_SOON';
+        if (statusFilter === 'LIMITED') return !item.isPerpetual;
+        return true;
+      });
+
+      if (searchQ) {
+        filtered = filtered.filter((item: any) =>
+          [
+            item.hardwareId,
+            item.deviceName,
+            item.deviceType,
+            item.ownerName,
+            item.ownerPhone,
+            item.ownerEmail,
+            item.ownerAddress,
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(searchQ)
+        );
+      }
+
+      filtered.sort((a: any, b: any) => {
+        const da = a.daysRemaining === null ? 999999 : a.daysRemaining;
+        const db = b.daysRemaining === null ? 999999 : b.daysRemaining;
+        return da - db;
+      });
+
+      return {
+        items: filtered,
+        summary: {
+          expiredCount,
+          expiringSoonCount,
+          activeLimitedCount,
+          lifetimeCount,
+          totalAssigned: allMapped.length,
+        },
+      };
+    } catch (e: any) {
+      console.warn('[DevicesRepository] getExpiringDevicesForCskh error:', e.message);
+      return {
+        items: [],
+        summary: { expiredCount: 0, expiringSoonCount: 0, activeLimitedCount: 0, lifetimeCount: 0, totalAssigned: 0 },
+      };
+    }
   }
 
   public async createDevice(data: any): Promise<any> {

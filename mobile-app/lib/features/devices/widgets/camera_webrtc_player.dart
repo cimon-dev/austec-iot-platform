@@ -512,10 +512,14 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
 
     final parsed = Uri.tryParse(rawWebRtcUrl);
     if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) {
+      debugPrint('[CameraWebRtcPlayer] Invalid WebRTC URL: "$rawWebRtcUrl"');
       setState(() {
         _isLoading = false;
         _controller = null;
-        _errorMessage = 'URL endpoints.webrtc không hợp lệ: "$rawWebRtcUrl"';
+        _errorMessage = AppTheme.tr(
+          'Không thể mở luồng camera. Vui lòng thử lại.',
+          'Unable to open camera stream. Please try again.',
+        );
       });
       return;
     }
@@ -531,9 +535,13 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
     );
 
     if (kIsWeb) {
+      debugPrint('[CameraWebRtcPlayer] Web platform unsupported for embedded player: $playerUri');
       setState(() {
         _isLoading = false;
-        _errorMessage = 'WebRTC player tích hợp hỗ trợ Android/iOS. Mở trực tiếp: $playerUri';
+        _errorMessage = AppTheme.tr(
+          'Trình phát camera trực tiếp hỗ trợ trên điện thoại.',
+          'Live camera player is supported on mobile devices.',
+        );
       });
       return;
     }
@@ -837,10 +845,13 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
           },
           onWebResourceError: (WebResourceError error) {
             if (error.isForMainFrame != true || !mounted) return;
+            debugPrint('[CameraWebRtcPlayer] Resource error (${playerUri.host}:${playerUri.port}): ${error.description}');
             setState(() {
               _isLoading = false;
-              _errorMessage =
-                  'Không kết nối được MediaMTX (${playerUri.host}:${playerUri.port}): ${error.description}';
+              _errorMessage = AppTheme.tr(
+                'Không thể kết nối camera. Vui lòng kiểm tra camera đang bật và thử lại.',
+                'Unable to connect to camera. Please ensure the camera is powered on and try again.',
+              );
             });
           },
           onHttpError: (HttpResponseError error) {
@@ -852,9 +863,13 @@ class CameraWebRtcPlayerState extends State<CameraWebRtcPlayer> {
             if (!isMainDoc || !mounted) return;
             final code = error.response?.statusCode ?? 0;
             if (code >= 400) {
+              debugPrint('[CameraWebRtcPlayer] HTTP $code at $playerUri');
               setState(() {
                 _isLoading = false;
-                _errorMessage = 'MediaMTX trả về HTTP $code tại $playerUri';
+                _errorMessage = AppTheme.tr(
+                  'Camera chưa sẵn sàng phát hình. Vui lòng thử lại sau giây lát.',
+                  'Camera stream is not ready yet. Please try again shortly.',
+                );
               });
             }
           },

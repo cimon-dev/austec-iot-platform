@@ -13,12 +13,15 @@ class ChatBubble extends StatefulWidget {
   final ChatMessageModel message;
   final bool showAvatar;
   final bool showSenderName;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
   final bool isHighlighted;
   final VoidCallback? onReply;
   final Function(String emoji)? onReact;
   final VoidCallback? onTogglePin;
   final VoidCallback? onForward;
   final VoidCallback? onRecall;
+  final VoidCallback? onReport;
   final Function(int replyToId)? onTapReplyQuote;
   final Function(ChatAttachment attachment)? onTapImage;
 
@@ -27,12 +30,15 @@ class ChatBubble extends StatefulWidget {
     required this.message,
     this.showAvatar = true,
     this.showSenderName = true,
+    this.isFirstInGroup = true,
+    this.isLastInGroup = true,
     this.isHighlighted = false,
     this.onReply,
     this.onReact,
     this.onTogglePin,
     this.onForward,
     this.onRecall,
+    this.onReport,
     this.onTapReplyQuote,
     this.onTapImage,
   });
@@ -44,8 +50,21 @@ class ChatBubble extends StatefulWidget {
 class _ChatBubbleState extends State<ChatBubble> {
   double _dragDx = 0;
   bool _hapticTriggered = false;
+  bool _showManualTime = false;
+  bool _showHeartPulse = false;
 
   static const double _replyThreshold = 52;
+
+  void _handleDoubleTapReact() {
+    final msg = widget.message;
+    if (msg.isSystem || msg.isRecalled || widget.onReact == null || msg.numericId == null) return;
+    HapticFeedback.lightImpact();
+    widget.onReact?.call('❤️');
+    setState(() => _showHeartPulse = true);
+    Future.delayed(const Duration(milliseconds: 520), () {
+      if (mounted) setState(() => _showHeartPulse = false);
+    });
+  }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
     if (widget.message.isSystem || widget.message.isRecalled || widget.onReply == null) return;
@@ -151,9 +170,11 @@ class _ChatBubbleState extends State<ChatBubble> {
                   const SizedBox(height: 14),
                 ],
 
-                // Action grid
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                // Action grid (Wrap so 5-6 actions never overflow small iPhones)
+                Wrap(
+                  alignment: WrapAlignment.spaceEvenly,
+                  spacing: 6,
+                  runSpacing: 8,
                   children: [
                     if (widget.onReply != null)
                       _buildSheetAction(
@@ -224,6 +245,18 @@ class _ChatBubbleState extends State<ChatBubble> {
                           widget.onRecall?.call();
                         },
                       ),
+                    if (!msg.isMe && widget.onReport != null && msg.numericId != null)
+                      _buildSheetAction(
+                        icon: Icons.flag_rounded,
+                        label: AppTheme.tr('Báo cáo', 'Report'),
+                        color: AppTheme.roseDanger,
+                        textCol: AppTheme.roseDanger,
+                        raised: AppTheme.roseDanger.withValues(alpha: 0.12),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          widget.onReport?.call();
+                        },
+                      ),
                   ],
                 ),
               ],
@@ -281,11 +314,8 @@ class _ChatBubbleState extends State<ChatBubble> {
     final isDark = AppTheme.isDarkMode;
     final bubbleColor = isMe
         ? (isDark ? const Color(0xFF1D4ED8) : const Color(0xFF0068FF))
-        : (isDark ? const Color(0xFF1B2332) : Colors.white);
+        : (isDark ? const Color(0xFF1E2738) : Colors.white);
     final bubbleTextCol = isMe ? Colors.white : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A));
-    final bubbleBorder = isMe
-        ? Colors.transparent
-        : (isDark ? const Color(0xFF283244) : const Color(0xFFE2EAF4));
     final timeCol = isMe
         ? Colors.white.withValues(alpha: 0.78)
         : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
@@ -294,6 +324,17 @@ class _ChatBubbleState extends State<ChatBubble> {
     final imageAtts = msg.attachments.where((a) => a.mediaType == 'image').toList();
     final otherAtts = msg.attachments.where((a) => a.mediaType != 'image').toList();
     final isPureSticker = msg.isSticker && !msg.isRecalled;
+    final showFooterTime = widget.isLastInGroup || msg.isPinned || msg.isSending || _showManualTime;
+
+    // Clustered Messenger/Zalo bubble corners
+    final topLeftR = isMe ? 19.0 : (widget.isFirstInGroup ? 19.0 : 6.0);
+    final topRightR = isMe ? (widget.isFirstInGroup ? 19.0 : 6.0) : 19.0;
+    final bottomLeftR = isMe
+        ? 19.0
+        : (widget.isLastInGroup ? (widget.isFirstInGroup ? 6.0 : 19.0) : 6.0);
+    final bottomRightR = isMe
+        ? (widget.isLastInGroup ? (widget.isFirstInGroup ? 6.0 : 19.0) : 6.0)
+        : 19.0;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 350),
@@ -301,8 +342,8 @@ class _ChatBubbleState extends State<ChatBubble> {
           ? const Color(0xFF0068FF).withValues(alpha: isDark ? 0.22 : 0.14)
           : Colors.transparent,
       padding: EdgeInsets.only(
-        top: widget.showSenderName ? 6 : 2,
-        bottom: hasReactions ? 14 : 2,
+        top: widget.isFirstInGroup ? (widget.showSenderName ? 7 : 5) : 1.5,
+        bottom: hasReactions ? 14 : (widget.isLastInGroup ? 4 : 1.5),
         left: 10,
         right: 10,
       ),
@@ -310,6 +351,12 @@ class _ChatBubbleState extends State<ChatBubble> {
         onHorizontalDragUpdate: _onHorizontalDragUpdate,
         onHorizontalDragEnd: _onHorizontalDragEnd,
         onLongPress: _showMessageActionSheet,
+        onDoubleTap: _handleDoubleTapReact,
+        onTap: () {
+          if (!msg.isRecalled && !widget.isLastInGroup) {
+            setState(() => _showManualTime = !_showManualTime);
+          }
+        },
         child: Stack(
           alignment: Alignment.centerLeft,
           children: [
@@ -380,25 +427,33 @@ class _ChatBubbleState extends State<ChatBubble> {
                                   maxWidth: MediaQuery.of(context).size.width * 0.76,
                                 ),
                                 padding: EdgeInsets.fromLTRB(
-                                  imageAtts.isNotEmpty && msg.content.isEmpty && msg.replySnapshot == null ? 4 : 12,
+                                  imageAtts.isNotEmpty && msg.content.isEmpty && msg.replySnapshot == null ? 4 : 13,
                                   imageAtts.isNotEmpty && msg.content.isEmpty && msg.replySnapshot == null ? 4 : 9,
-                                  imageAtts.isNotEmpty && msg.content.isEmpty && msg.replySnapshot == null ? 4 : 12,
-                                  7,
+                                  imageAtts.isNotEmpty && msg.content.isEmpty && msg.replySnapshot == null ? 4 : 13,
+                                  showFooterTime ? 7 : 9,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: bubbleColor,
+                                  color: isMe ? null : bubbleColor,
+                                  gradient: isMe
+                                      ? LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: isDark
+                                              ? const [Color(0xFF2563EB), Color(0xFF1D4ED8)]
+                                              : const [Color(0xFF0084FF), Color(0xFF0068FF)],
+                                        )
+                                      : null,
                                   borderRadius: BorderRadius.only(
-                                    topLeft: const Radius.circular(18),
-                                    topRight: const Radius.circular(18),
-                                    bottomLeft: Radius.circular(isMe ? 18 : (widget.showAvatar ? 4 : 18)),
-                                    bottomRight: Radius.circular(isMe ? (widget.showAvatar ? 4 : 18) : 18),
+                                    topLeft: Radius.circular(topLeftR),
+                                    topRight: Radius.circular(topRightR),
+                                    bottomLeft: Radius.circular(bottomLeftR),
+                                    bottomRight: Radius.circular(bottomRightR),
                                   ),
-                                  border: isMe ? null : Border.all(color: bubbleBorder, width: 1),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.04),
+                                      color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.05),
                                       blurRadius: 6,
-                                      offset: const Offset(0, 2),
+                                      offset: const Offset(0, 1.5),
                                     ),
                                   ],
                                 ),
@@ -467,38 +522,54 @@ class _ChatBubbleState extends State<ChatBubble> {
                                     ],
 
                                     // Footer: pinned indicator + time + status
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (msg.isPinned) ...[
-                                          Icon(
-                                            Icons.push_pin_rounded,
-                                            size: 10.5,
-                                            color: isMe ? Colors.amberAccent : const Color(0xFFF59E0B),
+                                    if (showFooterTime) ...[
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (msg.isPinned) ...[
+                                            Icon(
+                                              Icons.push_pin_rounded,
+                                              size: 10.5,
+                                              color: isMe ? Colors.amberAccent : const Color(0xFFF59E0B),
+                                            ),
+                                            const SizedBox(width: 3),
+                                          ],
+                                          Text(
+                                            msg.timeFormatted,
+                                            style: TextStyle(color: timeCol, fontSize: 10),
                                           ),
-                                          const SizedBox(width: 3),
+                                          if (isMe) ...[
+                                            const SizedBox(width: 4),
+                                            msg.isSending
+                                                ? const SizedBox(
+                                                    width: 10,
+                                                    height: 10,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 1.5,
+                                                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+                                                    ),
+                                                  )
+                                                : const Icon(Icons.done_all_rounded, color: Colors.white70, size: 13),
+                                          ],
                                         ],
-                                        Text(
-                                          msg.timeFormatted,
-                                          style: TextStyle(color: timeCol, fontSize: 10),
-                                        ),
-                                        if (isMe) ...[
-                                          const SizedBox(width: 4),
-                                          msg.isSending
-                                              ? const SizedBox(
-                                                  width: 10,
-                                                  height: 10,
-                                                  child: CircularProgressIndicator(
-                                                    strokeWidth: 1.5,
-                                                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
-                                                  ),
-                                                )
-                                              : const Icon(Icons.done_all_rounded, color: Colors.white70, size: 13),
-                                        ],
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ],
+                                ),
+                              ),
+
+                            // Double-tap heart pop pulse
+                            if (_showHeartPulse)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: _showHeartPulse ? 1.25 : 0.5,
+                                      duration: const Duration(milliseconds: 220),
+                                      child: const Text('❤️', style: TextStyle(fontSize: 30)),
+                                    ),
+                                  ),
                                 ),
                               ),
 

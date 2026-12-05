@@ -1402,10 +1402,10 @@ class IoTGatewayClient {
       warrantyCode: (d['warrantyCode'] ??
               'EW-${hwId.replaceAll('-', '').toUpperCase()}-24M')
           .toString(),
-      subscriptionType: (d['subscriptionType'] ?? 'LIMITED').toString(),
+      subscriptionType: (d['subscriptionType'] ?? d['subscription_type'] ?? 'LIMITED').toString(),
       subscriptionExpiresAt:
-          (d['subscriptionExpiresAt'] ?? '2028-10-23').toString(),
-      subscriptionStatus: (d['subscriptionStatus'] ?? 'ACTIVE').toString(),
+          (d['subscriptionExpiresAt'] ?? d['subscription_expires_at'])?.toString(),
+      subscriptionStatus: (d['subscriptionStatus'] ?? d['subscription_status'] ?? 'ACTIVE').toString(),
       locationLat: (d['lat'] ?? d['locationLat'] ?? d['location_lat'] as num?)
               ?.toDouble() ??
           21.028511,

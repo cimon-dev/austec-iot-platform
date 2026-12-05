@@ -456,6 +456,7 @@ export class UsersService {
 
   public async appleAuth(params: {
     identityToken: string;
+    authorizationCode?: string;
     rawNonce?: string;
     fullName?: string;
     email?: string;
@@ -495,6 +496,12 @@ export class UsersService {
           (await this.repo.linkAppleAccount(userRecord.id, profile.appleId)) || userRecord;
       }
       const payload = this.buildUserPayload(userRecord);
+      if (params.authorizationCode) {
+        const refreshToken = await AppleAuthService.exchangeAuthorizationCode(params.authorizationCode);
+        if (refreshToken) {
+          await this.repo.saveAppleRefreshToken(userRecord.id, AppleAuthService.encryptToken(refreshToken));
+        }
+      }
       const token = AuthService.signToken(payload as any, {
         audience: 'customer',
         tokenVersion: userRecord.tokenVersion || 0,
@@ -526,6 +533,12 @@ export class UsersService {
     };
 
     await this.repo.add(newCustomer);
+    if (params.authorizationCode) {
+      const refreshToken = await AppleAuthService.exchangeAuthorizationCode(params.authorizationCode);
+      if (refreshToken) {
+        await this.repo.saveAppleRefreshToken(newCustomer.id, AppleAuthService.encryptToken(refreshToken));
+      }
+    }
     const payload = this.buildUserPayload(newCustomer);
     const token = AuthService.signToken(payload as any, {
       audience: 'customer',
@@ -941,8 +954,45 @@ export class UsersService {
     return this.buildUserPayload(updated);
   }
 
+  public async getAccountDeletionPreview(userId: string) {
+    return this.repo.getAccountDeletionPreview(userId);
+  }
+
+  public async confirmPasswordStepUpForDelete(userId: string, password: string) {
+    const cleanPass = String(password || '');
+    if (!cleanPass) {
+      throw new Error('Vui lòng nhập mật khẩu hiện tại để xác nhận.');
+    }
+    const user = await this.repo.findByIdAsync(userId);
+    if (!user) {
+      throw new Error('Không tìm thấy tài khoản.');
+    }
+    if (user.hasPassword === false || !user.password) {
+      throw new Error('Tài khoản chưa có mật khẩu. Vui lòng xác nhận bằng mã OTP.');
+    }
+    const ok = await bcrypt.compare(cleanPass, user.password);
+    if (!ok) {
+      throw new Error('Mật khẩu không chính xác. Vui lòng thử lại.');
+    }
+    const issued = AuthService.signStepUpToken(userId, 'DELETE_ACCOUNT', 'PASSWORD', user.email);
+    return {
+      stepUpToken: issued.token,
+      expiresInSeconds: issued.expiresInSeconds,
+      purpose: 'DELETE_ACCOUNT',
+      channel: 'PASSWORD',
+    };
+  }
+
   public async deleteOwnAccount(userId: string) {
-    return this.repo.deleteOwnAccount(userId);
+    const res = await this.repo.deleteOwnAccount(userId);
+    if (res.appleRefreshToken) {
+      await AppleAuthService.revokeRefreshToken(res.appleRefreshToken).catch(() => false);
+    }
+    return {
+      deletedUserId: res.deletedUserId,
+      email: res.email,
+      releasedDevicesCount: res.releasedDevicesCount,
+    };
   }
 
   // ==========================================

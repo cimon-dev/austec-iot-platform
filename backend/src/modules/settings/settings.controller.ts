@@ -90,7 +90,7 @@ export class SettingsController {
         androidUrl: (process.env.PLAY_STORE_URL || 'https://play.google.com/store/apps/details?id=vn.austec.smarthome.app').trim(),
         iosUrl: (process.env.APP_STORE_URL || '').trim(),
         minSupportedVersion: (process.env.APP_MIN_VERSION || '2.0.0').trim(),
-        latestVersion: (process.env.APP_LATEST_VERSION || '2.19.0').trim(),
+        latestVersion: (process.env.APP_LATEST_VERSION || '2.20.0').trim(),
       },
     });
   }

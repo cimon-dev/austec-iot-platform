@@ -286,23 +286,43 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     }
   }
 
-  /// Chức năng #5: Xóa tài khoản vĩnh viễn (Xác nhận cảnh báo + Step-up OTP Gmail / Zalo)
+  /// Chức năng #5: Xóa tài khoản vĩnh viễn (tự gỡ thiết bị sở hữu + xác nhận bằng Mật khẩu hoặc OTP)
   Future<void> _handleDeleteAccountFlow() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => const _ConfirmDeleteAccountWarningDialog(),
-    );
-    if (confirmed != true || !mounted) return;
+    setState(() => _isBusySecurity = true);
+    final preview = await AuthService().getAccountDeletionPreview();
+    if (!mounted) return;
+    setState(() => _isBusySecurity = false);
 
-    final stepUpToken = await StepUpVerifySheet.show(
-      context,
-      purpose: 'DELETE_ACCOUNT',
-      title: 'Xóa tài khoản vĩnh viễn',
-      warningDetail:
-          'Toàn bộ hồ sơ, lịch sử và quyền truy cập thiết bị sẽ bị xóa vĩnh viễn và không thể khôi phục.',
-      isDanger: true,
+    final ownedDevices = (preview['ownedDevices'] is List)
+        ? (preview['ownedDevices'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList()
+        : <Map<String, dynamic>>[];
+    final hasPassword = preview['hasPassword'] == true || AuthService().currentUser?.hasPassword != false;
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _ConfirmDeleteAccountWarningDialog(
+        ownedDevices: ownedDevices,
+        hasPassword: hasPassword,
+      ),
     );
-    if (stepUpToken == null || !mounted) return;
+    if (result == null || !mounted) return;
+
+    String? stepUpToken = result['stepUpToken']?.toString();
+    if (result['useOtp'] == true) {
+      stepUpToken = await StepUpVerifySheet.show(
+        context,
+        purpose: 'DELETE_ACCOUNT',
+        title: AppTheme.tr('Xóa tài khoản vĩnh viễn', 'Delete Account Permanently'),
+        warningDetail: AppTheme.tr(
+          'Toàn bộ hồ sơ, lịch sử và quyền truy cập thiết bị sẽ bị xóa vĩnh viễn và không thể khôi phục.',
+          'All profile data, history and device access will be permanently deleted and cannot be recovered.',
+        ),
+        isDanger: true,
+      );
+    }
+    if (stepUpToken == null || stepUpToken.isEmpty || !mounted) return;
 
     setState(() => _isBusySecurity = true);
     final res = await AuthService().deleteAccount(stepUpToken: stepUpToken);
@@ -310,13 +330,13 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     setState(() => _isBusySecurity = false);
 
     if (res['success'] == true) {
-      _showSnack(res['message']?.toString() ?? 'Tài khoản đã được xóa vĩnh viễn.');
+      _showSnack(res['message']?.toString() ?? AppTheme.tr('Tài khoản đã được xóa vĩnh viễn.', 'Account permanently deleted.'));
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const LoginScreen()),
         (route) => false,
       );
     } else {
-      _showSnack(res['error']?.toString() ?? 'Không thể xóa tài khoản.', isError: true);
+      _showSnack(res['error']?.toString() ?? AppTheme.tr('Không thể xóa tài khoản.', 'Could not delete account.'), isError: true);
     }
   }
 
@@ -917,7 +937,13 @@ class _EditContactDialogState extends State<_EditContactDialog> {
 }
 
 class _ConfirmDeleteAccountWarningDialog extends StatefulWidget {
-  const _ConfirmDeleteAccountWarningDialog();
+  final List<Map<String, dynamic>> ownedDevices;
+  final bool hasPassword;
+
+  const _ConfirmDeleteAccountWarningDialog({
+    required this.ownedDevices,
+    required this.hasPassword,
+  });
 
   @override
   State<_ConfirmDeleteAccountWarningDialog> createState() =>
@@ -926,12 +952,57 @@ class _ConfirmDeleteAccountWarningDialog extends StatefulWidget {
 
 class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccountWarningDialog> {
   bool _understood = false;
+  late bool _usePasswordMode;
+  final TextEditingController _passwordCtrl = TextEditingController();
+  bool _obscurePass = true;
+  bool _isVerifying = false;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _usePasswordMode = widget.hasPassword;
+  }
+
+  @override
+  void dispose() {
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onConfirm() async {
+    if (!_understood || _isVerifying) return;
+    if (!_usePasswordMode) {
+      Navigator.of(context).pop({'useOtp': true});
+      return;
+    }
+    final pwd = _passwordCtrl.text.trim();
+    if (pwd.isEmpty) {
+      setState(() => _errorMsg = AppTheme.tr('Vui lòng nhập mật khẩu hiện tại.', 'Please enter your current password.'));
+      return;
+    }
+    setState(() {
+      _isVerifying = true;
+      _errorMsg = null;
+    });
+    final res = await AuthService().confirmPasswordStepUpForDelete(pwd);
+    if (!mounted) return;
+    if (res['success'] == true && res['stepUpToken'] != null) {
+      Navigator.of(context).pop({'stepUpToken': res['stepUpToken'].toString()});
+    } else {
+      setState(() {
+        _isVerifying = false;
+        _errorMsg = res['error']?.toString() ?? AppTheme.tr('Mật khẩu không chính xác.', 'Incorrect password.');
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = AppTheme.isDarkMode;
     final textCol = isDark ? Colors.white : AppTheme.lightTextPrimary;
     final subTextCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final border = isDark ? const Color(0xFF26324A) : const Color(0xFFE2E8F0);
 
     return AlertDialog(
       backgroundColor: isDark ? const Color(0xFF141924) : Colors.white,
@@ -951,60 +1022,158 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
           ),
         ],
       ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.roseDanger.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.3)),
-            ),
-            child: Text(
-              AppTheme.tr(
-                "• Toàn bộ hồ sơ, lịch sử hoạt động và quyền thành viên sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
-                "• Nếu bạn đang là Chủ sở hữu thiết bị, cần chuyển giao quyền sở hữu hoặc hủy ghép nối hết thiết bị trước khi xóa tài khoản.",
-                "• All profile data, activity logs and shared access will be permanently deleted and cannot be recovered.\n"
-                "• If you own any devices, please transfer ownership or unpair them before deleting your account.",
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.roseDanger.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.roseDanger.withValues(alpha: 0.3)),
               ),
-              style: TextStyle(color: textCol, fontSize: 12, height: 1.45),
-            ),
-          ),
-          const SizedBox(height: 12),
-          InkWell(
-            onTap: () => setState(() => _understood = !_understood),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: Checkbox(
-                    value: _understood,
-                    activeColor: AppTheme.roseDanger,
-                    onChanged: (v) => setState(() => _understood = v ?? false),
-                  ),
+              child: Text(
+                AppTheme.tr(
+                  "• Toàn bộ hồ sơ, tin nhắn, lịch sử hoạt động và quyền truy cập sẽ bị xóa vĩnh viễn, không thể khôi phục.\n"
+                  "• Nếu tài khoản đang sở hữu thiết bị, quyền sở hữu và danh sách chia sẻ thành viên của các thiết bị đó sẽ tự động được gỡ bỏ để bạn có thể ghép nối lại sau.",
+                  "• All profile data, messages, activity logs and access will be permanently deleted and cannot be recovered.\n"
+                  "• Any owned devices and shared member permissions will be automatically unbound so hardware can be paired again later.",
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    AppTheme.tr(
-                      "Tôi hiểu hành động này là vĩnh viễn và không thể hoàn tác.",
-                      "I understand this action is permanent and cannot be undone.",
+                style: TextStyle(color: textCol, fontSize: 12, height: 1.45),
+              ),
+            ),
+            if (widget.ownedDevices.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      AppTheme.tr(
+                        "Thiết bị sẽ tự động gỡ liên kết (${widget.ownedDevices.length}):",
+                        "Devices to be automatically unbound (${widget.ownedDevices.length}):",
+                      ),
+                      style: TextStyle(color: textCol, fontSize: 11.5, fontWeight: FontWeight.w700),
                     ),
-                    style: TextStyle(color: subTextCol, fontSize: 12, height: 1.35),
-                  ),
+                    const SizedBox(height: 4),
+                    ...widget.ownedDevices.take(5).map((d) => Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            "• ${d['name'] ?? d['hardwareId']} (${d['hardwareId'] ?? ''})",
+                            style: TextStyle(color: subTextCol, fontSize: 11.5),
+                          ),
+                        )),
+                    if (widget.ownedDevices.length > 5)
+                      Text(
+                        AppTheme.tr(
+                          "…và ${widget.ownedDevices.length - 5} thiết bị khác",
+                          "…and ${widget.ownedDevices.length - 5} more devices",
+                        ),
+                        style: TextStyle(color: subTextCol, fontSize: 11),
+                      ),
+                  ],
                 ),
+              ),
+            ],
+            if (widget.hasPassword) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(
+                        AppTheme.tr('Mật khẩu', 'Password'),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      selected: _usePasswordMode,
+                      onSelected: (_) => setState(() {
+                        _usePasswordMode = true;
+                        _errorMsg = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Text(
+                        AppTheme.tr('Mã OTP', 'OTP Code'),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      selected: !_usePasswordMode,
+                      onSelected: (_) => setState(() {
+                        _usePasswordMode = false;
+                        _errorMsg = null;
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (_usePasswordMode) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _passwordCtrl,
+                obscureText: _obscurePass,
+                style: TextStyle(color: textCol, fontSize: 13.5),
+                decoration: InputDecoration(
+                  labelText: AppTheme.tr('Nhập mật khẩu hiện tại *', 'Enter current password *'),
+                  labelStyle: TextStyle(color: subTextCol, fontSize: 12.5),
+                  isDense: true,
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscurePass ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                    onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                  ),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              if (_errorMsg != null) ...[
+                const SizedBox(height: 6),
+                Text(_errorMsg!, style: const TextStyle(color: AppTheme.roseDanger, fontSize: 12)),
               ],
+            ],
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () => setState(() => _understood = !_understood),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: _understood,
+                      activeColor: AppTheme.roseDanger,
+                      onChanged: (v) => setState(() => _understood = v ?? false),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      AppTheme.tr(
+                        "Tôi hiểu hành động này là vĩnh viễn và không thể hoàn tác.",
+                        "I understand this action is permanent and cannot be undone.",
+                      ),
+                      style: TextStyle(color: subTextCol, fontSize: 12, height: 1.35),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
+          onPressed: _isVerifying ? null : () => Navigator.of(context).pop(null),
           child: Text(AppTheme.tr("Hủy", "Cancel"), style: TextStyle(color: subTextCol)),
         ),
         ElevatedButton(
@@ -1013,8 +1182,18 @@ class _ConfirmDeleteAccountWarningDialogState extends State<_ConfirmDeleteAccoun
             foregroundColor: Colors.white,
             disabledBackgroundColor: AppTheme.roseDanger.withValues(alpha: 0.35),
           ),
-          onPressed: _understood ? () => Navigator.of(context).pop(true) : null,
-          child: Text(AppTheme.tr("Xác nhận xóa tài khoản", "Confirm Delete Account")),
+          onPressed: (_understood && !_isVerifying) ? _onConfirm : null,
+          child: _isVerifying
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : Text(
+                  _usePasswordMode
+                      ? AppTheme.tr("Xóa tài khoản", "Delete Account")
+                      : AppTheme.tr("Tiếp tục xác thực OTP", "Continue with OTP"),
+                ),
         ),
       ],
     );

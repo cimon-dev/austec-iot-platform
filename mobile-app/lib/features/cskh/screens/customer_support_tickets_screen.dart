@@ -381,7 +381,7 @@ class _CustomerSupportTicketsScreenState extends State<CustomerSupportTicketsScr
         typeLabel = AppTheme.tr("BẢO HÀNH LINH KIỆN", "WARRANTY");
         break;
       case "RENEWAL":
-        typeLabel = AppTheme.tr("GIA HẠN DỊCH VỤ", "RENEWAL");
+        typeLabel = AppTheme.tr("BẢO TRÌ & GIA HẠN THIẾT BỊ", "HARDWARE RENEWAL");
         break;
       default:
         typeLabel = AppTheme.tr("GÓP Ý DỊCH VỤ", "FEEDBACK");

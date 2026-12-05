@@ -49,7 +49,22 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-slate-900 mb-2">4. Chấm dứt sử dụng</h2>
+            <h2 className="text-lg font-bold text-slate-900 mb-2">4. Tiêu chuẩn nội dung do người dùng tạo (UGC)</h2>
+            <ul className="list-disc pl-6 space-y-1.5">
+              <li>
+                Austec Green Technology áp dụng chính sách <strong>không dung thứ (zero tolerance)</strong> đối với nội dung phản cảm, ngôn từ thô tục, quấy rối, lừa đảo, đe dọa bạo lực hoặc vi phạm pháp luật trong tin nhắn nhóm, tin nhắn cá nhân và đánh giá sản phẩm.
+              </li>
+              <li>
+                Người dùng có thể sử dụng ngay công cụ <strong>Báo cáo vi phạm (Report)</strong> và <strong>Chặn người dùng (Block)</strong> trực tiếp trong ứng dụng và phiên bản web.
+              </li>
+              <li>
+                Đội ngũ kiểm duyệt của Austec cam kết xem xét mọi báo cáo trong vòng <strong>24 giờ</strong>, gỡ bỏ nội dung vi phạm và khóa vĩnh viễn tài khoản vi phạm nghiêm trọng.
+              </li>
+            </ul>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-bold text-slate-900 mb-2">5. Chấm dứt sử dụng</h2>
             <p>
               Bạn có thể ngừng sử dụng và xóa vĩnh viễn tài khoản bất kỳ lúc nào trực tiếp trong ứng dụng hoặc tại trang{" "}
               <Link href="/delete-account" className="text-blue-600 underline font-medium">Xóa tài khoản</Link>.
@@ -57,7 +72,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-slate-900 mb-2">5. Hỗ trợ khách hàng</h2>
+            <h2 className="text-lg font-bold text-slate-900 mb-2">6. Hỗ trợ khách hàng</h2>
             <p>
               Hotline: <a href="tel:0944333000" className="text-blue-600 font-medium">0944 333 000</a> • Email:{" "}
               <a href="mailto:austecgreentechnology@gmail.com" className="text-blue-600 font-medium">

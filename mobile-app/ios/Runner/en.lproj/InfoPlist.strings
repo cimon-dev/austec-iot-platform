@@ -1,0 +1,9 @@
+"NSBluetoothAlwaysUsageDescription" = "Austec Green Technology uses Bluetooth to discover, pair, and locally control Austec smart doors and IoT controllers.";
+"NSBluetoothPeripheralUsageDescription" = "Austec Green Technology uses Bluetooth to configure and communicate with Austec smart home hardware.";
+"NSLocationWhenInUseUsageDescription" = "Austec Green Technology uses your location while in use to detect the current Wi-Fi network name during hardware pairing and record installation location.";
+"NSLocalNetworkUsageDescription" = "Austec Green Technology accesses your local network to connect to Austec hardware during Wi-Fi setup.";
+"NSCameraUsageDescription" = "Austec Green Technology uses your camera to scan device QR codes and capture photos or videos for chat and technical support.";
+"NSPhotoLibraryUsageDescription" = "Austec Green Technology accesses your photo library so you can choose profile avatars and share photos or videos in chat and support tickets.";
+"NSPhotoLibraryAddUsageDescription" = "Austec Green Technology saves camera snapshots and shared photos to your Photo Library when requested.";
+"NSMicrophoneUsageDescription" = "Austec Green Technology uses your microphone when recording videos with audio for technical support messages.";
+

@@ -638,6 +638,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: AppSpacing.lg),
 
                       // Legal links required by App Store & Google Play
+                      Text(
+                        AppTheme.tr(
+                          'Bằng việc tiếp tục, bạn đồng ý với',
+                          'By continuing, you agree to our',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: textMuted, fontSize: 11),
+                      ),
+                      const SizedBox(height: 4),
                       Wrap(
                         alignment: WrapAlignment.center,
                         spacing: 12,

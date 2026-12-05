@@ -9,6 +9,7 @@ import 'roller_door_control_screen.dart';
 import 'bms_landscape_screen.dart';
 import 'smartmetter_detail_screen.dart';
 import 'device_detail_screen.dart';
+import 'device_management_center_screen.dart';
 import '../../shop/screens/native_shop_screen.dart';
 import '../../cskh/cskh.dart';
 import '../../chat/screens/chat_hub_screen.dart';
@@ -1167,12 +1168,74 @@ class _OrbitalHubScreenState extends State<OrbitalHubScreen>
           children: [
             _buildPureHeroBanner(isDark),
             _buildUserProfileAndControlCard(isDark),
+            _buildHardwareExpiryAlertStrip(isDark),
             Expanded(
               child: _buildFixedHubLayout(isDark),
             ),
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildHardwareExpiryAlertStrip(bool isDark) {
+    final devices = IoTGatewayClient().devices;
+    final expiredCount = devices.where((d) => d.isExpired).length;
+    final soonDevices = devices.where((d) => d.isExpiringSoon).toList();
+    if (expiredCount == 0 && soonDevices.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final isDanger = expiredCount > 0;
+    final minDays = soonDevices
+        .map((d) => d.daysRemaining ?? 30)
+        .fold<int>(30, (a, b) => a < b ? a : b);
+    final label = isDanger
+        ? AppTheme.tr(
+            'Có $expiredCount thiết bị đã hết hạn phần cứng — chạm để xem & liên hệ CSKH',
+            '$expiredCount device(s) hardware expired — tap to view & contact support',
+          )
+        : AppTheme.tr(
+            'Có ${soonDevices.length} thiết bị sắp hết hạn (còn $minDays ngày) — chạm để xem',
+            '${soonDevices.length} device(s) expiring soon ($minDays d left) — tap to view',
+          );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 3, 14, 2),
+      child: InkWell(
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const DeviceManagementCenterScreen()),
+          );
+        },
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: (isDanger ? AppTheme.roseDanger : Colors.amber.shade700).withValues(alpha: 0.88),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isDanger ? Icons.error_outline_rounded : Icons.schedule_rounded,
+                color: Colors.white,
+                size: 16,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 17),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

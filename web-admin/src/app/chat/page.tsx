@@ -29,6 +29,9 @@ import {
   Check,
   Users,
   Download,
+  Flag,
+  Ban,
+  ShieldOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -46,6 +49,7 @@ import { ChatConversationAvatar, ChatUserAvatar } from "@/components/chat/ChatAv
 import { ChatMessageItem } from "@/components/chat/ChatMessageItem";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatMediaLightbox, LightboxImageItem } from "@/components/chat/ChatMediaLightbox";
+import { ReportContentModal, ReportModalTarget } from "@/components/chat/ReportContentModal";
 
 function CustomerChatContent() {
   const searchParams = useSearchParams();
@@ -114,6 +118,15 @@ function CustomerChatContent() {
     open: false,
     index: 0,
   });
+
+  // Moderation: Report & Blocked Users (Apple 1.2 UGC Safety)
+  const [reportTarget, setReportTarget] = useState<ReportModalTarget | null>(null);
+  const [showBlockedModal, setShowBlockedModal] = useState(false);
+  const [blockedUsers, setBlockedUsers] = useState<
+    Array<{ userId: string; fullName: string; avatarUrl?: string | null; blockedAt?: string }>
+  >([]);
+  const [loadingBlocks, setLoadingBlocks] = useState(false);
+  const [blockActionBusy, setBlockActionBusy] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -292,6 +305,16 @@ function CustomerChatContent() {
               }));
             }
             loadConversations();
+          } else if (
+            (data.type === "ERROR" || data.type === "MESSAGE_ERROR") &&
+            data.error
+          ) {
+            toast.error(String(data.error));
+            if (data.clientTempId) {
+              setMessages((prev) =>
+                prev.filter((m) => m.clientTempId !== data.clientTempId)
+              );
+            }
           }
         } catch {
           // ignore
@@ -801,6 +824,73 @@ function CustomerChatContent() {
     }
   };
 
+  const loadBlockedUsers = useCallback(async () => {
+    setLoadingBlocks(true);
+    try {
+      const res = await customerApi.get("/api/chat/blocks");
+      const list = res.blocks || res.data?.blocks || [];
+      setBlockedUsers(Array.isArray(list) ? list : []);
+    } finally {
+      setLoadingBlocks(false);
+    }
+  }, []);
+
+  const handleOpenBlockedModal = () => {
+    setShowBlockedModal(true);
+    loadBlockedUsers();
+  };
+
+  const handleBlockUser = async (targetUserId: string, displayName: string) => {
+    if (!targetUserId || blockActionBusy) return;
+    if (
+      !window.confirm(
+        `Chặn ${displayName}? Sau khi chặn, hai bên không thể nhắn tin 1-1 và tin nhắn của người này trong nhóm chung sẽ bị ẩn với bạn.`
+      )
+    ) {
+      return;
+    }
+    setBlockActionBusy(true);
+    try {
+      const res = await customerApi.post("/api/chat/blocks", { userId: targetUserId });
+      if (res.success) {
+        toast.success(`Đã chặn ${displayName}`);
+        if (selectedRoomId) {
+          await loadConversationDetail(selectedRoomId);
+          await loadActiveRoomMessages(selectedRoomId);
+        }
+        await loadConversations();
+        if (showBlockedModal) loadBlockedUsers();
+      } else {
+        toast.error(res.error || "Không thể chặn người dùng");
+      }
+    } finally {
+      setBlockActionBusy(false);
+    }
+  };
+
+  const handleUnblockUser = async (targetUserId: string, displayName: string) => {
+    if (!targetUserId || blockActionBusy) return;
+    setBlockActionBusy(true);
+    try {
+      const res = await customerApi.delete(
+        `/api/chat/blocks/${encodeURIComponent(targetUserId)}`
+      );
+      if (res.success) {
+        toast.success(`Đã bỏ chặn ${displayName}`);
+        if (selectedRoomId) {
+          await loadConversationDetail(selectedRoomId);
+          await loadActiveRoomMessages(selectedRoomId);
+        }
+        await loadConversations();
+        if (showBlockedModal) loadBlockedUsers();
+      } else {
+        toast.error(res.error || "Không thể bỏ chặn");
+      }
+    } finally {
+      setBlockActionBusy(false);
+    }
+  };
+
   const handleUploadTicketImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -876,6 +966,14 @@ function CustomerChatContent() {
   }, [messages, roomMsgSearch]);
 
   const participants = activeConversation?.participants || activeConversation?.members || [];
+  const directPeer =
+    !isGroupConversation && !isCskhConversation
+      ? participants.find((p) => String(p.userId) !== String(user?.id)) || null
+      : null;
+  const isBlockedDirect =
+    !isGroupConversation &&
+    !isCskhConversation &&
+    Boolean(activeConversation?.blockedByMe || activeConversation?.blockedMe);
 
   return (
     <div className="h-full min-h-0 rounded-2xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#151A22] overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-sm">
@@ -903,6 +1001,14 @@ function CustomerChatContent() {
                 className="w-7 h-7 rounded-lg bg-[#EEF1F5] dark:bg-[#1C232E] hover:bg-[#0068FF] hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenBlockedModal}
+                title="Danh sách người dùng đã chặn"
+                className="w-7 h-7 rounded-lg bg-[#EEF1F5] dark:bg-[#1C232E] hover:bg-rose-500 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <Ban className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -1187,7 +1293,7 @@ function CustomerChatContent() {
         )}
 
         {/* Message Stream */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-1 bg-[#EFF4FA] dark:bg-[#0D111A]">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-0.5 bg-[#E8EFF7] dark:bg-[#0B111C]">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-2">
               <MessageSquare className="w-8 h-8 text-[#0068FF]" />
@@ -1226,6 +1332,8 @@ function CustomerChatContent() {
                     currentUserId={user?.id}
                     showAvatar={!sameAsNext}
                     showSenderName={!sameAsPrev && (isGroupConversation || !isMe)}
+                    isFirstInGroup={!sameAsPrev}
+                    isLastInGroup={!sameAsNext}
                     isHighlighted={Number.isFinite(numId) && highlightedMsgId === numId}
                     canRecall={isMe}
                     onReply={(msg) => setReplyingTo(msg)}
@@ -1236,6 +1344,23 @@ function CustomerChatContent() {
                       setForwardTargets([]);
                     }}
                     onRecall={handleRecallMessage}
+                    onReport={
+                      !isMe && !isCskhConversation
+                        ? (msg) =>
+                            setReportTarget({
+                              targetType: "MESSAGE",
+                              targetId: String(msg.id),
+                              targetUserId: msg.senderId,
+                              conversationId: selectedRoomId,
+                              title: "Báo cáo tin nhắn vi phạm",
+                              subtitle: `${msg.senderName || "Thành viên"}: ${(
+                                msg.content ||
+                                msg.text ||
+                                "[Đính kèm]"
+                              ).slice(0, 70)}`,
+                            })
+                        : undefined
+                    }
                     onJumpToMessage={jumpToMessage}
                     onImageClick={openLightboxByUrl}
                   />
@@ -1246,7 +1371,29 @@ function CustomerChatContent() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Sleek Flat Composer */}
+        {/* Blocked Banner or Sleek Flat Composer */}
+        {isBlockedDirect ? (
+          <div className="shrink-0 px-4 py-3 border-t border-black/[0.08] dark:border-white/[0.08] bg-slate-50 dark:bg-[#131924] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+              <Ban className="w-4 h-4 text-rose-500 shrink-0" />
+              <span className="truncate">
+                {activeConversation?.blockedByMe
+                  ? "Bạn đã chặn người dùng này. Bỏ chặn để tiếp tục nhắn tin."
+                  : "Bạn hiện không thể gửi tin nhắn cho cuộc trò chuyện này."}
+              </span>
+            </div>
+            {activeConversation?.blockedByMe && directPeer && (
+              <button
+                type="button"
+                disabled={blockActionBusy}
+                onClick={() => handleUnblockUser(String(directPeer.userId), directPeer.fullName)}
+                className="px-3 py-1.5 rounded-lg bg-[#0068FF] hover:bg-[#0055D4] text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                Bỏ chặn
+              </button>
+            )}
+          </div>
+        ) : (
         <ChatComposer
           value={inputText}
           onChange={setInputText}
@@ -1276,6 +1423,7 @@ function CustomerChatContent() {
             ) : undefined
           }
         />
+        )}
       </div>
 
       {/* COLUMN 3: SETTINGS / GROUP INFO / MEDIA / DEVICES */}
@@ -1507,6 +1655,36 @@ function CustomerChatContent() {
                             </div>
                             {!isSelf && (
                               <div className="flex items-center gap-0.5 shrink-0">
+                                {String(mem.role || "").toUpperCase() !== "ADMIN" &&
+                                  String(mem.role || "").toUpperCase() !== "CSKH" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleBlockUser(memId, mem.fullName)}
+                                        title="Chặn thành viên này"
+                                        className="p-1 rounded hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 cursor-pointer"
+                                      >
+                                        <Ban className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReportTarget({
+                                            targetType: "USER",
+                                            targetId: memId,
+                                            targetUserId: memId,
+                                            conversationId: selectedRoomId,
+                                            title: "Báo cáo người dùng vi phạm",
+                                            subtitle: mem.fullName,
+                                          })
+                                        }
+                                        title="Báo cáo thành viên"
+                                        className="p-1 rounded hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                                      >
+                                        <Flag className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
                                 <button
                                   type="button"
                                   onClick={() => handleToggleGroupMemberRole(memId, role)}
@@ -1529,6 +1707,88 @@ function CustomerChatContent() {
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {/* Safety & Moderation Controls (Apple Guideline 1.2) */}
+                {!isCskhConversation && (
+                  <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.06] space-y-1.5">
+                    <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                      An toàn & Kiểm duyệt
+                    </h4>
+                    {!isGroupConversation && directPeer && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={blockActionBusy}
+                          onClick={() =>
+                            activeConversation.blockedByMe
+                              ? handleUnblockUser(String(directPeer.userId), directPeer.fullName)
+                              : handleBlockUser(String(directPeer.userId), directPeer.fullName)
+                          }
+                          className={`w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
+                            activeConversation.blockedByMe
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                              : "bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20"
+                          }`}
+                        >
+                          {activeConversation.blockedByMe ? (
+                            <>
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              <span>Bỏ chặn người dùng này</span>
+                            </>
+                          ) : (
+                            <>
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Chặn người dùng này</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              targetType: "USER",
+                              targetId: String(directPeer.userId),
+                              targetUserId: String(directPeer.userId),
+                              conversationId: selectedRoomId,
+                              title: "Báo cáo người dùng vi phạm",
+                              subtitle: directPeer.fullName,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>Báo cáo người dùng vi phạm</span>
+                        </button>
+                      </>
+                    )}
+                    {isGroupConversation && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReportTarget({
+                            targetType: "CONVERSATION",
+                            targetId: selectedRoomId,
+                            conversationId: selectedRoomId,
+                            title: "Báo cáo nhóm vi phạm",
+                            subtitle: activeConversation.title,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>Báo cáo nhóm này</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleOpenBlockedModal}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#1C232E] hover:bg-slate-200/80 dark:hover:bg-white/[0.08] text-slate-600 dark:text-slate-300 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Danh sách người dùng đã chặn</span>
+                    </button>
                   </div>
                 )}
               </>
@@ -1952,6 +2212,85 @@ function CustomerChatContent() {
           initialIndex={lightboxState.index}
           onClose={() => setLightboxState({ open: false, index: 0 })}
         />
+      )}
+
+      {/* Report Content / User / Group Modal */}
+      <ReportContentModal
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+      />
+
+      {/* Blocked Users Modal */}
+      {showBlockedModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setShowBlockedModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#151A22] p-5 space-y-3.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Ban className="w-4 h-4 text-rose-500" />
+                <span>Danh sách đã chặn ({blockedUsers.length})</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowBlockedModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+              Người dùng bị chặn không thể nhắn tin 1-1 với bạn và tin nhắn của họ trong nhóm chung sẽ bị ẩn.
+            </p>
+            <div className="max-h-72 overflow-y-auto space-y-2">
+              {loadingBlocks ? (
+                <div className="py-8 flex justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#0068FF]" />
+                </div>
+              ) : blockedUsers.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  Bạn chưa chặn người dùng nào.
+                </div>
+              ) : (
+                blockedUsers.map((bu) => (
+                  <div
+                    key={bu.userId}
+                    className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#1C232E] flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ChatUserAvatar
+                        name={bu.fullName}
+                        avatarUrl={bu.avatarUrl}
+                        size={34}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{bu.fullName}</div>
+                        {bu.blockedAt && (
+                          <div className="text-[10.5px] text-slate-400">
+                            Đã chặn{" "}
+                            {new Date(bu.blockedAt).toLocaleDateString("vi-VN")}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={blockActionBusy}
+                      onClick={() => handleUnblockUser(bu.userId, bu.fullName)}
+                      className="px-2.5 py-1 rounded-lg bg-[#0068FF]/12 hover:bg-[#0068FF] hover:text-white text-[#0068FF] text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                    >
+                      Bỏ chặn
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

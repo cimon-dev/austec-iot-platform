@@ -30,6 +30,8 @@ import {
   ShoppingBag,
   UploadCloud,
   BookOpen,
+  CalendarClock,
+  Flag,
   X
 } from "lucide-react";
 
@@ -251,6 +253,48 @@ function SidebarNavigation({
                 <div className="flex items-center gap-2.5 overflow-hidden">
                   <Headphones className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/cskh") ? "text-blue-600 dark:text-blue-400" : "text-slate-500 dark:text-slate-400"}`} />
                   {!isCollapsed && <span className="truncate">{t("cskhHub", "CSKH Hub & Live Chat")}</span>}
+                </div>
+              </Link>
+            )}
+
+            {(canView("mod_cskh") || canView("mod_dev")) && (
+              <Link
+                href="/admin/renewals"
+                onClick={onNavigate}
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
+                  pathname.startsWith("/admin/renewals")
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 overflow-hidden">
+                  <CalendarClock className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/renewals") ? "text-amber-600 dark:text-amber-400" : "text-slate-500 dark:text-slate-400"}`} />
+                  {!isCollapsed && (
+                    <span className="truncate">
+                      {language === "vi" ? "Gia Hạn Thiết Bị (CSKH)" : "Hardware Renewals"}
+                    </span>
+                  )}
+                </div>
+              </Link>
+            )}
+
+            {(canView("mod_cskh") || canView("mod_audit")) && (
+              <Link
+                href="/admin/moderation"
+                onClick={onNavigate}
+                className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} px-2.5 py-1.5 rounded-lg text-xs transition-all ${
+                  pathname.startsWith("/admin/moderation")
+                    ? "bg-[#EEF1F5] dark:bg-[#1C232E] text-[#11161F] dark:text-[#F3F5F8] font-semibold border border-black/[0.06] dark:border-white/[0.08]"
+                    : "text-slate-600 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 overflow-hidden">
+                  <Flag className={`w-4 h-4 shrink-0 ${pathname.startsWith("/admin/moderation") ? "text-rose-600 dark:text-rose-400" : "text-slate-500 dark:text-slate-400"}`} />
+                  {!isCollapsed && (
+                    <span className="truncate">
+                      {language === "vi" ? "Kiểm Duyệt Nội Dung" : "Content Moderation"}
+                    </span>
+                  )}
                 </div>
               </Link>
             )}

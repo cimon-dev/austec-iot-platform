@@ -211,6 +211,19 @@ export class DevicesController {
     }
   }
 
+  @Get('/devices/expiring', authenticate, requireRole(['ADMIN', 'CSKH']))
+  public async getExpiringDevices(req: Request, res: Response) {
+    try {
+      const status = req.query.status ? String(req.query.status) : 'ATTENTION';
+      const days = req.query.days ? Number(req.query.days) : 30;
+      const search = req.query.search ? String(req.query.search) : '';
+      const result = await this.service.getExpiringDevicesForCskh({ status, days, search });
+      res.json({ success: true, ...result });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message });
+    }
+  }
+
   @Put('/devices/:hardwareId', authenticate, requireRole(['ADMIN']))
   public async updateDevice(req: Request, res: Response) {
     try {

@@ -458,11 +458,17 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                 const SizedBox(width: 8),
                 Expanded(
                   child: _buildKpiBox(
-                    title: AppTheme.tr("Gói hoạt động", "Active Plans"),
+                    title: AppTheme.tr("Hạn phần cứng", "Hardware Valid"),
                     value: "$activeSubCount/${allDevices.length}",
-                    sub: AppTheme.tr("Đang hiệu lực", "In service"),
+                    sub: allDevices.any((d) => d.isExpired || d.isExpiringSoon)
+                        ? AppTheme.tr("Có thiết bị cần chú ý", "Needs attention")
+                        : AppTheme.tr("Đang hiệu lực", "In service"),
                     icon: Icons.verified_user_rounded,
-                    color: textCol,
+                    color: allDevices.any((d) => d.isExpired)
+                        ? AppTheme.roseDanger
+                        : allDevices.any((d) => d.isExpiringSoon)
+                            ? Colors.amber
+                            : textCol,
                     isDark: isDark,
                   ),
                 ),
@@ -810,13 +816,26 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
                 ),
                 Row(
                   children: [
-                    Icon(Icons.calendar_month_rounded, size: 11, color: textCol),
+                    Icon(
+                      Icons.calendar_month_rounded,
+                      size: 11,
+                      color: dev.isExpired
+                          ? AppTheme.roseDanger
+                          : dev.isExpiringSoon
+                              ? Colors.amber.shade700
+                              : textCol,
+                    ),
                     const SizedBox(width: 3),
                     Text(
-                      "${AppTheme.tr('Hạn', 'Exp')}: ${dev.warrantyUntil.length >= 10 ? dev.warrantyUntil.substring(0, 10) : dev.warrantyUntil}",
+                      "${AppTheme.tr('Hạn', 'Exp')}: ${dev.expiryDateDisplay}",
                       style: TextStyle(
-                        color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
+                        color: dev.isExpired
+                            ? AppTheme.roseDanger
+                            : dev.isExpiringSoon
+                                ? Colors.amber.shade700
+                                : (isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary),
                         fontSize: 9.5,
+                        fontWeight: (dev.isExpired || dev.isExpiringSoon) ? FontWeight.w700 : FontWeight.normal,
                       ),
                     ),
                   ],
@@ -830,17 +849,46 @@ class _DeviceManagementCenterScreenState extends State<DeviceManagementCenterScr
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                dev.isPerpetual
-                    ? AppTheme.tr("Gói: Trọn đời", "Plan: Lifetime")
-                    : (dev.isExpired
-                        ? AppTheme.tr("Gói: Hết hạn", "Plan: Expired")
-                        : AppTheme.tr("Gói: Đang hoạt động", "Plan: Active")),
-                style: TextStyle(
-                  color: isDark ? AppTheme.textSecondary : AppTheme.lightTextSecondary,
-                  fontSize: 10,
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: dev.isExpired
+                        ? AppTheme.roseDanger.withValues(alpha: 0.14)
+                        : dev.isExpiringSoon
+                            ? Colors.amber.withValues(alpha: 0.18)
+                            : AppTheme.emeraldSuccess.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    dev.isPerpetual
+                        ? AppTheme.tr("Phần cứng: Trọn đời", "Hardware: Lifetime")
+                        : dev.isExpired
+                            ? AppTheme.tr(
+                                "Đã hết hạn phần cứng • Cần gia hạn",
+                                "Hardware expired • Renewal needed",
+                              )
+                            : dev.isExpiringSoon
+                                ? AppTheme.tr(
+                                    "Sắp hết hạn (còn ${dev.daysRemaining ?? 0} ngày)",
+                                    "Expiring soon (${dev.daysRemaining ?? 0}d left)",
+                                  )
+                                : AppTheme.tr("Phần cứng: Đang hiệu lực", "Hardware: Active"),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: dev.isExpired
+                          ? AppTheme.roseDanger
+                          : dev.isExpiringSoon
+                              ? (isDark ? Colors.amber : Colors.amber.shade900)
+                              : AppTheme.emeraldSuccess,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
+              const SizedBox(width: 6),
               Row(
                 children: [
                   OutlinedButton.icon(

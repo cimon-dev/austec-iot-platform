@@ -1,4 +1,22 @@
 import { PostgresClient, postgresClient } from '../../core/database/postgres.client.js';
+import { filterProfanity } from '../../core/utils/content-filter.js';
+import { ModerationRepository } from '../moderation/moderation.repository.js';
+
+function maskEmail(email?: string | null): string {
+  const raw = String(email || '').trim();
+  const at = raw.indexOf('@');
+  if (at <= 0) return '';
+  const local = raw.slice(0, at);
+  const domain = raw.slice(at);
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}***${domain}`;
+}
+
+function maskPhone(phone?: string | null): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 7) return '';
+  return `${digits.slice(0, 3)}****${digits.slice(-3)}`;
+}
 
 export interface ChatParticipantInfo {
   userId: string;
@@ -37,6 +55,8 @@ export interface ChatConversationEntity {
   pinnedCount?: number;
   metadata?: Record<string, any>;
   participants?: ChatParticipantInfo[];
+  blockedByMe?: boolean;
+  blockedMe?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,9 +113,11 @@ let chatSchemaEnsured = false;
 
 export class ChatRepository {
   private client: PostgresClient;
+  private moderationRepo: ModerationRepository;
 
   constructor(client: PostgresClient = postgresClient) {
     this.client = client;
+    this.moderationRepo = new ModerationRepository(client);
   }
 
   public async ensureSchemaColumns(): Promise<void> {
@@ -122,25 +144,79 @@ export class ChatRepository {
   }
 
   /**
-   * Tìm kiếm người dùng theo số điện thoại, email hoặc tên
+   * Tìm kiếm người dùng an toàn (chống lộ PII: email/SĐT khớp chính xác, tên >= 3 ký tự,
+   * chỉ khách hàng đang hoạt động, loại trừ tài khoản đã chặn nhau, che bớt email/SĐT)
    */
   public async searchUsers(query: string, excludeUserId: string): Promise<any[]> {
-    const q = `%${query.trim().toLowerCase()}%`;
+    const raw = query.trim();
+    if (!raw) return [];
+    const lower = raw.toLowerCase();
+    const digitsOnly = raw.replace(/[\s.-]/g, '');
+    const isEmailQuery = raw.includes('@');
+    const isPhoneQuery = /^\+?\d{8,15}$/.test(digitsOnly);
+
+    if (!isEmailQuery && !isPhoneQuery && raw.length < 3) {
+      return [];
+    }
+
     try {
-      const res = await this.client.query(
-        `SELECT id, full_name as "fullName", email, phone_number as "phoneNumber",
-                avatar_url as "avatarUrl", role, company, department
-         FROM users
-         WHERE id != $1
-           AND (LOWER(COALESCE(phone_number, '')) LIKE $2 OR LOWER(COALESCE(email, '')) LIKE $2 OR LOWER(COALESCE(full_name, '')) LIKE $2)
-         ORDER BY full_name ASC
-         LIMIT 20`,
-        [excludeUserId, q]
-      );
-      return res.rows.map((r: any) => ({
-        ...r,
-        avatarUrl: sanitizeAvatarUrl(r.avatarUrl),
-      }));
+      await this.moderationRepo.ensureTables();
+      const blockedSet = await this.moderationRepo.getMutuallyBlockedIds(excludeUserId);
+
+      let res;
+      if (isEmailQuery) {
+        res = await this.client.query(
+          `SELECT id, full_name as "fullName", email, phone_number as "phoneNumber",
+                  avatar_url as "avatarUrl", role
+           FROM users
+           WHERE id != $1
+             AND COALESCE(is_active, TRUE) = TRUE
+             AND COALESCE(role, 'CUSTOMER') = 'CUSTOMER'
+             AND LOWER(COALESCE(email, '')) = $2
+           LIMIT 10`,
+          [excludeUserId, lower]
+        );
+      } else if (isPhoneQuery) {
+        const cleanDigits = digitsOnly.replace(/^\+?84/, '0');
+        res = await this.client.query(
+          `SELECT id, full_name as "fullName", email, phone_number as "phoneNumber",
+                  avatar_url as "avatarUrl", role
+           FROM users
+           WHERE id != $1
+             AND COALESCE(is_active, TRUE) = TRUE
+             AND COALESCE(role, 'CUSTOMER') = 'CUSTOMER'
+             AND (
+               REPLACE(REPLACE(REPLACE(COALESCE(phone_number, ''), ' ', ''), '.', ''), '-', '') = $2
+               OR REPLACE(REPLACE(REPLACE(COALESCE(phone_number, ''), ' ', ''), '.', ''), '-', '') = $3
+             )
+           LIMIT 10`,
+          [excludeUserId, digitsOnly, cleanDigits]
+        );
+      } else {
+        res = await this.client.query(
+          `SELECT id, full_name as "fullName", email, phone_number as "phoneNumber",
+                  avatar_url as "avatarUrl", role
+           FROM users
+           WHERE id != $1
+             AND COALESCE(is_active, TRUE) = TRUE
+             AND COALESCE(role, 'CUSTOMER') = 'CUSTOMER'
+             AND LOWER(COALESCE(full_name, '')) LIKE $2
+           ORDER BY full_name ASC
+           LIMIT 15`,
+          [excludeUserId, `%${lower}%`]
+        );
+      }
+
+      return res.rows
+        .filter((r: any) => !blockedSet.has(String(r.id)))
+        .map((r: any) => ({
+          id: r.id,
+          fullName: r.fullName || 'Người dùng Austec',
+          email: maskEmail(r.email),
+          phoneNumber: maskPhone(r.phoneNumber),
+          avatarUrl: sanitizeAvatarUrl(r.avatarUrl),
+          role: r.role || 'CUSTOMER',
+        }));
     } catch (e: any) {
       console.warn('[ChatRepository] searchUsers error:', e.message);
       return [];
@@ -285,12 +361,17 @@ export class ChatRepository {
         const customAlias = row.my_alias ? String(row.my_alias).trim() : null;
         let originalTitle = row.title || 'Cuộc trò chuyện';
         let displayAvatar: string | null = sanitizeAvatarUrl(row.avatar_url);
+        let blockedByMe = false;
+        let blockedMe = false;
 
         if (row.type === 'DIRECT') {
           const partner = parts.find((p) => p.userId !== userId);
           if (partner) {
             originalTitle = partner.fullName || partner.phoneNumber || partner.email || 'Người dùng Austec';
             displayAvatar = partner.avatarUrl || null;
+            const rel = await this.moderationRepo.getBlockRelation(userId, partner.userId);
+            blockedByMe = rel.blockedByA;
+            blockedMe = rel.blockedByB;
           }
         } else if (row.type === 'CSKH') {
           originalTitle = 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC';
@@ -315,6 +396,8 @@ export class ChatRepository {
           pinnedCount: Number(row.pinned_count || 0),
           metadata: parseJsonSafe(row.metadata, {}),
           participants: parts,
+          blockedByMe,
+          blockedMe,
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         });
@@ -352,12 +435,17 @@ export class ChatRepository {
       const customAlias = row.my_alias ? String(row.my_alias).trim() : null;
       let originalTitle = row.title || 'Cuộc trò chuyện';
       let displayAvatar: string | null = sanitizeAvatarUrl(row.avatar_url);
+      let blockedByMe = false;
+      let blockedMe = false;
 
       if (row.type === 'DIRECT') {
         const partner = parts.find((p) => p.userId !== currentUserId);
         if (partner) {
           originalTitle = partner.fullName || partner.phoneNumber || partner.email || 'Người dùng Austec';
           displayAvatar = partner.avatarUrl || null;
+          const rel = await this.moderationRepo.getBlockRelation(currentUserId, partner.userId);
+          blockedByMe = rel.blockedByA;
+          blockedMe = rel.blockedByB;
         }
       } else if (row.type === 'CSKH') {
         originalTitle = 'HỖ TRỢ KỸ THUẬT & CSKH AUSTEC';
@@ -380,6 +468,8 @@ export class ChatRepository {
         pinnedCount: Number(row.pinned_count || 0),
         metadata: parseJsonSafe(row.metadata, {}),
         participants: parts,
+        blockedByMe,
+        blockedMe,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -444,11 +534,12 @@ export class ChatRepository {
     const convId = `grp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
     const cleanAvatar = sanitizeAvatarUrl(avatarUrl);
+    const cleanTitle = filterProfanity(title.trim());
 
     await this.client.query(
       `INSERT INTO chat_conversations (id, type, title, avatar_url, creator_id, last_message, last_message_sender_name, last_message_at, created_at, updated_at)
        VALUES ($1, 'GROUP', $2, $3, $4, $5, 'Hệ thống', $6, $6, $6)`,
-      [convId, title.trim(), cleanAvatar, creatorId, `${creatorName} đã tạo nhóm "${title.trim()}"`, now]
+      [convId, cleanTitle, cleanAvatar, creatorId, `${creatorName} đã tạo nhóm "${cleanTitle}"`, now]
     );
 
     await this.client.query(
@@ -457,7 +548,8 @@ export class ChatRepository {
       [convId, creatorId, now]
     );
 
-    const uniqueMembers = Array.from(new Set(memberIds)).filter((id) => id !== creatorId);
+    const blockedSet = await this.moderationRepo.getMutuallyBlockedIds(creatorId);
+    const uniqueMembers = Array.from(new Set(memberIds)).filter((id) => id !== creatorId && !blockedSet.has(id));
     for (const mId of uniqueMembers) {
       await this.client.query(
         `INSERT INTO chat_participants (conversation_id, user_id, role, joined_at)
@@ -470,7 +562,7 @@ export class ChatRepository {
     await this.client.query(
       `INSERT INTO chat_messages (conversation_id, sender_id, sender_role, sender_name, message_type, content, created_at)
        VALUES ($1, $2, 'SYSTEM', 'Hệ thống', 'SYSTEM', $3, $4)`,
-      [convId, creatorId, `${creatorName} đã tạo nhóm "${title.trim()}"`, now]
+      [convId, creatorId, `${creatorName} đã tạo nhóm "${cleanTitle}"`, now]
     );
 
     return convId;
@@ -499,7 +591,7 @@ export class ChatRepository {
       throw new Error('Chỉ áp dụng đổi tên/ảnh cho nhóm trò chuyện.');
     }
 
-    const nextTitle = updates.title !== undefined ? updates.title.trim() : conv.title;
+    const nextTitle = updates.title !== undefined ? filterProfanity(updates.title.trim()) : conv.title;
     const nextAvatar =
       updates.avatarUrl !== undefined ? sanitizeAvatarUrl(updates.avatarUrl) : conv.avatar_url;
 
@@ -595,7 +687,9 @@ export class ChatRepository {
     memberIds: string[]
   ): Promise<ChatMessageEntity | null> {
     const now = new Date().toISOString();
-    const uniqueMembers = Array.from(new Set(memberIds));
+    const blockedSet = await this.moderationRepo.getMutuallyBlockedIds(actorId);
+    const uniqueMembers = Array.from(new Set(memberIds)).filter((id) => !blockedSet.has(id));
+    if (uniqueMembers.length === 0) return null;
     for (const mId of uniqueMembers) {
       await this.client.query(
         `INSERT INTO chat_participants (conversation_id, user_id, role, joined_at)
@@ -665,7 +759,12 @@ export class ChatRepository {
   /**
    * Lấy lịch sử tin nhắn (kèm avatar thật từ bảng users, reply, reactions, pin, recall, forward)
    */
-  public async getMessages(conversationId: string, limit: number = 80, beforeId?: number): Promise<ChatMessageEntity[]> {
+  public async getMessages(
+    conversationId: string,
+    limit: number = 80,
+    beforeId?: number,
+    viewerUserId?: string
+  ): Promise<ChatMessageEntity[]> {
     await this.ensureSchemaColumns();
     try {
       let query = `
@@ -688,7 +787,16 @@ export class ChatRepository {
       const res = await this.client.query(query, params);
       const rows = res.rows.reverse();
 
-      return rows.map((r: any) => this.mapMessageRow(r));
+      let mapped = rows.map((r: any) => this.mapMessageRow(r));
+      if (viewerUserId && !conversationId.startsWith('cskh-')) {
+        const blockedByMe = await this.moderationRepo.getBlockedIdsByMe(viewerUserId);
+        if (blockedByMe.size > 0) {
+          mapped = mapped.filter(
+            (m) => m.messageType === 'SYSTEM' || !blockedByMe.has(m.senderId)
+          );
+        }
+      }
+      return mapped;
     } catch (e: any) {
       console.warn('[ChatRepository] getMessages error:', e.message);
       return [];
@@ -748,10 +856,10 @@ export class ChatRepository {
       }
     }
 
-    // Đảm bảo conversation tồn tại
+    // Đảm bảo conversation tồn tại & kiểm tra chặn 1-1
     try {
       const convCheck = await this.client.query(
-        `SELECT id FROM chat_conversations WHERE id = $1 LIMIT 1`,
+        `SELECT id, type FROM chat_conversations WHERE id = $1 LIMIT 1`,
         [data.conversationId]
       );
       if (convCheck.rows.length === 0) {
@@ -767,8 +875,24 @@ export class ChatRepository {
            ON CONFLICT DO NOTHING`,
           [data.conversationId, data.senderId, now]
         );
+      } else if (convCheck.rows[0].type === 'DIRECT' && data.messageType !== 'SYSTEM') {
+        const partRes = await this.client.query(
+          `SELECT user_id FROM chat_participants WHERE conversation_id = $1 AND user_id != $2 LIMIT 1`,
+          [data.conversationId, data.senderId]
+        );
+        const partnerId = partRes.rows[0]?.user_id;
+        if (partnerId) {
+          const rel = await this.moderationRepo.getBlockRelation(data.senderId, String(partnerId));
+          if (rel.blockedByA || rel.blockedByB) {
+            throw new Error('[BLOCKED] Không thể gửi tin nhắn tới người dùng này.');
+          }
+        }
       }
-    } catch (_) {}
+    } catch (err: any) {
+      if (String(err?.message || '').startsWith('[BLOCKED]')) {
+        throw err;
+      }
+    }
 
     // Lấy avatar thực tế của người gửi nếu chưa truyền
     let resolvedSenderAvatar = sanitizeAvatarUrl(data.senderAvatar);
@@ -812,6 +936,10 @@ export class ChatRepository {
     }
 
     const msgType = data.messageType || 'TEXT';
+    const filteredContent =
+      msgType === 'SYSTEM' || msgType === 'STICKER' || msgType === 'DEVICE_SNAPSHOT'
+        ? data.content || ''
+        : filterProfanity(data.content || '');
     const res = await this.client.query(
       `INSERT INTO chat_messages (
          conversation_id, sender_id, sender_role, sender_name, sender_avatar,
@@ -827,7 +955,7 @@ export class ChatRepository {
         data.senderName,
         resolvedSenderAvatar,
         msgType,
-        data.content || '',
+        filteredContent,
         JSON.stringify(data.attachments || []),
         data.clientTempId || null,
         JSON.stringify(data.metadata || {}),
@@ -841,7 +969,7 @@ export class ChatRepository {
     const row = res.rows[0];
     row.resolved_avatar = resolvedSenderAvatar;
 
-    let snippet = data.content;
+    let snippet = filteredContent;
     if (msgType === 'STICKER') {
       snippet = `[Sticker] ${data.metadata?.stickerLabel || ''}`.trim();
     } else if (!snippet && data.attachments && data.attachments.length > 0) {

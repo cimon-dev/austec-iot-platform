@@ -343,28 +343,25 @@ export function DeviceListTab({
   const handleRenewDevice = async (hwId: string, months: number, isPerpetual: boolean) => {
     setRenewLoading(true);
     try {
-      await fetch(`${getApiBaseUrl()}/api/devices/${hwId}/renew`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/devices/${encodeURIComponent(hwId)}/renew`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${localStorage.getItem("austec_auth_token") || ""}`
         },
         body: JSON.stringify({ months, isPerpetual })
-      }).catch(() => null);
-
-      const now = new Date();
-      let expiresAt: string | null = null;
-      if (!isPerpetual) {
-        let baseDate = selectedDevice?.subscriptionExpiresAt ? new Date(selectedDevice.subscriptionExpiresAt) : new Date();
-        if (isNaN(baseDate.getTime()) || baseDate < now) baseDate = new Date(now);
-        baseDate.setMonth(baseDate.getMonth() + months);
-        expiresAt = baseDate.toISOString();
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `HTTP ${res.status}`);
       }
 
       const updateData = {
-        subscriptionType: isPerpetual ? "PERPETUAL" : "LIMITED",
-        subscriptionExpiresAt: expiresAt,
-        subscriptionStatus: isPerpetual ? "LIFETIME" : "ACTIVE"
+        subscriptionType: json.subscriptionType || (isPerpetual ? "PERPETUAL" : "LIMITED"),
+        subscriptionExpiresAt: json.subscriptionExpiresAt ?? null,
+        subscriptionStatus: json.subscriptionStatus || (isPerpetual ? "LIFETIME" : "ACTIVE"),
+        isExpired: false,
+        isExpiringSoon: false,
       };
 
       setDevices((prev) => prev.map((d) => (getHwId(d) === hwId ? { ...d, ...updateData } : d)));
@@ -375,10 +372,10 @@ export function DeviceListTab({
       toast.success(
         isPerpetual
           ? `Đã nâng cấp ${hwId} thành VÔ THỜI HẠN (Trọn đời)!`
-          : `Đã gia hạn thành công ${hwId} thêm ${months} tháng dịch vụ!`
+          : `Đã gia hạn thành công ${hwId} thêm ${months} tháng!`
       );
-    } catch {
-      toast.warning(`Lỗi thao tác gia hạn thiết bị`);
+    } catch (err: any) {
+      toast.error(err?.message || `Lỗi thao tác gia hạn thiết bị`);
     } finally {
       setRenewLoading(false);
     }

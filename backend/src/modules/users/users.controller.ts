@@ -128,9 +128,10 @@ export class UsersController {
   @Post('/auth/apple', authLoginLimiter)
   public async appleAuth(req: Request, res: Response) {
     try {
-      const { identityToken, rawNonce, fullName, email, phoneNumber } = req.body || {};
+      const { identityToken, authorizationCode, rawNonce, fullName, email, phoneNumber } = req.body || {};
       const result = await this.service.appleAuth({
         identityToken: String(identityToken || ''),
+        authorizationCode: authorizationCode ? String(authorizationCode) : undefined,
         rawNonce: rawNonce ? String(rawNonce) : undefined,
         fullName: fullName ? String(fullName) : undefined,
         email: email ? String(email) : undefined,
@@ -567,13 +568,39 @@ export class UsersController {
     }
   }
 
+  @Get('/auth/account/deletion-preview', authenticate)
+  public async getAccountDeletionPreview(req: AuthenticatedRequest, res: Response) {
+    try {
+      const preview = await this.service.getAccountDeletionPreview(req.user!.id);
+      res.json({ success: true, ...preview });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
+  @Post('/auth/step-up/password', authenticate, authLoginLimiter)
+  public async confirmPasswordStepUp(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { password, purpose } = req.body || {};
+      if (String(purpose || 'DELETE_ACCOUNT') !== 'DELETE_ACCOUNT') {
+        res.status(400).json({ success: false, error: 'Xác thực mật khẩu chỉ áp dụng cho thao tác xóa tài khoản.' });
+        return;
+      }
+      const issued = await this.service.confirmPasswordStepUpForDelete(req.user!.id, String(password || ''));
+      res.json({ success: true, ...issued });
+    } catch (e: any) {
+      res.status(400).json({ success: false, error: e.message });
+    }
+  }
+
   @Delete('/auth/account', authenticate, requireStepUp('DELETE_ACCOUNT'))
   @Post('/auth/delete-account', authenticate, requireStepUp('DELETE_ACCOUNT'))
   public async deleteAccount(req: AuthenticatedRequest, res: Response) {
     try {
-      await this.service.deleteOwnAccount(req.user!.id);
+      const result = await this.service.deleteOwnAccount(req.user!.id);
       res.json({
         success: true,
+        ...result,
         message: 'Tài khoản của bạn đã được xóa vĩnh viễn khỏi hệ thống.',
       });
     } catch (e: any) {

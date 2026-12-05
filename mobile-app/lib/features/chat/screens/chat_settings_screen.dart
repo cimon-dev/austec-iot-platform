@@ -8,7 +8,10 @@ import '../models/conversation_item.dart';
 import '../models/chat_message_model.dart';
 import '../models/chat_attachment.dart';
 import '../services/chat_service.dart';
+import '../services/moderation_service.dart';
 import '../widgets/chat_avatar_widget.dart';
+import '../widgets/report_content_sheet.dart';
+import 'blocked_users_screen.dart';
 import 'chat_media_viewer_screen.dart';
 
 class ChatSettingsScreen extends StatefulWidget {
@@ -1135,29 +1138,61 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                               p.phoneNumber?.isNotEmpty == true ? p.phoneNumber! : p.email,
                               style: TextStyle(color: subTextCol, fontSize: 11),
                             ),
-                            trailing: (!isMe && _isCurrentUserAdmin)
+                            trailing: (!isMe)
                                 ? PopupMenuButton<String>(
                                     icon: Icon(Icons.more_vert_rounded, color: subTextCol, size: 18),
-                                    onSelected: (val) {
+                                    onSelected: (val) async {
                                       if (val == 'role') _handleToggleRole(p);
                                       if (val == 'kick') _handleKickMember(p);
+                                      if (val == 'report') {
+                                        ReportContentSheet.show(
+                                          context,
+                                          targetType: 'USER',
+                                          targetId: p.userId,
+                                          targetUserId: p.userId,
+                                          conversationId: _conversation.id,
+                                          title: AppTheme.tr('Báo cáo thành viên', 'Report Member'),
+                                          subtitle: p.fullName,
+                                        );
+                                      }
+                                      if (val == 'block') {
+                                        await _confirmBlockUser(p.userId, p.fullName);
+                                      }
                                     },
                                     itemBuilder: (_) => [
-                                      PopupMenuItem(
-                                        value: 'role',
-                                        child: Text(
-                                          p.chatRole == 'ADMIN'
-                                              ? AppTheme.tr('Gỡ quyền trưởng nhóm', 'Remove admin')
-                                              : AppTheme.tr('Bổ nhiệm trưởng nhóm', 'Make admin'),
+                                      if (_isCurrentUserAdmin) ...[
+                                        PopupMenuItem(
+                                          value: 'role',
+                                          child: Text(
+                                            p.chatRole == 'ADMIN'
+                                                ? AppTheme.tr('Gỡ quyền trưởng nhóm', 'Remove admin')
+                                                : AppTheme.tr('Bổ nhiệm trưởng nhóm', 'Make admin'),
+                                          ),
                                         ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'kick',
-                                        child: Text(
-                                          AppTheme.tr('Xóa khỏi nhóm', 'Remove from group'),
-                                          style: const TextStyle(color: AppTheme.roseDanger),
+                                        PopupMenuItem(
+                                          value: 'kick',
+                                          child: Text(
+                                            AppTheme.tr('Xóa khỏi nhóm', 'Remove from group'),
+                                            style: const TextStyle(color: AppTheme.roseDanger),
+                                          ),
                                         ),
-                                      ),
+                                      ],
+                                      if (p.role.toUpperCase() != 'ADMIN' && p.role.toUpperCase() != 'CSKH') ...[
+                                        PopupMenuItem(
+                                          value: 'block',
+                                          child: Text(
+                                            AppTheme.tr('Chặn người này', 'Block user'),
+                                            style: const TextStyle(color: AppTheme.roseDanger),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'report',
+                                          child: Text(
+                                            AppTheme.tr('Báo cáo vi phạm', 'Report user'),
+                                            style: const TextStyle(color: AppTheme.roseDanger),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   )
                                 : null,
@@ -1166,6 +1201,33 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
+
+                    // Report Group button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.amber.shade700,
+                          side: BorderSide(color: Colors.amber.withValues(alpha: 0.5)),
+                          backgroundColor: surfaceCol,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: () {
+                          ReportContentSheet.show(
+                            context,
+                            targetType: 'CONVERSATION',
+                            targetId: _conversation.id,
+                            conversationId: _conversation.id,
+                            title: AppTheme.tr('Báo cáo nhóm', 'Report Group'),
+                            subtitle: _conversation.displayTitle,
+                          );
+                        },
+                        icon: const Icon(Icons.flag_outlined, size: 18),
+                        label: Text(AppTheme.tr('Báo cáo nhóm này', 'Report Group'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
 
                     // Leave group button
                     SizedBox(
@@ -1184,11 +1246,150 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                       ),
                     ),
                   ],
+
+                  // 6. Privacy & Safety Section for Direct 1-1 chats (non-CSKH)
+                  if (_conversation.isDirect && !_conversation.isCskh) ...[
+                    _buildDirectSafetySection(surfaceCol, borderCol, textCol, subTextCol, currentUserId),
+                  ],
                   const SizedBox(height: 24),
                 ],
               ),
             ),
     );
+  }
+
+  Widget _buildDirectSafetySection(
+    Color surfaceCol,
+    Color borderCol,
+    Color textCol,
+    Color subTextCol,
+    String? currentUserId,
+  ) {
+    final partner = _conversation.participants
+        .where((p) => p.userId != currentUserId)
+        .cast<ChatParticipant?>()
+        .firstOrNull;
+    final partnerId = partner?.userId ?? _conversation.draftTargetUserId;
+    final partnerName = partner?.fullName ?? _conversation.displayTitle;
+    if (partnerId == null || partnerId.isEmpty) return const SizedBox.shrink();
+
+    return _buildSectionCard(
+      surfaceCol: surfaceCol,
+      borderCol: borderCol,
+      children: [
+        _buildSettingRow(
+          icon: _conversation.blockedByMe ? Icons.lock_open_rounded : Icons.block_rounded,
+          color: AppTheme.roseDanger,
+          title: _conversation.blockedByMe
+              ? AppTheme.tr('Bỏ chặn người dùng này', 'Unblock this user')
+              : AppTheme.tr('Chặn người dùng này', 'Block this user'),
+          textCol: AppTheme.roseDanger,
+          subCol: subTextCol,
+          onTap: () async {
+            if (_conversation.blockedByMe) {
+              final res = await ModerationService().unblockUser(partnerId);
+              if (!mounted) return;
+              if (res['success'] == true) {
+                setState(() => _conversation = _conversation.copyWith(blockedByMe: false));
+                widget.onConversationUpdated?.call(_conversation);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(AppTheme.tr('Đã bỏ chặn $partnerName', 'Unblocked $partnerName')),
+                    backgroundColor: AppTheme.emeraldSuccess,
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
+            } else {
+              await _confirmBlockUser(partnerId, partnerName);
+            }
+          },
+        ),
+        Divider(color: borderCol, height: 1),
+        _buildSettingRow(
+          icon: Icons.flag_outlined,
+          color: Colors.amber.shade700,
+          title: AppTheme.tr('Báo cáo người dùng', 'Report user'),
+          textCol: textCol,
+          subCol: subTextCol,
+          onTap: () {
+            ReportContentSheet.show(
+              context,
+              targetType: 'USER',
+              targetId: partnerId,
+              targetUserId: partnerId,
+              conversationId: _conversation.id,
+              title: AppTheme.tr('Báo cáo người dùng', 'Report User'),
+              subtitle: partnerName,
+            );
+          },
+        ),
+        Divider(color: borderCol, height: 1),
+        _buildSettingRow(
+          icon: Icons.shield_outlined,
+          color: AppTheme.brandBlue,
+          title: AppTheme.tr('Danh sách đã chặn', 'Blocked Users'),
+          textCol: textCol,
+          subCol: subTextCol,
+          onTap: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BlockedUsersScreen()),
+            );
+            _refreshConversation();
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmBlockUser(String targetUserId, String targetName) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppTheme.tr('Chặn $targetName?', 'Block $targetName?')),
+        content: Text(
+          AppTheme.tr(
+            'Người này sẽ không thể nhắn tin riêng cho bạn, không thể thêm bạn vào nhóm và tin nhắn của họ trong nhóm chung sẽ bị ẩn.',
+            'This user will not be able to message you, add you to groups, and their messages in shared groups will be hidden.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(AppTheme.tr('Hủy', 'Cancel')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.roseDanger, foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(AppTheme.tr('Chặn', 'Block')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final res = await ModerationService().blockUser(targetUserId);
+    if (!mounted) return;
+    if (res['success'] == true) {
+      if (_conversation.isDirect) {
+        setState(() => _conversation = _conversation.copyWith(blockedByMe: true));
+        widget.onConversationUpdated?.call(_conversation);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppTheme.tr('Đã chặn $targetName', 'Blocked $targetName')),
+          backgroundColor: AppTheme.roseDanger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['error']?.toString() ?? AppTheme.tr('Không thể chặn người dùng', 'Failed to block user')),
+          backgroundColor: AppTheme.roseDanger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Widget _buildActionButton({

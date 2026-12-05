@@ -11,11 +11,13 @@ import '../models/chat_message_model.dart';
 import '../models/chat_attachment.dart';
 import '../models/chat_stickers.dart';
 import '../services/chat_service.dart';
+import '../services/moderation_service.dart';
 import '../widgets/chat_avatar_widget.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/chat_emoji_sticker_panel.dart';
 import '../widgets/chat_forward_sheet.dart';
 import '../widgets/file_and_device_sheet.dart';
+import '../widgets/report_content_sheet.dart';
 import 'chat_media_viewer_screen.dart';
 import 'chat_settings_screen.dart';
 
@@ -70,6 +72,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   bool _showEmojiPanel = false;
   bool _showScrollToBottom = false;
   bool _hasText = false;
+  bool _composerToolsExpanded = false;
   int? _highlightedMessageId;
   Timer? _highlightTimer;
 
@@ -90,7 +93,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     _textController.addListener(() {
       final nonEmpty = _textController.text.trim().isNotEmpty;
       if (nonEmpty != _hasText && mounted) {
-        setState(() => _hasText = nonEmpty);
+        setState(() {
+          _hasText = nonEmpty;
+          if (nonEmpty) _composerToolsExpanded = false;
+        });
       }
     });
 
@@ -779,7 +785,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = AppTheme.isDarkMode;
-    final bgCol = isDark ? const Color(0xFF0C111C) : const Color(0xFFEFF4FA);
+    final bgCol = isDark ? const Color(0xFF0B111C) : const Color(0xFFE8EFF7);
     final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
     final subTextCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final cardBg = isDark ? const Color(0xFF141B29) : Colors.white;
@@ -935,6 +941,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                         message: msg,
                                         showSenderName: !sameAsPrev && (_conversation.isGroup || !msg.isMe),
                                         showAvatar: !sameAsNext,
+                                        isFirstInGroup: !sameAsPrev,
+                                        isLastInGroup: !sameAsNext,
                                         isHighlighted: numId != null && _highlightedMessageId == numId,
                                         onReply: () {
                                           setState(() => _replyingTo = msg);
@@ -951,6 +959,17 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                                 )
                                             : null,
                                         onRecall: msg.isMe ? () => _handleRecall(msg) : null,
+                                        onReport: (!msg.isMe && !_conversation.isCskh && numId != null)
+                                            ? () => ReportContentSheet.show(
+                                                  context,
+                                                  targetType: 'MESSAGE',
+                                                  targetId: numId.toString(),
+                                                  targetUserId: msg.senderId,
+                                                  conversationId: _conversation.id,
+                                                  title: AppTheme.tr('Báo cáo tin nhắn', 'Report Message'),
+                                                  subtitle: msg.senderName,
+                                                )
+                                            : null,
                                         onTapReplyQuote: _jumpToMessage,
                                         onTapImage: _openImageLightbox,
                                       ),
@@ -990,8 +1009,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
             if (_pendingItems.isNotEmpty)
               _buildPendingMediaStrip(isDark, cardBg, cardBorder, textCol, subTextCol, accent),
 
-            // Sleek Flat Non-Overlapping Input Bar
-            _buildComposerBar(isDark, cardBg, cardBorder, textCol, subTextCol, accent),
+            // Sleek Flat Non-Overlapping Input Bar or Direct Blocked Banner
+            if (_conversation.isDirect && (_conversation.blockedByMe || _conversation.blockedMe))
+              _buildBlockedComposerBanner(isDark, cardBg, cardBorder, textCol, subTextCol)
+            else
+              _buildComposerBar(isDark, cardBg, cardBorder, textCol, subTextCol, accent),
 
             // Emoji & Sticker Panel
             if (_showEmojiPanel)
@@ -1362,6 +1384,71 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     );
   }
 
+  Widget _buildBlockedComposerBanner(
+    bool isDark,
+    Color cardBg,
+    Color cardBorder,
+    Color textCol,
+    Color subTextCol,
+  ) {
+    final currentUserId = AuthService().currentUser?.id;
+    final partner = _conversation.participants
+        .where((p) => p.userId != currentUserId)
+        .cast<ChatParticipant?>()
+        .firstOrNull;
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: cardBg,
+        border: Border(top: BorderSide(color: cardBorder, width: 0.9)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              const Icon(Icons.block_rounded, color: AppTheme.roseDanger, size: 19),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _conversation.blockedByMe
+                      ? AppTheme.tr('Bạn đã chặn người dùng này.', 'You blocked this user.')
+                      : AppTheme.tr('Bạn không thể nhắn tin cho người dùng này.', 'You cannot message this user.'),
+                  style: TextStyle(color: subTextCol, fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+              ),
+              if (_conversation.blockedByMe && partner != null)
+                TextButton(
+                  onPressed: () async {
+                    final res = await ModerationService().unblockUser(partner.userId);
+                    if (!mounted) return;
+                    if (res['success'] == true) {
+                      setState(() {
+                        _conversation = _conversation.copyWith(blockedByMe: false);
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(AppTheme.tr('Đã bỏ chặn người dùng.', 'User unblocked.')),
+                          backgroundColor: AppTheme.emeraldSuccess,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(
+                    AppTheme.tr('Bỏ chặn', 'Unblock'),
+                    style: const TextStyle(color: AppTheme.brandBlue, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildComposerBar(
     bool isDark,
     Color cardBg,
@@ -1372,6 +1459,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   ) {
     final pillBg = isDark ? const Color(0xFF1C2434) : const Color(0xFFF1F5F9);
     final canSend = _hasText || _pendingItems.any((p) => p.uploaded != null && !p.failed);
+    final showCompactTools = _hasText && !_composerToolsExpanded;
 
     return Container(
       decoration: BoxDecoration(
@@ -1386,32 +1474,42 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              // Attach File / Video / Device (+)
-              IconButton(
-                icon: Icon(Icons.add_circle_outline_rounded, color: accent, size: 24),
-                tooltip: AppTheme.tr('Đính kèm', 'Attach'),
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
-                padding: EdgeInsets.zero,
-                onPressed: _openFileAndDeviceSheet,
-              ),
+              if (showCompactTools)
+                IconButton(
+                  icon: Icon(Icons.chevron_right_rounded, color: accent, size: 26),
+                  tooltip: AppTheme.tr('Mở rộng tiện ích', 'Show actions'),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => setState(() => _composerToolsExpanded = true),
+                )
+              else ...[
+                // Attach File / Video / Device (+)
+                IconButton(
+                  icon: Icon(Icons.add_circle_outline_rounded, color: accent, size: 24),
+                  tooltip: AppTheme.tr('Đính kèm', 'Attach'),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  onPressed: _openFileAndDeviceSheet,
+                ),
 
-              // Pick Photos
-              IconButton(
-                icon: Icon(Icons.image_outlined, color: accent, size: 24),
-                tooltip: AppTheme.tr('Chọn ảnh', 'Photos'),
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
-                padding: EdgeInsets.zero,
-                onPressed: () => _pickPhotos(fromCamera: false),
-              ),
+                // Pick Photos
+                IconButton(
+                  icon: Icon(Icons.image_outlined, color: accent, size: 24),
+                  tooltip: AppTheme.tr('Chọn ảnh', 'Photos'),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _pickPhotos(fromCamera: false),
+                ),
 
-              // Quick Camera
-              IconButton(
-                icon: Icon(Icons.camera_alt_outlined, color: accent, size: 22),
-                tooltip: AppTheme.tr('Chụp ảnh', 'Camera'),
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 38),
-                padding: EdgeInsets.zero,
-                onPressed: () => _pickPhotos(fromCamera: true),
-              ),
+                // Quick Camera
+                IconButton(
+                  icon: Icon(Icons.camera_alt_outlined, color: accent, size: 22),
+                  tooltip: AppTheme.tr('Chụp ảnh', 'Camera'),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _pickPhotos(fromCamera: true),
+                ),
+              ],
 
               const SizedBox(width: 4),
 

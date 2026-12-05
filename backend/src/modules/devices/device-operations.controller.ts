@@ -10,6 +10,7 @@ import {
 } from '../../core/middlewares/auth.middleware.js';
 import { AuthService } from '../../services/auth.service.js';
 import { PostgresClient, postgresClient } from '../../core/database/postgres.client.js';
+import { computeHardwareExpiry } from '../../core/utils/hardware-expiry.js';
 import type { ProtocolRegistryService } from '../protocols/protocol-registry.service.js';
 
 function escapeXml(str: string): string {
@@ -432,6 +433,12 @@ export class DeviceOperationsController {
             }
 
             const isOwner = r.user_role === 'OWNER';
+            const expiry = computeHardwareExpiry({
+              subscriptionType: r.subscription_type,
+              subscriptionExpiresAt: r.subscription_expires_at,
+              subscriptionStatus: r.subscription_status,
+              warrantyEndAt: r.warranty_end_at,
+            });
             return {
               id: r.id,
               hardwareId: r.hardware_id,
@@ -457,6 +464,13 @@ export class DeviceOperationsController {
               accessDays: r.access_days,
               warrantyUntil,
               warrantyCode,
+              subscriptionType: expiry.subscriptionType,
+              subscriptionExpiresAt: expiry.subscriptionExpiresAt,
+              subscriptionStatus: expiry.subscriptionStatus,
+              expiryState: expiry.expiryState,
+              isExpired: expiry.isExpired,
+              isExpiringSoon: expiry.isExpiringSoon,
+              daysRemaining: expiry.daysRemaining,
               currentProperties: r.current_properties || {},
               assignedProperties: assignedProps,
               addressDisplay: r.address_display || 'Nhà riêng',
@@ -643,8 +657,8 @@ export class DeviceOperationsController {
         const ownerPhone = dbUser?.phone_number || '---';
 
         const instRes = await this.client.query(
-          `INSERT INTO device_instances (id, hardware_id, owner_id, owner_name, owner_phone, custom_name, address_display, device_type, model_name, is_online, last_heartbeat, location_lat, location_lng, subscription_type, subscription_status, warranty_start_at, warranty_end_at, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, NOW()::text, $10, $11, 'STANDARD', 'ACTIVE', NOW()::text, (NOW() + INTERVAL '2 years')::text, NOW()::text)
+          `INSERT INTO device_instances (id, hardware_id, owner_id, owner_name, owner_phone, custom_name, address_display, device_type, model_name, is_online, last_heartbeat, location_lat, location_lng, subscription_type, subscription_expires_at, subscription_status, warranty_start_at, warranty_end_at, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, NOW()::text, $10, $11, 'LIMITED', (NOW() + INTERVAL '1 year')::text, 'ACTIVE', NOW()::text, (NOW() + INTERVAL '2 years')::text, NOW()::text)
            ON CONFLICT (hardware_id) DO UPDATE SET
              owner_id = EXCLUDED.owner_id,
              owner_name = EXCLUDED.owner_name,
@@ -657,6 +671,8 @@ export class DeviceOperationsController {
              address_display = EXCLUDED.address_display,
              location_lat = EXCLUDED.location_lat,
              location_lng = EXCLUDED.location_lng,
+             subscription_type = CASE WHEN device_instances.subscription_type IN ('LIMITED', 'PERPETUAL') THEN device_instances.subscription_type ELSE 'LIMITED' END,
+             subscription_expires_at = COALESCE(device_instances.subscription_expires_at, EXCLUDED.subscription_expires_at),
              warranty_end_at = COALESCE(device_instances.warranty_end_at, EXCLUDED.warranty_end_at)
            RETURNING *`,
           [resolvedHwId, resolvedHwId, targetUser.id, ownerFullName, ownerPhone, finalName, finalLocation, resolvedDeviceType, resolvedModelName, finalLat, finalLng]
@@ -3034,7 +3050,7 @@ export class DeviceOperationsController {
     }
   }
 
-  @Post('/:hardwareId/renew', authenticate, requireRole(['ADMIN']))
+  @Post('/:hardwareId/renew', authenticate, requireRole(['ADMIN', 'CSKH']))
   public async renewDeviceSubscription(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const hwId = String(req.params.hardwareId || '').trim();

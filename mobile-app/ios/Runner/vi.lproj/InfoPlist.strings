@@ -1,0 +1,9 @@
+"NSBluetoothAlwaysUsageDescription" = "Ứng dụng cần quyền Bluetooth để tự động dò tìm, ghép nối và điều khiển bo mạch cửa cuốn & thiết bị Austec.";
+"NSBluetoothPeripheralUsageDescription" = "Ứng dụng cần quyền Bluetooth để cấu hình thiết bị phần cứng Austec.";
+"NSLocationWhenInUseUsageDescription" = "Ứng dụng cần quyền Vị trí khi đang sử dụng để đọc tên mạng Wi-Fi và định vị vị trí lắp đặt thiết bị Austec trong lúc ghép nối.";
+"NSLocalNetworkUsageDescription" = "Ứng dụng cần quyền mạng cục bộ để kết nối và cài đặt Wi-Fi cho thiết bị Austec qua Wi-Fi trực tiếp.";
+"NSCameraUsageDescription" = "Ứng dụng cần quyền Camera để chụp ảnh/video hiện trường và quét mã QR thiết bị Austec.";
+"NSPhotoLibraryUsageDescription" = "Ứng dụng cần quyền truy cập Thư viện ảnh để chọn ảnh đại diện, ảnh và video đính kèm khi nhắn tin và gửi hỗ trợ kỹ thuật.";
+"NSPhotoLibraryAddUsageDescription" = "Ứng dụng cần quyền lưu ảnh chụp màn hình Camera vào Thư viện ảnh của bạn.";
+"NSMicrophoneUsageDescription" = "Ứng dụng cần quyền Microphone để quay video hiện trường kèm âm thanh khi gửi hỗ trợ kỹ thuật.";
+

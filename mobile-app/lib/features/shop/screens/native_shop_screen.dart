@@ -7,6 +7,7 @@ import '../../../core/models/device_model.dart';
 import '../../../core/services/auth_service.dart';
 import '../../chat/models/conversation_item.dart';
 import '../../chat/screens/chat_room_screen.dart';
+import '../../chat/widgets/report_content_sheet.dart';
 import '../../cskh/cskh.dart';
 
 class NativeShopScreen extends StatefulWidget {
@@ -1771,9 +1772,35 @@ class _ProductDetailSheetState extends State<ProductDetailSheet> {
                             ],
                           ),
 
-                          // Edit or Admin Hide actions
+                          // Edit, Report, or Admin Hide actions
                           Row(
                             children: [
+                              if (!isMyReview)
+                                InkWell(
+                                  onTap: () {
+                                    ReportContentSheet.show(
+                                      context,
+                                      targetType: 'REVIEW',
+                                      targetId: r.id,
+                                      targetUserId: r.userId,
+                                      title: AppTheme.tr('Báo cáo đánh giá', 'Report Review'),
+                                      subtitle: r.userName,
+                                    );
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.flag_outlined, size: 12.5, color: subTextCol),
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          AppTheme.tr("Báo cáo", "Report"),
+                                          style: TextStyle(color: subTextCol, fontSize: 10),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               if (isMyReview)
                                 InkWell(
                                   onTap: () => _showReviewModal(existing: r),

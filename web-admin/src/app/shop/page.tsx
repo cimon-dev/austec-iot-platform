@@ -17,8 +17,13 @@ import {
   CheckCircle2,
   X,
   Edit3,
+  Flag,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  ReportContentModal,
+  ReportModalTarget,
+} from "@/components/chat/ReportContentModal";
 
 function formatVnd(price: number): string {
   return `${Number(price || 0).toLocaleString("vi-VN")} đ`;
@@ -48,6 +53,7 @@ export default function CustomerShopPage() {
   const [orderNote, setOrderNote] = useState("");
   const [orderQty, setOrderQty] = useState(1);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportModalTarget | null>(null);
 
   useEffect(() => {
     const loadProducts = async () => {
@@ -537,6 +543,27 @@ export default function CustomerShopPage() {
                                 <span>Sửa</span>
                               </button>
                             )}
+                            {!isMine && rv.id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReportTarget({
+                                    targetType: "REVIEW",
+                                    targetId: String(rv.id),
+                                    targetUserId: rv.userId ? String(rv.userId) : undefined,
+                                    title: "Báo cáo đánh giá vi phạm",
+                                    subtitle: `${rv.userName || "Khách hàng"}: ${String(
+                                      rv.comment || ""
+                                    ).slice(0, 70)}`,
+                                  })
+                                }
+                                title="Báo cáo đánh giá vi phạm"
+                                className="text-[11px] text-slate-400 hover:text-rose-500 flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <Flag className="w-3 h-3" />
+                                <span>Báo cáo</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                         <p className="text-[#525D6F] dark:text-[#9BA4B2]">
@@ -635,6 +662,11 @@ export default function CustomerShopPage() {
           </form>
         </div>
       )}
+      {/* Report Review Modal */}
+      <ReportContentModal
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+      />
     </div>
   );
 }

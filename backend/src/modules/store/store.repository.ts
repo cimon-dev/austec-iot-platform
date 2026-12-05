@@ -1,4 +1,5 @@
 import { postgresClient, PostgresClient } from '../../core/database/postgres.client.js';
+import { filterProfanity } from '../../core/utils/content-filter.js';
 import { ProductEntity } from './entities/product.entity.js';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto.js';
 
@@ -612,7 +613,7 @@ export class StoreRepository {
 
     const id = `REV-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
     const rating = Math.min(5, Math.max(1, Math.round(data.rating)));
-    const comment = data.comment.trim();
+    const comment = filterProfanity(data.comment.trim());
 
     try {
       const res = await this.client.query(
@@ -656,7 +657,7 @@ export class StoreRepository {
     await this.ensureTable();
 
     const rating = Math.min(5, Math.max(1, Math.round(data.rating)));
-    const comment = data.comment.trim();
+    const comment = filterProfanity(data.comment.trim());
 
     try {
       const res = await this.client.query(

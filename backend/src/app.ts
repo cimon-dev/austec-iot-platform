@@ -39,6 +39,8 @@ import { createMqttRouter } from './modules/mqtt/mqtt.routes.js';
 import { createProtocolsRouter } from './modules/protocols/protocol-registry.routes.js';
 import { ProtocolRegistryService } from './modules/protocols/protocol-registry.service.js';
 import { createChatRouter } from './modules/chat/chat.routes.js';
+import { createModerationRouter } from './modules/moderation/moderation.routes.js';
+import { ModerationRepository } from './modules/moderation/moderation.repository.js';
 import { createNotificationsRouter } from './modules/notifications/notifications.routes.js';
 import { ChatRepository } from './modules/chat/chat.repository.js';
 import { CskhRepository } from './modules/cskh/cskh.repository.js';
@@ -355,6 +357,7 @@ export function createApp() {
   );
   app.use('/api', createBlackboxRouter(postgresClient));
   const chatRepository = new ChatRepository(postgresClient);
+  const moderationRepository = new ModerationRepository(postgresClient);
   const wsClients = new Set<ExtendedWebSocket>();
 
   const broadcastConversationEvent = async (conversationId: string, event: Record<string, any>) => {
@@ -363,9 +366,27 @@ export function createApp() {
       const isCskhConv = convIdStr.startsWith('cskh-');
       const participantIds = await chatRepository.getParticipantUserIds(convIdStr);
       const payloadStr = JSON.stringify({ ...event, conversationId: convIdStr, ticketId: convIdStr });
+      const msgSenderId =
+        event?.type === 'NEW_CONVERSATION_MESSAGE' && event?.message?.messageType !== 'SYSTEM'
+          ? String(event?.message?.senderId || '')
+          : '';
+      let blockerIdsForSender: Set<string> | null = null;
+      if (msgSenderId && !isCskhConv && postgresClient.getConnected()) {
+        try {
+          await moderationRepository.ensureTables();
+          const bRes = await postgresClient.query(
+            `SELECT blocker_id FROM user_blocks WHERE blocked_id = $1`,
+            [msgSenderId]
+          );
+          blockerIdsForSender = new Set(bRes.rows.map((r: any) => String(r.blocker_id)));
+        } catch (_) {}
+      }
 
       for (const client of wsClients) {
         if (client.readyState === WebSocket.OPEN && client.userData) {
+          if (blockerIdsForSender && blockerIdsForSender.has(client.userData.userId)) {
+            continue;
+          }
           const inRoom = client.userData.currentConversationId === convIdStr;
           const isPart = participantIds.includes(client.userData.userId);
           const isCustomerForTicket = isCskhConv && convIdStr.endsWith(`-${client.userData.userId}`);
@@ -382,6 +403,7 @@ export function createApp() {
 
   app.use('/api', createCskhRouter(postgresClient));
   app.use('/api', createChatRouter(postgresClient, broadcastConversationEvent));
+  app.use('/api', createModerationRouter(postgresClient, broadcastConversationEvent));
   app.use('/api', createNotificationsRouter(postgresClient));
   app.use('/api', createMqttRouter(mqttGateway, protocolRegistry));
   app.use('/api', createProtocolsRouter(protocolRegistry));
@@ -1029,28 +1051,35 @@ export function createApp() {
               }
             }
 
-            const savedMsg = await chatRepository.saveMessage({
-              conversationId: convIdStr,
-              senderId: actualSenderId,
-              senderRole: actualSenderRole,
-              senderName: actualSenderName,
-              senderAvatar,
-              messageType:
-                messageType ||
-                (actualAttachments.length > 0
-                  ? actualAttachments[0].mediaType === 'video'
-                    ? 'VIDEO'
-                    : actualAttachments[0].mediaType === 'file'
-                    ? 'FILE'
-                    : 'IMAGE'
-                  : 'TEXT'),
-              content: actualContent,
-              attachments: actualAttachments,
-              clientTempId,
-              metadata,
-              replyToId: replyToId ? Number(replyToId) : null,
-              forwardedFrom: forwardedFrom || null,
-            });
+            let savedMsg;
+            try {
+              savedMsg = await chatRepository.saveMessage({
+                conversationId: convIdStr,
+                senderId: actualSenderId,
+                senderRole: actualSenderRole,
+                senderName: actualSenderName,
+                senderAvatar,
+                messageType:
+                  messageType ||
+                  (actualAttachments.length > 0
+                    ? actualAttachments[0].mediaType === 'video'
+                      ? 'VIDEO'
+                      : actualAttachments[0].mediaType === 'file'
+                      ? 'FILE'
+                      : 'IMAGE'
+                    : 'TEXT'),
+                content: actualContent,
+                attachments: actualAttachments,
+                clientTempId,
+                metadata,
+                replyToId: replyToId ? Number(replyToId) : null,
+                forwardedFrom: forwardedFrom || null,
+              });
+            } catch (saveErr: any) {
+              const errMsg = String(saveErr?.message || 'Không thể gửi tin nhắn').replace('[BLOCKED]', '').trim();
+              ws.send(JSON.stringify({ type: 'ERROR', clientTempId, error: errMsg }));
+              break;
+            }
 
             ws.send(
               JSON.stringify({
@@ -1067,9 +1096,21 @@ export function createApp() {
               conversationId: convIdStr,
               message: savedMsg,
             });
+            let blockerIdsForSender = new Set<string>();
+            if (!isCskhConv && postgresClient.getConnected()) {
+              try {
+                await moderationRepository.ensureTables();
+                const bRes = await postgresClient.query(
+                  `SELECT blocker_id FROM user_blocks WHERE blocked_id = $1`,
+                  [actualSenderId]
+                );
+                blockerIdsForSender = new Set(bRes.rows.map((r: any) => String(r.blocker_id)));
+              } catch (_) {}
+            }
 
             for (const client of wsClients) {
               if (client !== ws && client.readyState === WebSocket.OPEN && client.userData) {
+                if (blockerIdsForSender.has(client.userData.userId)) continue;
                 const inRoom = client.userData.currentConversationId === convIdStr;
                 const isPart = participantIds.includes(client.userData.userId);
                 const isCustomerForTicket = isCskhConv && convIdStr.endsWith(`-${client.userData.userId}`);

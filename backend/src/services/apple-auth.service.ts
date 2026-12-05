@@ -165,5 +165,123 @@ export class AppleAuthService {
       fullName: fallbackName || defaultFromEmail,
     };
   }
+
+  public static isRevokeConfigured(): boolean {
+    return Boolean(
+      (process.env.APPLE_TEAM_ID || '').trim() &&
+      (process.env.APPLE_KEY_ID || '').trim() &&
+      (process.env.APPLE_PRIVATE_KEY || '').trim()
+    );
+  }
+
+  private static getTokenEncryptionKey(): Buffer {
+    const base = (process.env.APPLE_TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET || 'austec-apple-token-key').trim();
+    return crypto.createHash('sha256').update(base).digest();
+  }
+
+  public static encryptToken(plain: string): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.getTokenEncryptionKey(), iv);
+    const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}.${tag.toString('hex')}.${enc.toString('hex')}`;
+  }
+
+  public static decryptToken(encrypted: string): string | null {
+    try {
+      const parts = encrypted.split('.');
+      if (parts.length !== 3) return null;
+      const iv = Buffer.from(parts[0], 'hex');
+      const tag = Buffer.from(parts[1], 'hex');
+      const data = Buffer.from(parts[2], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.getTokenEncryptionKey(), iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  private static buildClientSecret(): string {
+    const teamId = (process.env.APPLE_TEAM_ID || '').trim();
+    const keyId = (process.env.APPLE_KEY_ID || '').trim();
+    const clientId = (process.env.APPLE_CLIENT_ID || process.env.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID).trim();
+    const rawKey = (process.env.APPLE_PRIVATE_KEY || '').trim().replace(/\\n/g, '\n');
+
+    return jwt.sign({}, rawKey, {
+      algorithm: 'ES256',
+      expiresIn: '5m',
+      audience: 'https://appleid.apple.com',
+      issuer: teamId,
+      subject: clientId,
+      keyid: keyId,
+    });
+  }
+
+  /**
+   * Đổi authorizationCode từ iOS lấy refresh_token để phục vụ thu hồi khi xóa tài khoản (Guideline 5.1.1(v))
+   */
+  public static async exchangeAuthorizationCode(authorizationCode: string): Promise<string | null> {
+    const code = (authorizationCode || '').trim();
+    if (!code || !this.isRevokeConfigured()) return null;
+    try {
+      const clientId = (process.env.APPLE_CLIENT_ID || process.env.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID).trim();
+      const clientSecret = this.buildClientSecret();
+      const body = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        grant_type: 'authorization_code',
+      });
+      const res = await fetch('https://appleid.apple.com/auth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        console.warn(`[AppleAuthService] exchangeAuthorizationCode HTTP ${res.status}: ${txt.slice(0, 200)}`);
+        return null;
+      }
+      const json: any = await res.json();
+      return typeof json?.refresh_token === 'string' && json.refresh_token.trim()
+        ? json.refresh_token.trim()
+        : null;
+    } catch (e: any) {
+      console.warn('[AppleAuthService] exchangeAuthorizationCode error:', e.message);
+      return null;
+    }
+  }
+
+  /**
+   * Thu hồi Apple refresh_token khi người dùng xóa tài khoản vĩnh viễn
+   */
+  public static async revokeRefreshToken(encryptedOrRawToken: string): Promise<boolean> {
+    if (!encryptedOrRawToken || !this.isRevokeConfigured()) return false;
+    const rawToken = this.decryptToken(encryptedOrRawToken) || encryptedOrRawToken;
+    try {
+      const clientId = (process.env.APPLE_CLIENT_ID || process.env.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID).trim();
+      const clientSecret = this.buildClientSecret();
+      const body = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        token: rawToken,
+        token_type_hint: 'refresh_token',
+      });
+      const res = await fetch('https://appleid.apple.com/auth/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      });
+      if (!res.ok) {
+        console.warn(`[AppleAuthService] revokeRefreshToken HTTP ${res.status}`);
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      console.warn('[AppleAuthService] revokeRefreshToken error:', e.message);
+      return false;
+    }
+  }
 }
 

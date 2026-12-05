@@ -20,7 +20,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isLegalPublicRoute =
     pathname === "/privacy" ||
     pathname === "/terms" ||
-    pathname === "/delete-account";
+    pathname === "/delete-account" ||
+    pathname === "/support";
   const isPublicStandaloneRoute =
     isLegalPublicRoute ||
     (isDevProtocolEnabled &&

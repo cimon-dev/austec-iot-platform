@@ -10,6 +10,7 @@ import '../../cskh/screens/customer_support_tickets_screen.dart';
 import '../../devices/devices.dart';
 import '../../family_sharing/screens/family_sharing_screen.dart';
 import '../../profile/screens/user_profile_screen.dart';
+import '../../chat/screens/blocked_users_screen.dart';
 import '../../auth/auth.dart';
 import '../../../core/services/app_update_service.dart';
 
@@ -901,6 +902,32 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   isDark: isDark,
                   textCol: textCol,
                   iconCol: iconCol,
+                ),
+                _buildDivider(cardBorder),
+                _buildSettingsTile(
+                  icon: Icons.block_rounded,
+                  title: AppTheme.tr('Danh sách đã chặn', 'Blocked Users'),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const BlockedUsersScreen()),
+                    );
+                  },
+                  isDark: isDark,
+                  textCol: textCol,
+                  iconCol: iconCol,
+                ),
+                _buildDivider(cardBorder),
+                _buildSettingsTile(
+                  icon: Icons.delete_outline_rounded,
+                  title: AppTheme.tr('Xóa tài khoản vĩnh viễn', 'Delete Account Permanently'),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const UserProfileScreen()),
+                    );
+                  },
+                  isDark: isDark,
+                  textCol: AppTheme.roseDanger,
+                  iconCol: AppTheme.roseDanger,
                 ),
                 _buildDivider(cardBorder),
                 _buildSettingsTile(

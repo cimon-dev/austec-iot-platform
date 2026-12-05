@@ -15,6 +15,7 @@ import {
   Download,
   Ban,
   CheckCheck,
+  Flag,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -47,6 +48,8 @@ export function ChatMessageItem({
   currentUserId,
   showAvatar = true,
   showSenderName = true,
+  isFirstInGroup = true,
+  isLastInGroup = true,
   isHighlighted = false,
   canRecall = false,
   onReply,
@@ -54,6 +57,7 @@ export function ChatMessageItem({
   onTogglePin,
   onForward,
   onRecall,
+  onReport,
   onJumpToMessage,
   onImageClick,
   onDeviceClick,
@@ -63,6 +67,8 @@ export function ChatMessageItem({
   currentUserId?: string;
   showAvatar?: boolean;
   showSenderName?: boolean;
+  isFirstInGroup?: boolean;
+  isLastInGroup?: boolean;
   isHighlighted?: boolean;
   canRecall?: boolean;
   onReply?: (m: ChatMessage) => void;
@@ -70,11 +76,13 @@ export function ChatMessageItem({
   onTogglePin?: (m: ChatMessage) => void;
   onForward?: (m: ChatMessage) => void;
   onRecall?: (m: ChatMessage) => void;
+  onReport?: (m: ChatMessage) => void;
   onJumpToMessage?: (messageId: number) => void;
   onImageClick?: (url: string) => void;
   onDeviceClick?: (device: any) => void;
 }) {
   const [showReactBar, setShowReactBar] = useState(false);
+  const [showManualTime, setShowManualTime] = useState(false);
 
   const msgType = String(message.messageType || "TEXT").toUpperCase();
   if (msgType === "SYSTEM") {
@@ -176,14 +184,24 @@ export function ChatMessageItem({
             </div>
           ) : (
             <div
-              className={`rounded-2xl text-[13px] leading-relaxed shadow-xs ${
+              onClick={() => {
+                if (!isLastInGroup) setShowManualTime((v) => !v);
+              }}
+              onDoubleClick={() => {
+                if (hasRealId && onReact) onReact(message, "❤️");
+              }}
+              className={`text-[13px] leading-relaxed shadow-xs transition-all select-text ${
                 imageAtts.length > 0 && !content && !message.replySnapshot && !attachedDevice
                   ? "p-1.5"
                   : "px-3.5 py-2"
               } ${
                 isMe
-                  ? "bg-[#0068FF] text-white rounded-br-sm"
-                  : "bg-white dark:bg-[#1B2332] text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-white/[0.08] rounded-bl-sm"
+                  ? `bg-gradient-to-br from-[#0084FF] to-[#0068FF] text-white rounded-l-[18px] ${
+                      isFirstInGroup ? "rounded-tr-[18px]" : "rounded-tr-[6px]"
+                    } ${isLastInGroup ? (isFirstInGroup ? "rounded-br-[6px]" : "rounded-br-[18px]") : "rounded-br-[6px]"}`
+                  : `bg-white dark:bg-[#1E2738] text-slate-900 dark:text-slate-100 rounded-r-[18px] ${
+                      isFirstInGroup ? "rounded-tl-[18px]" : "rounded-tl-[6px]"
+                    } ${isLastInGroup ? (isFirstInGroup ? "rounded-bl-[6px]" : "rounded-bl-[18px]") : "rounded-bl-[6px]"}`
               }`}
             >
               {/* Forwarded indicator */}
@@ -308,18 +326,20 @@ export function ChatMessageItem({
                 </div>
               )}
 
-              {/* Timestamp + Pin + Read check */}
-              <div
-                className={`mt-1 flex items-center gap-1 text-[10px] ${
-                  isMe ? "text-white/75 justify-end" : "text-slate-400 justify-start"
-                }`}
-              >
-                {message.isPinned && (
-                  <Pin className={`w-2.5 h-2.5 ${isMe ? "text-amber-300" : "text-amber-500"}`} />
-                )}
-                <span>{timeStr}</span>
-                {isMe && <CheckCheck className="w-3 h-3" />}
-              </div>
+              {/* Timestamp + Pin + Read check (shown on last message of cluster or when clicked) */}
+              {(isLastInGroup || message.isPinned || showManualTime) && (
+                <div
+                  className={`mt-1 flex items-center gap-1 text-[10px] ${
+                    isMe ? "text-white/75 justify-end" : "text-slate-400 justify-start"
+                  }`}
+                >
+                  {message.isPinned && (
+                    <Pin className={`w-2.5 h-2.5 ${isMe ? "text-amber-300" : "text-amber-500"}`} />
+                  )}
+                  <span>{timeStr}</span>
+                  {isMe && <CheckCheck className="w-3 h-3" />}
+                </div>
+              )}
             </div>
           )}
 
@@ -471,6 +491,16 @@ export function ChatMessageItem({
             className="w-6 h-6 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer"
           >
             <Undo2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+        {hasRealId && !isMe && onReport && (
+          <button
+            type="button"
+            title="Báo cáo vi phạm"
+            onClick={() => onReport(message)}
+            className="w-6 h-6 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <Flag className="w-3.5 h-3.5" />
           </button>
         )}
       </>

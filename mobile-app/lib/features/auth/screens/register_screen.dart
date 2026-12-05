@@ -29,7 +29,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String _selectedProvince = "Hà Nội";
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _agreeTerms = true;
+  bool _agreeTerms = false;
   String? _loadingAction; // 'register' | 'google' | 'apple'
   bool _isSendingOtp = false;
   bool _stepOtp = false;
@@ -698,6 +698,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   ),
                                 ),
                               ],
+                              const SizedBox(height: 10),
+                              Text(
+                                AppTheme.tr(
+                                  'Bằng việc tiếp tục bằng Google hoặc Apple, bạn đồng ý với Điều khoản sử dụng & Chính sách bảo mật của Austec Green Technology.',
+                                  'By continuing with Google or Apple, you agree to Austec Green Technology Terms of Service & Privacy Policy.',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: textMuted, fontSize: 11, height: 1.35),
+                              ),
                             ],
                           )
                         : Column(

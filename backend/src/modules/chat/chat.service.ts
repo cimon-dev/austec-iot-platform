@@ -62,8 +62,13 @@ export class ChatService {
     return this.repo.updateMemberRole(conversationId, targetUserId, role);
   }
 
-  public async getMessages(conversationId: string, limit: number = 80, beforeId?: number): Promise<ChatMessageEntity[]> {
-    return this.repo.getMessages(conversationId, limit, beforeId);
+  public async getMessages(
+    conversationId: string,
+    limit: number = 80,
+    beforeId?: number,
+    viewerUserId?: string
+  ): Promise<ChatMessageEntity[]> {
+    return this.repo.getMessages(conversationId, limit, beforeId, viewerUserId);
   }
 
   public async getMessageById(messageId: number): Promise<ChatMessageEntity | null> {

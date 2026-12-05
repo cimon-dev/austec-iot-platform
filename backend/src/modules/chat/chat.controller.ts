@@ -112,7 +112,12 @@ export class ChatController {
       const conversation = await this.service.getConversationById(conversationId, currentUserId);
       res.status(201).json({ success: true, conversationId, conversation });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -134,7 +139,12 @@ export class ChatController {
         conversation,
       });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -178,7 +188,12 @@ export class ChatController {
         conversation,
       });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -201,7 +216,12 @@ export class ChatController {
         message: alias ? 'Đã lưu tên gợi nhớ.' : 'Đã xóa tên gợi nhớ.',
       });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -216,7 +236,12 @@ export class ChatController {
       await this.service.markConversationRead(conversationId, req.user!.id);
       res.json({ success: true });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -254,7 +279,12 @@ export class ChatController {
         conversation,
       });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -288,7 +318,12 @@ export class ChatController {
       }
       res.json({ success: true, message: 'Đã cập nhật thành viên nhóm.' });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -305,7 +340,12 @@ export class ChatController {
       await this.service.updateGroupMemberRole(conversationId, targetUserId, role);
       res.json({ success: true, message: 'Đã cập nhật quyền thành viên.' });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -319,7 +359,7 @@ export class ChatController {
       }
       const limit = Math.min(Number(req.query.limit) || 80, 200);
       const beforeId = req.query.beforeId ? Number(req.query.beforeId) : undefined;
-      const messages = await this.service.getMessages(conversationId, limit, beforeId);
+      const messages = await this.service.getMessages(conversationId, limit, beforeId, req.user!.id);
       await this.service.markConversationRead(conversationId, req.user!.id);
       res.json({ success: true, messages });
     } catch (e: any) {
@@ -352,7 +392,12 @@ export class ChatController {
 
       res.status(201).json({ success: true, message });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -389,7 +434,12 @@ export class ChatController {
 
       res.json({ success: true, message: updated });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -439,7 +489,12 @@ export class ChatController {
 
       res.json({ success: true, message: result.message });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -476,7 +531,12 @@ export class ChatController {
 
       res.json({ success: true, message: updated });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 
@@ -542,7 +602,12 @@ export class ChatController {
         message: 'Đã chuyển tiếp tin nhắn.',
       });
     } catch (e: any) {
-      res.status(400).json({ success: false, error: e.message });
+      const msg = String(e?.message || 'Không thể gửi tin nhắn');
+      if (msg.startsWith('[BLOCKED]')) {
+        res.status(403).json({ success: false, error: msg.replace('[BLOCKED]', '').trim() });
+        return;
+      }
+      res.status(400).json({ success: false, error: msg });
     }
   }
 }

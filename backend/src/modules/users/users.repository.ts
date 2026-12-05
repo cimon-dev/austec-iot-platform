@@ -607,11 +607,67 @@ export class UsersRepository {
     return user || (await this.findByIdAsync(userId));
   }
 
+  private static appleTokenColEnsured = false;
+
+  private async ensureAppleTokenColumn(): Promise<void> {
+    if (UsersRepository.appleTokenColEnsured || !this.client.getConnected()) return;
+    try {
+      await this.client.query(`ALTER TABLE public.users ADD COLUMN IF NOT EXISTS apple_refresh_token TEXT`);
+      UsersRepository.appleTokenColEnsured = true;
+    } catch (_) {}
+  }
+
+  public async saveAppleRefreshToken(userId: string, encryptedToken: string): Promise<void> {
+    await this.ensureAppleTokenColumn();
+    await this.client
+      .query(`UPDATE public.users SET apple_refresh_token = $1 WHERE id = $2`, [encryptedToken, userId])
+      .catch(() => {});
+  }
+
+  public async getAccountDeletionPreview(userId: string): Promise<{
+    ownedDevices: Array<{ hardwareId: string; name: string; deviceType: string }>;
+    hasPassword: boolean;
+    authProvider: string;
+  }> {
+    const userRes = await this.client.query(
+      `SELECT id, email, phone_number, password, has_password, auth_provider FROM public.users WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+    if (userRes.rows.length === 0) {
+      throw new Error('Không tìm thấy tài khoản người dùng');
+    }
+    const row = userRes.rows[0];
+    const userEmail = (row.email || '').trim().toLowerCase();
+    const userPhone = (row.phone_number || '').trim();
+    const cleanPhone = userPhone.replace(/[\s.-]/g, '');
+
+    const ownedRes = await this.client.query(
+      `SELECT hardware_id, custom_name, device_type
+       FROM public.device_instances
+       WHERE owner_id = $1
+          OR (LOWER(owner_id) = $2 AND $2 != '')
+          OR (owner_phone = $3 AND $3 != '')
+          OR (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $4 AND $4 != '')`,
+      [userId, userEmail, userPhone, cleanPhone]
+    );
+
+    return {
+      ownedDevices: ownedRes.rows.map((d: any) => ({
+        hardwareId: String(d.hardware_id || ''),
+        name: String(d.custom_name || d.hardware_id || 'Thiết bị Austec'),
+        deviceType: String(d.device_type || 'Thiết bị IoT'),
+      })),
+      hasPassword: row.has_password !== false && Boolean(row.password),
+      authProvider: String(row.auth_provider || 'local'),
+    };
+  }
+
   public async deleteOwnAccount(
     userId: string
-  ): Promise<{ deletedUserId: string; email: string }> {
+  ): Promise<{ deletedUserId: string; email: string; appleRefreshToken: string | null; releasedDevicesCount: number }> {
+    await this.ensureAppleTokenColumn();
     const userRes = await this.client.query(
-      'SELECT id, email, phone_number, role, is_active FROM public.users WHERE id = $1 LIMIT 1',
+      'SELECT id, email, phone_number, role, is_active, apple_refresh_token FROM public.users WHERE id = $1 LIMIT 1',
       [userId]
     );
     if (userRes.rows.length === 0) {
@@ -633,9 +689,10 @@ export class UsersRepository {
     const userEmail = (row.email || '').trim().toLowerCase();
     const userPhone = (row.phone_number || '').trim();
     const cleanPhone = userPhone.replace(/[\s.-]/g, '');
+    const appleRefreshToken: string | null = row.apple_refresh_token ? String(row.apple_refresh_token) : null;
 
     const ownedRes = await this.client.query(
-      `SELECT hardware_id, custom_name, device_type
+      `SELECT hardware_id
        FROM public.device_instances
        WHERE owner_id = $1
           OR (LOWER(owner_id) = $2 AND $2 != '')
@@ -643,20 +700,32 @@ export class UsersRepository {
           OR (REPLACE(REPLACE(owner_phone, ' ', ''), '.', '') = $4 AND $4 != '')`,
       [userId, userEmail, userPhone, cleanPhone]
     );
-
-    if (ownedRes.rows.length > 0) {
-      const names = ownedRes.rows
-        .slice(0, 3)
-        .map((d: any) => d.custom_name || d.hardware_id)
-        .join(', ');
-      const suffix =
-        ownedRes.rows.length > 3 ? ` và ${ownedRes.rows.length - 3} thiết bị khác` : '';
-      throw new Error(
-        `Tài khoản vẫn đang là Chủ sở hữu của ${ownedRes.rows.length} thiết bị (${names}${suffix}). Vui lòng chuyển giao quyền sở hữu hoặc hủy ghép nối toàn bộ thiết bị trước khi xóa tài khoản vĩnh viễn.`
-      );
-    }
+    const ownedHwIds: string[] = ownedRes.rows.map((d: any) => String(d.hardware_id)).filter(Boolean);
 
     await this.client.transaction(async client => {
+      // 1. Tự động giải phóng quyền sở hữu toàn bộ thiết bị (chỉ thao tác CSDL, không gửi lệnh xuống mạch)
+      for (const hwId of ownedHwIds) {
+        await client.query('DELETE FROM public.device_permissions WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+        await client.query('DELETE FROM public.device_rf_remotes WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+        await client.query('DELETE FROM public.device_ownership_transfers WHERE LOWER(hardware_id) = LOWER($1)', [hwId]);
+        await client.query(
+          `UPDATE public.device_instances
+           SET owner_id = NULL,
+               owner_name = 'Chưa gán',
+               owner_phone = '---',
+               address_display = 'Kho tổng Austec',
+               is_online = false,
+               last_heartbeat = NULL
+           WHERE LOWER(hardware_id) = LOWER($1)`,
+          [hwId]
+        );
+        await client.query(
+          `UPDATE public.device_inventory SET status = 'IN_WAREHOUSE' WHERE LOWER(hardware_id) = LOWER($1)`,
+          [hwId]
+        );
+      }
+
+      // 2. Xóa các quyền chia sẻ & dữ liệu riêng tư của tài khoản
       await client.query(
         `DELETE FROM public.device_permissions
          WHERE user_id = $1
@@ -673,6 +742,19 @@ export class UsersRepository {
       await client.query('DELETE FROM public.users WHERE id = $1', [userId]);
     });
 
+    // 3. Dọn bảng moderation & ẩn danh đơn hàng (ngoài transaction phòng trường hợp bảng chưa tồn tại)
+    await this.client
+      .query(`DELETE FROM public.user_blocks WHERE blocker_id = $1 OR blocked_id = $1`, [userId])
+      .catch(() => {});
+    await this.client
+      .query(
+        `UPDATE public.store_orders
+         SET customer_name = 'Tài khoản đã xóa', customer_phone = '', shipping_address = ''
+         WHERE user_id = $1`,
+        [userId]
+      )
+      .catch(() => {});
+
     const userIdx = this.usersStore.findIndex(u => u.id === userId);
     if (userIdx !== -1) {
       this.usersStore.splice(userIdx, 1);
@@ -688,7 +770,12 @@ export class UsersRepository {
     }
     AuthService.invalidateUserCache(userId);
 
-    return { deletedUserId: userId, email: row.email };
+    return {
+      deletedUserId: userId,
+      email: row.email,
+      appleRefreshToken,
+      releasedDevicesCount: ownedHwIds.length,
+    };
   }
 
   public async remove(id: string): Promise<boolean> {

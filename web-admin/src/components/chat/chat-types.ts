@@ -76,6 +76,8 @@ export interface ChatConversation {
   pinnedCount?: number;
   participants?: ChatParticipant[];
   members?: ChatParticipant[];
+  blockedByMe?: boolean;
+  blockedMe?: boolean;
   metadata?: Record<string, any>;
 }
 

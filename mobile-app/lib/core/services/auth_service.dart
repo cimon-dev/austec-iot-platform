@@ -392,6 +392,8 @@ class AuthService {
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'identityToken': identityToken,
+          if (credential.authorizationCode.isNotEmpty)
+            'authorizationCode': credential.authorizationCode,
           'rawNonce': rawNonce,
           if (fullName.isNotEmpty) 'fullName': fullName,
           if (credential.email != null && credential.email!.isNotEmpty)
@@ -880,7 +882,66 @@ class AuthService {
     return null;
   }
 
-  /// Xóa tài khoản vĩnh viễn (Chức năng #5 — bắt buộc Step-up OTP Gmail / Zalo)
+  /// Lấy danh sách thiết bị đang sở hữu sẽ bị gỡ tự động khi xóa tài khoản
+  Future<Map<String, dynamic>> getAccountDeletionPreview() async {
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$_baseUrl/api/auth/account/deletion-preview'),
+            headers: {'Authorization': 'Bearer ${_token ?? ""}'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200 && res.body.isNotEmpty) {
+        final data = jsonDecode(res.body);
+        if (data['success'] == true) {
+          return Map<String, dynamic>.from(data as Map);
+        }
+      }
+    } catch (e) {
+      debugPrint('[AuthService] getAccountDeletionPreview error: $e');
+    }
+    return {
+      'success': false,
+      'ownedDevices': <dynamic>[],
+      'hasPassword': currentUser?.hasPassword != false,
+      'authProvider': 'local',
+    };
+  }
+
+  /// Xác thực bằng mật khẩu hiện tại để nhận Step-Up Token xóa tài khoản
+  Future<Map<String, dynamic>> confirmPasswordStepUpForDelete(String password) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$_baseUrl/api/auth/step-up/password'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${_token ?? ""}',
+            },
+            body: jsonEncode({
+              'password': password,
+              'purpose': 'DELETE_ACCOUNT',
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      final data = res.body.isNotEmpty ? jsonDecode(res.body) : {};
+      if (res.statusCode == 200 && data['success'] == true && data['stepUpToken'] != null) {
+        return {
+          'success': true,
+          'stepUpToken': data['stepUpToken'].toString(),
+        };
+      }
+      return {
+        'success': false,
+        'error': data['error']?.toString() ?? 'Mật khẩu không chính xác.',
+      };
+    } catch (e) {
+      debugPrint('[AuthService] confirmPasswordStepUpForDelete error: $e');
+      return {'success': false, 'error': 'Không có kết nối mạng. Vui lòng thử lại.'};
+    }
+  }
+
+  /// Xóa tài khoản vĩnh viễn (hỗ trợ Step-up bằng Mật khẩu hoặc OTP Gmail / Zalo)
   Future<Map<String, dynamic>> deleteAccount({
     required String stepUpToken,
     String? reason,

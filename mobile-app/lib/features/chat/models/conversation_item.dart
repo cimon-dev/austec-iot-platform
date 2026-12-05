@@ -54,6 +54,8 @@ class ConversationItem {
   final List<ChatParticipant> participants;
   final bool isDraft;
   final String? draftTargetUserId;
+  final bool blockedByMe;
+  final bool blockedMe;
 
   ConversationItem({
     required this.id,
@@ -73,6 +75,8 @@ class ConversationItem {
     this.participants = const [],
     this.isDraft = false,
     this.draftTargetUserId,
+    this.blockedByMe = false,
+    this.blockedMe = false,
   });
 
   String get displayTitle =>
@@ -107,6 +111,8 @@ class ConversationItem {
     List<ChatParticipant>? participants,
     bool? isDraft,
     String? draftTargetUserId,
+    bool? blockedByMe,
+    bool? blockedMe,
   }) {
     return ConversationItem(
       id: id ?? this.id,
@@ -126,6 +132,8 @@ class ConversationItem {
       participants: participants ?? this.participants,
       isDraft: isDraft ?? this.isDraft,
       draftTargetUserId: draftTargetUserId ?? this.draftTargetUserId,
+      blockedByMe: blockedByMe ?? this.blockedByMe,
+      blockedMe: blockedMe ?? this.blockedMe,
     );
   }
 
@@ -170,6 +178,8 @@ class ConversationItem {
       pinnedCount: (json['pinnedCount'] is num) ? (json['pinnedCount'] as num).toInt() : 0,
       metadata: json['metadata'] is Map ? Map<String, dynamic>.from(json['metadata']) : {},
       participants: parts,
+      blockedByMe: json['blockedByMe'] == true,
+      blockedMe: json['blockedMe'] == true,
     );
   }
 
@@ -178,6 +188,13 @@ class ConversationItem {
     try {
       final dt = DateTime.parse(lastMessageAt!).toLocal();
       final now = DateTime.now();
+      final diff = now.difference(dt);
+      if (diff.inSeconds < 60 && diff.inSeconds >= 0) {
+        return 'Vừa xong';
+      }
+      if (diff.inMinutes < 60 && diff.inMinutes > 0 && dt.day == now.day) {
+        return '${diff.inMinutes}p';
+      }
       if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
         return "${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}";
       }

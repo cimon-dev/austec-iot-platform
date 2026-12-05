@@ -25,7 +25,7 @@ class _SupportTicketFormSheetState extends State<SupportTicketFormSheet> {
         "TECHNICAL": AppTheme.tr("Sự cố kỹ thuật / Thiết bị không chạy", "Technical issue / Device malfunction"),
         "SETUP": AppTheme.tr("Hướng dẫn cài đặt & Thêm thành viên", "Setup guide & Family sharing"),
         "WARRANTY": AppTheme.tr("Bảo hành linh kiện / Đổi mới", "Warranty / Replacement"),
-        "RENEWAL": AppTheme.tr("Gia hạn gói dịch vụ 12/24 tháng", "Service renewal (12/24 months)"),
+        "RENEWAL": AppTheme.tr("Gia hạn & bảo trì thiết bị phần cứng", "Hardware maintenance & renewal"),
         "FEEDBACK": AppTheme.tr("Góp ý chất lượng dịch vụ", "Service feedback"),
       };
 

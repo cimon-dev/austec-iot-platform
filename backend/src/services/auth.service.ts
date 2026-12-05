@@ -71,7 +71,7 @@ export interface StepUpTokenPayload {
   jti: string;
   userId: string;
   purpose: StepUpPurpose;
-  channel: 'EMAIL' | 'ZALO';
+  channel: 'EMAIL' | 'ZALO' | 'PASSWORD';
   target?: string;
   verifiedAt: string;
 }
@@ -312,7 +312,7 @@ export class AuthService {
   public static signStepUpToken(
     userId: string,
     purpose: StepUpPurpose,
-    channel: 'EMAIL' | 'ZALO',
+    channel: 'EMAIL' | 'ZALO' | 'PASSWORD',
     target?: string
   ): { token: string; expiresInSeconds: number } {
     const ttlMinutes = getStepUpTtlMinutes();

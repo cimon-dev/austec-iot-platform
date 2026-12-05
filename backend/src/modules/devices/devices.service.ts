@@ -149,6 +149,10 @@ export class DevicesService {
     return await this.repo.deleteDevice(hardwareId);
   }
 
+  public async getExpiringDevicesForCskh(params: { status?: string; days?: number; search?: string }) {
+    return await this.repo.getExpiringDevicesForCskh(params);
+  }
+
   // RF Remotes
   public async getRfRemotes(hardwareId?: string) {
     return await this.repo.getRfRemotes(hardwareId);

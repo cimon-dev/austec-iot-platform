@@ -201,8 +201,55 @@ class DeviceItem {
   double locationLat;
   double locationLng;
 
-  bool get isPerpetual => subscriptionType == 'PERPETUAL';
-  bool get isExpired => subscriptionStatus == 'EXPIRED';
+  bool get isPerpetual =>
+      subscriptionType.toUpperCase() == 'PERPETUAL' ||
+      subscriptionStatus.toUpperCase() == 'LIFETIME';
+
+  DateTime? get parsedSubscriptionExpiry {
+    final raw = subscriptionExpiresAt?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) return parsed;
+    final mmYyyy = RegExp(r'^(\d{1,2})/(\d{4})$').firstMatch(raw);
+    if (mmYyyy != null) {
+      final m = int.tryParse(mmYyyy.group(1)!) ?? 12;
+      final y = int.tryParse(mmYyyy.group(2)!) ?? 2028;
+      return DateTime(y, m + 1, 0, 23, 59, 59);
+    }
+    return null;
+  }
+
+  int? get daysRemaining {
+    if (isPerpetual) return null;
+    final exp = parsedSubscriptionExpiry;
+    if (exp == null) return null;
+    final diff = exp.difference(DateTime.now());
+    return (diff.inSeconds / 86400).ceil();
+  }
+
+  bool get isExpired {
+    if (isPerpetual) return false;
+    if (subscriptionStatus.toUpperCase() == 'EXPIRED') return true;
+    final exp = parsedSubscriptionExpiry;
+    if (exp != null && exp.isBefore(DateTime.now())) return true;
+    return false;
+  }
+
+  bool get isExpiringSoon {
+    if (isPerpetual || isExpired) return false;
+    final days = daysRemaining;
+    return days != null && days <= 30;
+  }
+
+  String get expiryDateDisplay {
+    if (isPerpetual) return AppTheme.tr('Trọn đời', 'Lifetime');
+    final exp = parsedSubscriptionExpiry;
+    if (exp != null) {
+      return '${exp.day.toString().padLeft(2, '0')}/${exp.month.toString().padLeft(2, '0')}/${exp.year}';
+    }
+    if (warrantyUntil.length >= 10) return warrantyUntil.substring(0, 10);
+    return warrantyUntil;
+  }
 
   // Cửa cuốn (Roller Door)
   int _positionPercent; // 0 = Đóng kín, 100 = Mở hết

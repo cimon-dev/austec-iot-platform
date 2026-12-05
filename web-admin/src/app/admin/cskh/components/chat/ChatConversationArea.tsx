@@ -282,7 +282,7 @@ export const ChatConversationArea: React.FC<ChatConversationAreaProps> = ({
       )}
 
       {/* Messages Stream */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1 bg-[#EFF4FA] dark:bg-[#0D111A]">
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-0.5 bg-[#E8EFF7] dark:bg-[#0B111C]">
         {messages.map((m, idx) => {
           const prev = idx > 0 ? messages[idx - 1] : null;
           const next = idx < messages.length - 1 ? messages[idx + 1] : null;
@@ -318,6 +318,8 @@ export const ChatConversationArea: React.FC<ChatConversationAreaProps> = ({
                 currentUserId={currentStaffId}
                 showAvatar={!sameAsNext}
                 showSenderName={!sameAsPrev && !isMe}
+                isFirstInGroup={!sameAsPrev}
+                isLastInGroup={!sameAsNext}
                 isHighlighted={Number.isFinite(numId) && highlightedId === numId}
                 canRecall={true}
                 onReply={(msg) => setReplyingTo(msg)}
